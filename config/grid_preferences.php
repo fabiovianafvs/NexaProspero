@@ -114,7 +114,7 @@ if (!function_exists('nexa_grid_assets')) {
     static $done = false;
     if ($done) return '';
     $done = true;
-    return '<link rel="stylesheet" href="assets/nexa_titles_grid.css?v=20261108_4">'
+    return '<link rel="stylesheet" href="assets/nexa_titles_grid.css?v=20261130_1">'
       . '<style id="ntgFirstPaint">.ntg-wrap:not(.is-ready){visibility:hidden}</style>'
       . '<script>setTimeout(function(){var s=document.getElementById("ntgFirstPaint");if(s&&!document.documentElement.classList.contains("ntg-ready"))s.remove();document.querySelectorAll("table[data-ntg-auto]").forEach(function(t){t.style.visibility="visible";});},4000);</script>'
       . '<script src="assets/nexa_titles_grid.js?v=20261108_4" defer></script>';

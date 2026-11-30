@@ -205,7 +205,8 @@ if (!function_exists('ia_claude_json')) {
       'model' => $model,
       'max_tokens' => (int)($opts['max_tokens'] ?? 8000),
       'system' => $system,
-      'messages' => [['role' => 'user', 'content' => $user]],
+      // $opts['content'] = blocos prontos (ex.: imagem + texto); sem ele vai só o texto.
+      'messages' => [['role' => 'user', 'content' => (isset($opts['content']) && is_array($opts['content'])) ? $opts['content'] : $user]],
       'output_config' => ['effort' => (string)($opts['effort'] ?? 'low'), 'format' => ['type' => 'json_schema', 'schema' => $schema]],
     ];
     $ch = curl_init($url);

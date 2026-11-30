@@ -126,6 +126,12 @@ $billingLabels = array(
     'CANCELADA' => 'Cancelada',
 );
 
+// Leitura da placa por foto: com Agentes de IA vai para os_placa_ler.php; sem IA, lê no aparelho.
+if (session_status() !== PHP_SESSION_ACTIVE) @session_start();
+if (empty($_SESSION['os_placa_csrf'])) $_SESSION['os_placa_csrf'] = bin2hex(random_bytes(24));
+$placaCsrf = (string)$_SESSION['os_placa_csrf'];
+$placaIa = false;
+try { require_once __DIR__ . '/../config/ia_module.php'; $placaIa = ia_available($pdo, (int)$companyId); } catch (Throwable $e) { $placaIa = false; }
 os_page_start('Monitor Mobile de O.S.', 'mobile');
 ?>
 <style>
@@ -221,6 +227,17 @@ os_page_start('Monitor Mobile de O.S.', 'mobile');
 /* Pesquisa por O.S. e placa - campo mais alto e borda destacada. */
 .mobile-filter-grid .search input[name="q"]{min-height:54px;height:54px;border:2px solid #245a9b;border-radius:10px;font-size:16px;font-weight:700;box-shadow:0 0 0 1px rgba(36,90,155,.08)}
 .mobile-filter-grid .search input[name="q"]:focus{outline:3px solid rgba(36,90,155,.16);border-color:#0f4b95}
+/* Botão da câmera dentro do campo de pesquisa (lê a placa pela foto). */
+.placa-busca{position:relative}
+.placa-busca input[name="q"]{padding-right:62px!important;width:100%;box-sizing:border-box}
+.placa-camera{position:absolute;right:6px;top:50%;transform:translateY(-50%);width:46px;height:42px;border:0;border-radius:8px;background:#165ca8;color:#fff;display:grid;place-items:center;cursor:pointer;padding:0}
+.placa-camera:active{background:#0c488c}
+.placa-camera.lendo{background:#64748b}
+.placa-camera.lendo svg{animation:placaPulse 1s ease-in-out infinite}
+@keyframes placaPulse{50%{opacity:.35}}
+.placa-status{font-size:12px;color:#245a9b;font-weight:700;margin-top:5px;min-height:0}
+.placa-status:empty{display:none}
+.mobile-filter-grid .search input.placa-lida{background:#ecfdf5;border-color:#16a34a}
 </style>
 <div class="mobile-monitor-shell">
 <?php if($notifyOrder): ?>
@@ -248,7 +265,7 @@ os_page_start('Monitor Mobile de O.S.', 'mobile');
     <form method="get" action="os_mobile_monitor.php">
       <input type="hidden" name="filtrar" value="1">
       <div class="mobile-filter-grid">
-        <div class="search"><label>Pesquisar</label><input name="q" value="<?php echo os_e($q); ?>" placeholder="Placa, nº O.S., cliente ou documento"></div>
+        <div class="search"><label>Pesquisar</label><div class="placa-busca"><input name="q" id="osBuscaQ" value="<?php echo os_e($q); ?>" placeholder="Placa, nº O.S., cliente ou documento"><button type="button" class="placa-camera" id="osPlacaBtn" title="Ler a placa pela câmera" aria-label="Ler a placa pela câmera"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13.5" r="3.8"/></svg></button><input type="file" id="osPlacaFoto" accept="image/*" capture="environment" hidden></div><div class="placa-status" id="osPlacaStatus" aria-live="polite"></div></div>
         <div><label>Status</label><select name="status_id"><option value="0">Todos</option><?php foreach($statuses as $status): ?><option value="<?php echo (int)$status['id']; ?>" <?php echo $statusId===(int)$status['id']?'selected':''; ?>><?php echo os_e($status['name']); ?></option><?php endforeach; ?></select></div>
         <div><label>Faturamento</label><select name="billing_status"><option value="">Todos</option><?php foreach($billingLabels as $key=>$label): ?><option value="<?php echo os_e($key); ?>" <?php echo $billing===$key?'selected':''; ?>><?php echo os_e($label); ?></option><?php endforeach; ?></select></div>
         <div><label>Data inicial</label><input type="date" name="date_from" value="<?php echo os_e($dateFrom); ?>"></div>
@@ -296,4 +313,8 @@ os_page_start('Monitor Mobile de O.S.', 'mobile');
   <?php endif; ?>
 </div>
 <a class="mobile-os-fab" href="os_mobile.php?action=new" aria-label="Criar nova Ordem de Serviço">+ Nova O.S.</a>
+<?php if (!$hasFiltered): ?>
+<script src="/assets/os/placa-leitor.js?v=20261130_1"></script>
+<script>NexaPlaca.ligar({botao:document.getElementById('osPlacaBtn'),campo:document.getElementById('osBuscaQ'),arquivo:document.getElementById('osPlacaFoto'),status:document.getElementById('osPlacaStatus'),url:'os_placa_ler.php',csrf:<?php echo json_encode($placaCsrf); ?>,ia:<?php echo $placaIa ? 'true' : 'false'; ?>});</script>
+<?php endif; ?>
 <?php os_page_end(); ?>

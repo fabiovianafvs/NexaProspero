@@ -964,7 +964,7 @@ finance_flash(); if ($err): ?><div class="msg err"><?= finance_h($err) ?></div><
   $recGridPrefs = nexa_grid_prefs_load($pdo, (int)COMPANY_ID, 'fin_receber');
   $recGridToday = $creTodayDate->format('Y-m-d');
 ?>
-<link rel="stylesheet" href="assets/nexa_titles_grid.css?v=20261108_4">
+<link rel="stylesheet" href="assets/nexa_titles_grid.css?v=20261130_1">
 <style id="ntgFirstPaint">.ntg-wrap:not(.is-ready){visibility:hidden}</style>
 <script>setTimeout(function(){var s=document.getElementById('ntgFirstPaint');if(s&&!document.documentElement.classList.contains('ntg-ready'))s.remove();},4000);</script>
 <div class="finance-card">
