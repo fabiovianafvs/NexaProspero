@@ -279,6 +279,9 @@ if (!function_exists('nfse_emitter_order_context')) {
     if (in_array($orderSource, ['ordem_servico','ordem_servico_lote','ordem_servico_fiscal_tmp'], true))
       $orderFiscalNote = trim(preg_replace('/\[NEXA-OS-(?:BILL|BATCH):\d+:\d+\]/', '', $orderFiscalNote) ?? $orderFiscalNote);
 
+    // Regra do cliente para o ISS retido (Pessoas > "ISS retido pelo tomador"):
+    // '' = conforme a tributação do produto; RETER = sempre; NAO_RETER = nunca.
+    $customerIssWithheld = '';
     // Complementa cidade IBGE e e-mail do tomador quando disponíveis no cadastro financeiro.
     try {
       $personId = (int)nfse_emitter_value($order, ['customer_id','finance_person_id'], 0);
@@ -286,6 +289,8 @@ if (!function_exists('nfse_emitter_order_context')) {
         $stPerson = $pdo->prepare('SELECT * FROM finance_people WHERE company_id=? AND id=? LIMIT 1');
         $stPerson->execute([$companyId, $personId]);
         $person = $stPerson->fetch(PDO::FETCH_ASSOC) ?: [];
+        $customerIssWithheld = strtoupper(trim((string)($person['nfse_iss_withheld'] ?? '')));
+        if (!in_array($customerIssWithheld, ['RETER', 'NAO_RETER'], true)) $customerIssWithheld = '';
         $personMap = [
           'customer_document'=>['document','cpf_cnpj'], 'nome_cliente'=>['name','nome'],
           'email'=>['email'], 'whatsapp'=>['whatsapp','phone'], 'zip_code'=>['zip_code','cep'],
@@ -353,6 +358,11 @@ if (!function_exists('nfse_emitter_order_context')) {
     }
     $allGross = round($allGross, 2);
     if (!$serviceItems) $issues[] = 'O pedido não possui itens de serviço para emissão da NFS-e.';
+    if ($customerIssWithheld !== '') {
+      // A regra do cliente vale para todos os serviços da nota e prevalece sobre a tributação do produto.
+      foreach ($serviceItems as &$serviceItemIss) $serviceItemIss['iss_withheld'] = $customerIssWithheld === 'RETER' ? 1 : 0;
+      unset($serviceItemIss);
+    }
 
     foreach ($serviceItems as $index => $item) {
       $name = nfse_emitter_text($item['product_name'] ?? ('Serviço #' . ($item['produto_id'] ?? '')), 255);
@@ -411,6 +421,9 @@ if (!function_exists('nfse_emitter_order_context')) {
     if ($gross <= 0) $issues[] = 'O valor bruto dos serviços deve ser maior que zero.';
 
     $tax = $serviceItems[0] ?? [];
+    if ($customerIssWithheld === 'RETER' && $serviceItems && (float)($tax['iss_rate'] ?? 0) <= 0) {
+      $issues[] = 'O cliente está marcado com "ISS retido pelo tomador", mas a tributação do serviço não tem alíquota do ISS. Informe a alíquota na tributação para reter o ISS.';
+    }
     $cfg = fiscal_company_config($pdo, $companyId);
     $cfg['nfse_sn_total_tax_rate'] = nfse_emitter_sn_total_tax_rate($pdo, $companyId);
     try {
@@ -472,6 +485,7 @@ if (!function_exists('nfse_emitter_order_context')) {
       // Pedido Detalhado e pedidos de O.S. conferidos acrescentam observações; PDV comum permanece inalterado.
       'description'=>nfse_emitter_text($serviceDescriptionFull, 1000),
       'tomador'=>$tomador,
+      'iss_withheld_customer'=>$customerIssWithheld,
       'service_city_ibge'=>strlen($tomador['city_ibge']) === 7 ? $tomador['city_ibge'] : $cityIbge,
     ];
   }

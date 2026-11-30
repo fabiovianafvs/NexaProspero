@@ -910,6 +910,16 @@ if (!function_exists('nexa_schema_updater_registry')) {
         'sha256' => 'f3fd9ea213979812149c5320e2d6a7a2fb95c2b21cb2874847012663cc7f2410',
         'order' => 202611300300,
       ],
+      [
+        'id' => '20261130_pessoas_iss_retido_v1',
+        'module' => 'pessoas_iss_retido',
+        'version' => 202611300400,
+        'label' => 'Pessoas: ISS retido pelo tomador v1',
+        'description' => 'Acrescenta no cadastro de Pessoas a regra "ISS retido pelo tomador" para a NFS-e: conforme a tributação do produto (padrão), sempre reter ou não reter. Todos ficam "conforme a tributação do produto", então nada muda até alguém escolher outra opção.',
+        'file' => __DIR__ . '/../db/20261130_pessoas_iss_retido_v1.sql',
+        'sha256' => '0c5a4fdcc9a7a889620413db8fa26eb6cb5eb5169e2c73194cde81e3e219ec05',
+        'order' => 202611300400,
+      ],
     ];
   }
 }

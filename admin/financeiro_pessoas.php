@@ -45,6 +45,7 @@ $hasPessoaNumero = company_sequence_has_column($pdo, 'pessoas');
 // Código da pessoa em outro sistema (migração "Pessoas - Código integração v1").
 $hasIntegrationCode = finance_column_exists($pdo, 'finance_people', 'integration_code');
 $hasNoBillingWhatsapp = finance_column_exists($pdo, 'finance_people', 'no_billing_whatsapp');
+$hasNfseIssWithheld = finance_column_exists($pdo, 'finance_people', 'nfse_iss_withheld');
 
 
 if (!function_exists('fp_grid_user_id')) {
@@ -453,6 +454,13 @@ try {
         ->execute([$integrationCode !== '' ? $integrationCode : null, $cid, $personIdSaved]);
     }
     // "Não receber aviso de cobrança no WhatsApp": fica de fora da régua automática (WhatsApp > Cobranças).
+    // "ISS retido pelo tomador" (NFS-e): '' = conforme a tributação do produto, RETER, NAO_RETER.
+    if ($hasNfseIssWithheld && isset($_POST['nfse_iss_withheld'])) {
+      $issMode = strtoupper(trim((string)$_POST['nfse_iss_withheld']));
+      if (!in_array($issMode, ['RETER', 'NAO_RETER'], true)) $issMode = '';
+      $pdo->prepare('UPDATE finance_people SET nfse_iss_withheld=? WHERE company_id=? AND id=?')
+        ->execute([$issMode, $cid, $personIdSaved]);
+    }
     if ($hasNoBillingWhatsapp && isset($_POST['no_billing_whatsapp_form'])) {
       $pdo->prepare('UPDATE finance_people SET no_billing_whatsapp=? WHERE company_id=? AND id=?')
         ->execute([!empty($_POST['no_billing_whatsapp']) ? 1 : 0, $cid, $personIdSaved]);
@@ -905,6 +913,17 @@ if ($err): ?><div class="msg err"><?= finance_h($err) ?></div><?php endif; ?>
             <label>Inscrição Municipal (IM)</label>
             <input name="municipal_registration" id="personMunicipalRegistration" value="<?= finance_h($edit['municipal_registration'] ?? '') ?>" placeholder="Inscrição municipal">
           </div>
+          <?php if ($hasNfseIssWithheld): $issModeEdit = strtoupper((string)($edit['nfse_iss_withheld'] ?? '')); ?>
+          <div>
+            <label>ISS retido pelo tomador (NFS-e)</label>
+            <select name="nfse_iss_withheld">
+              <option value="" <?= $issModeEdit === '' ? 'selected' : '' ?>>Conforme a tributação do produto</option>
+              <option value="RETER" <?= $issModeEdit === 'RETER' ? 'selected' : '' ?>>Sim — reter o ISS nas notas deste cliente</option>
+              <option value="NAO_RETER" <?= $issModeEdit === 'NAO_RETER' ? 'selected' : '' ?>>Não — nunca reter para este cliente</option>
+            </select>
+            <div class="finance-muted" style="font-size:12px;margin-top:5px">Vale para a NFS-e e prevalece sobre a marcação "ISS retido" da tributação.</div>
+          </div>
+          <?php endif; ?>
           <div id="personIdentityWrap">
             <label>RG / Identidade</label>
             <input name="identity_document" id="personIdentity" value="<?= finance_h($edit['identity_document'] ?? '') ?>" placeholder="Documento de identidade">
