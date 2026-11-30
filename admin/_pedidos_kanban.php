@@ -19,7 +19,16 @@ foreach (['aberto' => '#2563eb', 'confirmado' => '#4f46e5', 'em_producao' => '#d
 .kb-head h2{margin:0;font-size:18px;color:var(--admin-primary,#0b1f5b);letter-spacing:-.02em;white-space:nowrap}
 .kb-head .kb-sp{flex:1}
 .kb-head input,.kb-head select{height:34px!important;min-height:34px!important;margin:0!important;border:1px solid #cbd5e1;border-radius:10px;padding:0 10px;font-size:13px;width:auto}
-.kb-head input{width:220px}
+.kb-head input[type=search]{width:190px}
+.kb-period{display:flex;align-items:center;gap:5px;padding:3px 5px;border:1px solid #e2e8f0;border-radius:12px;background:#f8fafc}
+.kb-period.on{border-color:#93c5fd;background:#eff6ff}
+.kb-period span{font-size:12px;color:#64748b;font-weight:700}
+.kb-period input[type=date]{width:132px}
+.kb-period button{height:30px;min-height:30px;padding:0 9px;font-size:12px}
+.kb-doneopt{margin:0;font-size:12px;font-weight:800;color:#475569;display:flex;align-items:center;gap:6px}
+.kb-doneopt.off{display:none}
+.kb-pv{font-size:10.5px;font-weight:850;color:#7c3aed;white-space:nowrap}
+.kb-warn{grid-column:1/-1;background:#fff7ed;border:1px solid #fed7aa;color:#9a3412;border-radius:10px;padding:6px 10px;font-size:12px;font-weight:700}
 .kb-head .kb-upd{font-size:12px;color:#64748b;white-space:nowrap}
 .kb-head button{height:34px;min-height:34px;border:1px solid #cbd5e1;border-radius:10px;background:#fff;padding:0 12px;font-weight:800;font-size:13px;cursor:pointer;color:#0f172a}
 .kb-head .kb-close{width:34px;padding:0;font-size:20px;line-height:1}
@@ -57,15 +66,21 @@ foreach (['aberto' => '#2563eb', 'confirmado' => '#4f46e5', 'em_producao' => '#d
 .kb-toast{position:fixed;z-index:2200;left:50%;bottom:22px;transform:translateX(-50%);max-width:min(560px,92vw);background:#0f172a;color:#fff;border-radius:12px;padding:10px 14px;font-size:13px;font-weight:700;box-shadow:0 14px 34px rgba(2,6,23,.35);display:none}
 .kb-toast.err{background:#b91c1c}
 .kb-msg{grid-column:1/-1;background:#fff;border-radius:14px;padding:30px;text-align:center;color:#64748b}
-@media(max-width:900px){.kb-head input{width:140px}}
+@media(max-width:1200px){.kb-head input[type=search]{width:140px}.kb-period input[type=date]{width:120px}}
 </style>
 
 <div class="kb-modal" id="kbModal" role="dialog" aria-modal="true" aria-labelledby="kbTitle">
   <div class="kb-box">
     <div class="kb-head">
       <h2 id="kbTitle">🗂️ Kanban Delivery</h2>
-      <input type="search" id="kbSearch" placeholder="Filtrar nº, cliente ou pagamento" autocomplete="off">
-      <label style="margin:0;font-size:12px;font-weight:800;color:#475569;display:flex;align-items:center;gap:6px">Finalizados/cancelados
+      <input type="search" id="kbSearch" placeholder="Nº, cliente ou pagamento" autocomplete="off">
+      <div class="kb-period" title="Com um período escolhido, todas as colunas mostram só os pedidos desse período">
+        <select id="kbTipo" aria-label="Tipo de data"><option value="pedido">Data do pedido</option><option value="entrega">Data de entrega</option></select>
+        <input type="date" id="kbDe" aria-label="De"><span>até</span><input type="date" id="kbAte" aria-label="Até">
+        <button type="button" data-kb-preset="0">Hoje</button><button type="button" data-kb-preset="1">Amanhã</button>
+        <button type="button" id="kbLimparDatas" title="Tirar o período" aria-label="Tirar o período">✕</button>
+      </div>
+      <label class="kb-doneopt" id="kbDoneOpt">Finalizados/cancelados
         <select id="kbDias"><option value="1">Hoje</option><option value="3">3 dias</option><option value="7">7 dias</option></select>
       </label>
       <span class="kb-sp"></span>
@@ -87,6 +102,8 @@ foreach (['aberto' => '#2563eb', 'confirmado' => '#4f46e5', 'em_producao' => '#d
   var tip = document.getElementById('kbTip'), toastEl = document.getElementById('kbToast');
   var search = document.getElementById('kbSearch'), diasSel = document.getElementById('kbDias'), upd = document.getElementById('kbUpd');
   var openBtn = document.getElementById('kbOpen');
+  var tipoSel = document.getElementById('kbTipo'), deIn = document.getElementById('kbDe'), ateIn = document.getElementById('kbAte');
+  var periodBox = modal.querySelector('.kb-period'), doneOpt = document.getElementById('kbDoneOpt'), lastResp = {};
   if (!modal || !openBtn) return;
   var data = [], known = null, newIds = {}, timer = null, dragging = false, loading = false, toastTimer = null;
   var nf = new Intl.NumberFormat('pt-BR', {minimumFractionDigits: 2, maximumFractionDigits: 2});
@@ -95,6 +112,16 @@ foreach (['aberto' => '#2563eb', 'confirmado' => '#4f46e5', 'em_producao' => '#d
   function esc(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
   function age(min){ if (min < 60) return min + ' min'; var h = Math.floor(min / 60); return h < 24 ? h + 'h' + (min % 60 ? String(min % 60).padStart(2, '0') : '') : Math.floor(h / 24) + 'd'; }
   try { var saved = localStorage.getItem('nexa.kanban.dias'); if (saved) diasSel.value = saved; } catch(e) {}
+  try { var savedTipo = localStorage.getItem('nexa.kanban.tipo'); if (savedTipo) tipoSel.value = savedTipo; } catch(e) {}
+  try { deIn.value = sessionStorage.getItem('nexa.kanban.de') || ''; ateIn.value = sessionStorage.getItem('nexa.kanban.ate') || ''; } catch(e) {}
+  function ymd(d){ return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
+  function hasPeriod(){ return !!(deIn.value || ateIn.value); }
+  function syncPeriodUi(){
+    periodBox.classList.toggle('on', hasPeriod());
+    doneOpt.classList.toggle('off', hasPeriod());
+    try { sessionStorage.setItem('nexa.kanban.de', deIn.value); sessionStorage.setItem('nexa.kanban.ate', ateIn.value); localStorage.setItem('nexa.kanban.tipo', tipoSel.value); } catch(e) {}
+  }
+  syncPeriodUi();
 
   function toast(msg, isErr){
     toastEl.textContent = msg; toastEl.className = 'kb-toast' + (isErr ? ' err' : ''); toastEl.style.display = 'block';
@@ -105,15 +132,17 @@ foreach (['aberto' => '#2563eb', 'confirmado' => '#4f46e5', 'em_producao' => '#d
     if (loading || dragging) return;
     loading = true;
     if (!silent) upd.textContent = 'Carregando…';
-    fetch('pedidos_kanban_api.php?dias=' + encodeURIComponent(diasSel.value), {credentials: 'same-origin', cache: 'no-store', headers: {'X-Requested-With': 'XMLHttpRequest'}})
+    var qs = 'dias=' + encodeURIComponent(diasSel.value) + '&tipo=' + encodeURIComponent(tipoSel.value)
+      + '&de=' + encodeURIComponent(deIn.value) + '&ate=' + encodeURIComponent(ateIn.value);
+    fetch('pedidos_kanban_api.php?' + qs, {credentials: 'same-origin', cache: 'no-store', headers: {'X-Requested-With': 'XMLHttpRequest'}})
       .then(function(r){ return r.json(); })
       .then(function(j){
         if (!j || !j.ok) { board.innerHTML = '<div class="kb-msg">' + esc((j && j.message) || 'Não foi possível carregar os pedidos.') + '</div>'; upd.textContent = ''; return; }
         var list = j.pedidos || [];
         if (known) list.forEach(function(p){ if (!known[p.id] && p.st === 'aberto') newIds[p.id] = Date.now(); });
         known = {}; list.forEach(function(p){ known[p.id] = 1; });
-        data = list; render();
-        upd.textContent = 'Atualizado às ' + j.agora;
+        lastResp = j; data = list; render();
+        upd.textContent = '↻ ' + j.agora;
       })
       .catch(function(){ upd.textContent = 'Sem conexão — tentando de novo'; })
       .then(function(){ loading = false; });
@@ -121,13 +150,15 @@ foreach (['aberto' => '#2563eb', 'confirmado' => '#4f46e5', 'em_producao' => '#d
 
   function render(){
     var t = (search.value || '').trim().toLowerCase();
-    var html = '';
+    var html = lastResp.limite ? '<div class="kb-warn">Mostrando os primeiros 600 pedidos. Diminua o período para ver todos.</div>' : '';
     COLS.forEach(function(c){
       var items = data.filter(function(p){
         if (p.st !== c.key) return false;
         return !t || (p.no + ' ' + p.cl + ' ' + p.pg).toLowerCase().indexOf(t) > -1;
       });
-      if (!ACTIVE[c.key]) items.reverse(); // finalizados/cancelados: mais recentes primeiro
+      var byDelivery = lastResp.periodo && lastResp.tipo === 'entrega';
+      if (byDelivery) items.sort(function(a, b){ return (a.pvd || '9') < (b.pvd || '9') ? -1 : ((a.pvd || '9') > (b.pvd || '9') ? 1 : 0); });
+      else if (!ACTIVE[c.key]) items.reverse(); // finalizados/cancelados: mais recentes primeiro
       var sum = items.reduce(function(a, p){ return a + (+p.tt || 0); }, 0);
       html += '<section class="kb-col" style="--c:' + esc(c.color) + '" data-status="' + esc(c.key) + '">'
         + '<div class="kb-colhead"><b>' + esc(c.label) + '</b><span>' + items.length + '</span></div>'
@@ -139,7 +170,7 @@ foreach (['aberto' => '#2563eb', 'confirmado' => '#4f46e5', 'em_producao' => '#d
         var isNew = newIds[p.id] && Date.now() - newIds[p.id] < 120000;
         html += '<article class="kb-card' + (locked ? ' locked' : '') + (isNew ? ' is-new' : '') + '" style="--c:' + esc(c.color) + '" data-id="' + p.id + '"' + (locked ? '' : ' draggable="true"') + '>'
           + '<div class="kb-top"><a class="kb-no" href="pedido_editar.php?id=' + p.id + '" target="_blank" rel="noopener" title="Abrir o pedido">#' + esc(p.no) + '</a>'
-          + '<span class="kb-age' + ageCls + '">' + (ACTIVE[p.st] ? age(p.min) : esc(p.hr)) + '</span></div>'
+          + (byDelivery && p.pv ? '<span class="kb-pv" title="Entrega prevista">📅 ' + esc(p.pv) + '</span>' : '<span class="kb-age' + ageCls + '">' + (ACTIVE[p.st] ? age(p.min) : esc(p.hr)) + '</span>') + '</div>'
           + '<div class="kb-name">' + esc(p.cl) + '</div>'
           + (p.pg ? '<span class="kb-pay">' + esc(p.pg) + '</span>' : '')
           + '</article>';
@@ -236,6 +267,15 @@ foreach (['aberto' => '#2563eb', 'confirmado' => '#4f46e5', 'em_producao' => '#d
   document.getElementById('kbRefresh').addEventListener('click', function(){ load(false); });
   diasSel.addEventListener('change', function(){ try { localStorage.setItem('nexa.kanban.dias', diasSel.value); } catch(e) {} load(false); });
   search.addEventListener('input', render);
+  tipoSel.addEventListener('change', function(){ syncPeriodUi(); if (hasPeriod()) load(false); });
+  [deIn, ateIn].forEach(function(el){ el.addEventListener('change', function(){ syncPeriodUi(); load(false); }); });
+  modal.querySelectorAll('[data-kb-preset]').forEach(function(b){
+    b.addEventListener('click', function(){
+      var d = new Date(); d.setDate(d.getDate() + (+b.dataset.kbPreset || 0));
+      deIn.value = ymd(d); ateIn.value = ymd(d); syncPeriodUi(); load(false);
+    });
+  });
+  document.getElementById('kbLimparDatas').addEventListener('click', function(){ deIn.value = ''; ateIn.value = ''; syncPeriodUi(); load(false); });
   modal.addEventListener('click', function(e){ if (e.target === modal) close(); });
   document.addEventListener('keydown', function(e){ if (e.key === 'Escape' && modal.classList.contains('open')) close(); });
 })();

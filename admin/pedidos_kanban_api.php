@@ -46,17 +46,45 @@ if (!in_array($days, [1, 3, 7, 30], true)) $days = 1;
 $doneFrom = (new DateTimeImmutable('today'))->modify('-' . ($days - 1) . ' days')->format('Y-m-d 00:00:00');
 $activeFrom = (new DateTimeImmutable('today'))->modify('-30 days')->format('Y-m-d 00:00:00');
 
-$active = ['aberto', 'confirmado', 'em_producao', 'saiu_entrega'];
-$done = ['finalizado', 'cancelado'];
+// Filtro de período escolhido na tela (opcional): pela data do pedido ou pela
+// data prevista de entrega. Com período informado, vale para todas as colunas.
+$dateType = (string)($_GET['tipo'] ?? '') === 'entrega' ? 'entrega' : 'pedido';
+$validDate = static function ($v): string {
+  $v = trim((string)$v);
+  return preg_match('/^\d{4}-\d{2}-\d{2}$/', $v) && strtotime($v) ? $v : '';
+};
+$dateFrom = $validDate($_GET['de'] ?? '');
+$dateTo = $validDate($_GET['ate'] ?? '');
+if ($dateFrom !== '' && $dateTo !== '' && $dateFrom > $dateTo) { $tmp = $dateFrom; $dateFrom = $dateTo; $dateTo = $tmp; }
+$customPeriod = $dateFrom !== '' || $dateTo !== '';
+if ($customPeriod && $dateType === 'entrega' && !$hasCol('pedidos', 'scheduled_delivery_date')) {
+  kanban_out(['ok' => false, 'message' => 'Esta base ainda não tem a data prevista de entrega nos pedidos.'], 200);
+}
 
 try {
-  $st = $pdo->prepare("SELECT * FROM pedidos
-    WHERE company_id = ? AND source = 'delivery'
-      AND ((status IN ('aberto','confirmado','em_producao','saiu_entrega') AND created_at >= ?)
-        OR (status IN ('finalizado','cancelado') AND created_at >= ?))
-    ORDER BY created_at ASC, id ASC
-    LIMIT 600");
-  $st->execute([$companyId, $activeFrom, $doneFrom]);
+  if ($customPeriod) {
+    $where = ["company_id = ?", "source = 'delivery'"];
+    $params = [$companyId];
+    if ($dateType === 'entrega') {
+      if ($dateFrom !== '') { $where[] = 'scheduled_delivery_date >= ?'; $params[] = $dateFrom; }
+      if ($dateTo !== '') { $where[] = 'scheduled_delivery_date <= ?'; $params[] = $dateTo; }
+      $order = 'scheduled_delivery_date ASC, created_at ASC, id ASC';
+    } else {
+      if ($dateFrom !== '') { $where[] = 'created_at >= ?'; $params[] = $dateFrom . ' 00:00:00'; }
+      if ($dateTo !== '') { $where[] = 'created_at < ?'; $params[] = (new DateTimeImmutable($dateTo))->modify('+1 day')->format('Y-m-d 00:00:00'); }
+      $order = 'created_at ASC, id ASC';
+    }
+    $st = $pdo->prepare('SELECT * FROM pedidos WHERE ' . implode(' AND ', $where) . ' ORDER BY ' . $order . ' LIMIT 600');
+    $st->execute($params);
+  } else {
+    $st = $pdo->prepare("SELECT * FROM pedidos
+      WHERE company_id = ? AND source = 'delivery'
+        AND ((status IN ('aberto','confirmado','em_producao','saiu_entrega') AND created_at >= ?)
+          OR (status IN ('finalizado','cancelado') AND created_at >= ?))
+      ORDER BY created_at ASC, id ASC
+      LIMIT 600");
+    $st->execute([$companyId, $activeFrom, $doneFrom]);
+  }
   $orders = $st->fetchAll(PDO::FETCH_ASSOC) ?: [];
 } catch (Throwable $e) {
   error_log('[Kanban delivery] ' . $e->getMessage());
@@ -120,8 +148,9 @@ foreach ($orders as $o) {
     'hr' => date(date('Y-m-d', $created) === date('Y-m-d', $now) ? 'H:i' : 'd/m H:i', $created),
     'min' => max(0, (int)floor(($now - $created) / 60)),
     'pv' => $prev,
+    'pvd' => !empty($o['scheduled_delivery_date']) ? (string)$o['scheduled_delivery_date'] . ' ' . substr((string)($o['scheduled_delivery_time'] ?? '00:00'), 0, 5) : '',
     'it' => $items[$id] ?? [],
   ];
 }
 
-kanban_out(['ok' => true, 'dias' => $days, 'agora' => date('H:i:s'), 'pedidos' => $out]);
+kanban_out(['ok' => true, 'dias' => $days, 'periodo' => $customPeriod, 'tipo' => $dateType, 'limite' => count($orders) >= 600, 'agora' => date('H:i:s'), 'pedidos' => $out]);
