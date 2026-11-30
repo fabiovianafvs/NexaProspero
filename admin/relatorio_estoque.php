@@ -47,6 +47,8 @@ $hasAvgCost = rest_col($pdo, 'custo_medio') && !$hideCost;
 $hasNumber = rest_col($pdo, 'numero_cadastro');
 $hasUnit = rest_col($pdo, 'unidade_estoque');
 $hasService = rest_col($pdo, 'is_service');
+$hasMin = rest_col($pdo, 'estoque_minimo');
+$hasMax = rest_col($pdo, 'estoque_maximo');
 
 $hasImage = rest_col($pdo, 'imagem');
 $hasBarcode = rest_col($pdo, 'codigo_barras');
@@ -57,7 +59,7 @@ $hasReference = rest_col($pdo, 'referencia');
 $mobile = (string)($_GET['m'] ?? '') === '1';
 $requested = isset($_GET['filtrar']) || isset($_GET['print']);
 $q = trim((string)($_GET['q'] ?? ''));
-$stockFilter = in_array((string)($_GET['estoque'] ?? ''), ['todos','positivos','negativos','zerados','positivos_zerados'], true) ? (string)$_GET['estoque'] : 'todos';
+$stockFilter = in_array((string)($_GET['estoque'] ?? ''), ['todos','positivos','negativos','zerados','positivos_zerados','abaixo_minimo'], true) ? (string)$_GET['estoque'] : 'todos';
 $statusFilter = in_array((string)($_GET['situacao'] ?? ''), ['ativos','inativos','todos'], true) ? (string)$_GET['situacao'] : 'ativos';
 $costMode = ((string)($_GET['custo'] ?? '') === 'medio' && $hasAvgCost) ? 'medio' : 'custo';
 $selectedCats = array_values(array_unique(array_filter(array_map(static fn($c) => trim((string)$c), (array)($_GET['cat'] ?? [])), static fn($c) => $c !== '')));
@@ -70,7 +72,7 @@ try {
 } catch (Throwable $e) {}
 
 $rows = [];
-$summary = ['itens' => 0, 'qtd' => 0.0, 'custo' => 0.0, 'venda' => 0.0];
+$summary = ['itens' => 0, 'qtd' => 0.0, 'custo' => 0.0, 'venda' => 0.0, 'abaixo_min' => 0.0, 'compra_qtd' => 0.0, 'compra_custo' => 0.0];
 $limit = 5000;
 $err = '';
 if ($requested && !$hasStock) $err = 'O controle de estoque não está ativo nesta empresa (coluna de estoque ausente).';
@@ -85,6 +87,7 @@ if ($requested && $hasStock) {
   elseif ($stockFilter === 'negativos') $where[] = "{$stockExpr} < 0";
   elseif ($stockFilter === 'zerados') $where[] = "{$stockExpr} = 0";
   elseif ($stockFilter === 'positivos_zerados') $where[] = "{$stockExpr} >= 0";
+  elseif ($stockFilter === 'abaixo_minimo') $where[] = $hasMin ? "COALESCE(p.estoque_minimo,0) > 0 AND {$stockExpr} < COALESCE(p.estoque_minimo,0)" : '1 = 0';
   if ($selectedCats) {
     $where[] = 'p.categoria IN (' . implode(',', array_fill(0, count($selectedCats), '?')) . ')';
     array_push($params, ...$selectedCats);
@@ -103,12 +106,19 @@ if ($requested && $hasStock) {
   elseif ($hasCost) $costExpr = 'COALESCE(p.custo,0)';
   $avgFallback = ($costMode === 'medio' && $hasCost) ? 'CASE WHEN COALESCE(p.custo_medio,0) > 0 THEN 0 ELSE 1 END' : '0';
   $whereSql = implode(' AND ', $where);
+  // Mínimo/máximo do cadastro; quantidade de compra = o que falta para chegar ao máximo.
+  $minExpr = $hasMin ? 'COALESCE(p.estoque_minimo,0)' : '0';
+  $maxExpr = $hasMax ? 'COALESCE(p.estoque_maximo,0)' : '0';
+  $buyExpr = "CASE WHEN {$maxExpr} > 0 AND {$stockExpr} < {$maxExpr} THEN {$maxExpr} - {$stockExpr} ELSE 0 END";
+  $belowExpr = "CASE WHEN {$minExpr} > 0 AND {$stockExpr} < {$minExpr} THEN 1 ELSE 0 END";
   try {
-    $st = $pdo->prepare("SELECT COUNT(*) itens, COALESCE(SUM({$stockExpr}),0) qtd, COALESCE(SUM({$stockExpr} * ({$costExpr})),0) custo, COALESCE(SUM({$stockExpr} * COALESCE(p.preco,0)),0) venda FROM produtos p WHERE {$whereSql}");
+    $st = $pdo->prepare("SELECT COUNT(*) itens, COALESCE(SUM({$stockExpr}),0) qtd, COALESCE(SUM({$stockExpr} * ({$costExpr})),0) custo, COALESCE(SUM({$stockExpr} * COALESCE(p.preco,0)),0) venda,
+      COALESCE(SUM({$belowExpr}),0) abaixo_min, COALESCE(SUM({$buyExpr}),0) compra_qtd, COALESCE(SUM(({$buyExpr}) * ({$costExpr})),0) compra_custo FROM produtos p WHERE {$whereSql}");
     $st->execute($params);
     $summary = array_map('floatval', $st->fetch(PDO::FETCH_ASSOC) ?: $summary);
     $sql = "SELECT p.id, " . ($hasNumber ? 'p.numero_cadastro' : 'NULL') . " AS numero_cadastro, p.nome, p.categoria, " . ($hasUnit ? 'p.unidade_estoque' : "'UN'") . " AS unidade,
         {$stockExpr} AS qtd, ({$costExpr}) AS custo_unit, COALESCE(p.preco,0) AS preco, {$avgFallback} AS custo_fallback,
+        {$minExpr} AS minimo, {$maxExpr} AS maximo, ({$buyExpr}) AS compra,
         " . ($hasImage ? 'p.imagem' : "''") . " AS imagem, " . ($hasBarcode ? 'p.codigo_barras' : "''") . " AS codigo_barras, " . ($hasReference ? 'p.referencia' : "''") . " AS referencia
       FROM produtos p WHERE {$whereSql} ORDER BY p.nome ASC LIMIT " . ($limit + 1);
     $st = $pdo->prepare($sql);
@@ -134,7 +144,7 @@ $query = static function (array $extra = []) use ($q, $stockFilter, $statusFilte
 if ((string)($_GET['print'] ?? '') === 'contagem') {
   $company = '';
   try { $st = $pdo->prepare('SELECT name FROM companies WHERE id = ?'); $st->execute([$cid]); $company = (string)($st->fetchColumn() ?: ''); } catch (Throwable $e) {}
-  $filterText = ['Estoque: ' . ['todos'=>'todos','positivos'=>'somente positivos','negativos'=>'somente negativos','zerados'=>'somente zerados','positivos_zerados'=>'positivos e zerados'][$stockFilter]];
+  $filterText = ['Estoque: ' . ['todos'=>'todos','positivos'=>'somente positivos','negativos'=>'somente negativos','zerados'=>'somente zerados','positivos_zerados'=>'positivos e zerados','abaixo_minimo'=>'abaixo do mínimo'][$stockFilter]];
   if ($selectedCats) $filterText[] = 'Categorias: ' . implode(', ', $selectedCats);
   if ($q !== '') $filterText[] = 'Busca: ' . $q;
   ?><!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Contagem de estoque</title>
@@ -189,6 +199,9 @@ finance_admin_start('Relatório de estoque', 'relatorio_estoque');
       'cu' => $hideCost ? null : (float)$r['custo_unit'],
       'p' => (float)$r['preco'],
       'f' => (int)$r['custo_fallback'] === 1 ? 1 : 0,
+      'mi' => (float)$r['minimo'],
+      'ma' => (float)$r['maximo'],
+      'cp' => (float)$r['compra'],
       'im' => $img !== '' ? '/uploads/products/' . rawurlencode($img) : '',
       'b' => trim((string)($r['codigo_barras'] ?? '')),
       'r' => trim((string)($r['referencia'] ?? '')),
@@ -243,6 +256,12 @@ finance_admin_start('Relatório de estoque', 'relatorio_estoque');
 .rm-kpi{flex:0 0 auto;background:#fff;border:1px solid var(--rm-line);border-radius:14px;padding:8px 12px;min-width:104px}
 .rm-kpi small{display:block;font-size:11px;font-weight:800;color:var(--rm-mut);text-transform:uppercase;letter-spacing:.03em}
 .rm-kpi strong{font-size:16px;white-space:nowrap}
+.rm-kpis-buy{margin-top:0}
+.rm-kpi.buy{border-color:#fdba74;background:#fff7ed}.rm-kpi.buy strong{color:#c2410c}
+.rm-card.low .rm-stock{background:#fff7ed;color:#c2410c}
+.rm-buy{display:flex;flex-wrap:wrap;gap:6px;margin-top:7px}
+.rm-buy span{font-size:12px;font-weight:700;color:#475569;background:#f1f5f9;border-radius:8px;padding:3px 8px}
+.rm-buy span.go{background:#c2410c;color:#fff}
 .rm-toolbar{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:6px 2px 8px;font-size:13px;color:var(--rm-mut);font-weight:700}
 .rm-toolbar select{width:auto;height:36px!important;min-height:36px!important;border-radius:10px!important;font-size:13px!important;padding:0 8px!important;margin:0!important}
 .rm-list{display:grid;gap:8px}
@@ -291,7 +310,7 @@ finance_admin_start('Relatório de estoque', 'relatorio_estoque');
 
     <div class="rm-sheet" id="rmSheet">
       <div class="rm-sheet-top"><strong>Filtros</strong><button type="button" data-rm-close>Fechar</button></div>
-      <div class="rm-group"><b>Estoque</b><?php $chips('estoque', ['todos'=>'Todos','positivos'=>'Positivos','negativos'=>'Negativos','zerados'=>'Zerados','positivos_zerados'=>'Positivos e zerados'], $stockFilter); ?></div>
+      <div class="rm-group"><b>Estoque</b><?php $chips('estoque', ['todos'=>'Todos','positivos'=>'Positivos','negativos'=>'Negativos','zerados'=>'Zerados','positivos_zerados'=>'Positivos e zerados','abaixo_minimo'=>'Abaixo do mínimo'], $stockFilter); ?></div>
       <div class="rm-group"><b>Situação</b><?php $chips('situacao', ['ativos'=>'Ativos','inativos'=>'Inativos','todos'=>'Todos'], $statusFilter); ?></div>
       <?php if ($hasAvgCost): ?><div class="rm-group"><b>Custo</b><?php $chips('custo', ['custo'=>'Custo','medio'=>'Custo médio'], $costMode); ?></div><?php endif; ?>
       <div class="rm-group"><b>Categorias <span id="rmCatsCount"><?= $selectedCats ? '(' . count($selectedCats) . ')' : '' ?></span></b>
@@ -320,6 +339,11 @@ finance_admin_start('Relatório de estoque', 'relatorio_estoque');
       <div class="rm-kpi"><small>Margem s/ venda</small><strong><?= rest_pct($totalMarginSale) ?></strong></div>
       <?php endif; ?>
     </div>
+    <?php if ($hasMin || $hasMax): ?><div class="rm-kpis rm-kpis-buy">
+      <?php if ($hasMin): ?><div class="rm-kpi buy"><small>Abaixo do mínimo</small><strong><?= number_format($summary['abaixo_min'], 0, ',', '.') ?></strong></div><?php endif; ?>
+      <?php if ($hasMax): ?><div class="rm-kpi buy"><small>Qtd. a comprar</small><strong><?= rest_qty($summary['compra_qtd']) ?></strong></div>
+      <?php if (!$hideCost): ?><div class="rm-kpi buy"><small>Custo da compra</small><strong><?= rest_money($summary['compra_custo']) ?></strong></div><?php endif; ?><?php endif; ?>
+    </div><?php endif; ?>
     <?php if ($truncated): ?><div class="rm-alert">Mostrando os primeiros <?= $limit ?> produtos. Os totais consideram todos. Use os filtros para reduzir a lista.</div><?php endif; ?>
     <div class="rm-toolbar">
       <span id="rmCount"><?= count($rows) ?> produto(s)</span>
@@ -329,6 +353,7 @@ finance_admin_start('Relatório de estoque', 'relatorio_estoque');
         <option value="qtd_asc">Menor estoque</option>
         <option value="preco_desc">Maior preço</option>
         <option value="total_desc">Maior valor em estoque</option>
+        <?php if ($hasMax): ?><option value="compra_desc">Maior qtd. a comprar</option><?php endif; ?>
       </select>
     </div>
     <div class="rm-list" id="rmList"></div>
@@ -374,10 +399,17 @@ finance_admin_start('Relatório de estoque', 'relatorio_estoque');
   var hasCost=<?= $hideCost ? 'false' : 'true' ?>;
 
   function card(r){
-    var cls=r.q<0?' neg':(r.q===0?' zero':'');
+    var low=r.mi>0&&r.q<r.mi;
+    var cls=r.q<0?' neg':(low?' low':(r.q===0?' zero':''));
+    var buy='';
+    if(r.mi>0||r.ma>0||r.cp>0){
+      buy='<div class="rm-buy">'+(r.mi>0?'<span>Mín '+qty(r.mi)+'</span>':'')+(r.ma>0?'<span>Máx '+qty(r.ma)+'</span>':'')
+        +(r.cp>0?'<span class="go">Comprar '+qty(r.cp)+' '+esc(r.u||'UN')+'</span>':'')+'</div>';
+    }
     var sub='#'+esc(r.c)+(r.g?' · '+esc(r.g):'');
     var price='Venda <b>'+money(r.p)+'</b>'+(hasCost?' · Custo <b>'+money(r.cu)+(r.f?'*':'')+'</b>':'');
     var det='';
+    if(hasCost&&r.cp>0) det+='<div style="grid-column:1/-1"><dt>Custo da compra</dt><dd>'+money(r.cp*r.cu)+'</dd></div>';
     if(hasCost){
       var mc=r.cu>0.0001?(r.p-r.cu)/r.cu*100:null, ms=r.p>0.0001?(r.p-r.cu)/r.p*100:null;
       det+='<div><dt>Total custo</dt><dd>'+money(r.q*r.cu)+'</dd></div>';
@@ -393,7 +425,7 @@ finance_admin_start('Relatório de estoque', 'relatorio_estoque');
     return '<article class="rm-card'+cls+'">'
       +'<div class="rm-main"><img loading="lazy" alt="" src="'+esc(r.im||'/assets/no-image.svg')+'" onerror="this.src=\'/assets/no-image.svg\'">'
       +'<div class="rm-info"><strong>'+esc(r.n)+'</strong><small>'+sub+'</small><div class="rm-price">'+price+'</div></div>'
-      +'<div class="rm-stock"><b>'+qty(r.q)+'</b><small>'+esc(r.u||'UN')+'</small></div></div>'
+      +'<div class="rm-stock"><b>'+qty(r.q)+'</b><small>'+(low?'▼ ':'')+esc(r.u||'UN')+'</small></div></div>'+buy
       +'<div class="rm-more"><dl class="rm-dl">'+det+'</dl><a class="rm-open" href="produto_form.php?id='+(+r.i)+'">Abrir cadastro do produto</a></div>'
       +'</article>';
   }
@@ -416,6 +448,7 @@ finance_admin_start('Relatório de estoque', 'relatorio_estoque');
     if(k==='qtd_desc') view.sort(function(a,b){ return b.q-a.q; });
     else if(k==='qtd_asc') view.sort(function(a,b){ return a.q-b.q; });
     else if(k==='preco_desc') view.sort(function(a,b){ return b.p-a.p; });
+    else if(k==='compra_desc') view.sort(function(a,b){ return b.cp-a.cp; });
     else if(k==='total_desc') view.sort(function(a,b){ return b.q*b.p-a.q*a.p; });
     else view.sort(function(a,b){ return col.compare(a.n,b.n); });
     reset();
@@ -442,14 +475,17 @@ finance_admin_start('Relatório de estoque', 'relatorio_estoque');
 .rest-cats-panel input{width:auto;margin:0}
 .rest-cats-tools{display:flex;gap:6px;justify-content:space-between;border-bottom:1px solid #e2e8f0;padding-bottom:6px;margin-bottom:6px}
 .rest-cats-tools input{flex:1;height:30px;min-height:30px;padding:2px 8px;font-size:12px}
-.rest-kpis{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:10px;margin-bottom:10px}
+.rest-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px;margin-bottom:10px}
+.rest-kpi.buy{border-color:#fdba74;background:#fff7ed}.rest-kpi.buy strong{color:#c2410c}
+.rest-table td.rest-buy{color:#c2410c;font-weight:900}
+.rest-table td.rest-low{color:#c2410c;font-weight:800}
 .rest-kpi{background:#fff;border:1px solid #dbe4f0;border-radius:14px;padding:8px 14px;display:flex;align-items:baseline;justify-content:space-between;gap:10px;flex-wrap:wrap;min-width:0}
 .rest-kpi small{color:#64748b;font-weight:800;font-size:12px}
 .rest-kpi strong{font-size:clamp(16px,1.5vw,20px);color:#0f172a;white-space:nowrap}
 .rest-table td.rest-neg{color:#b91c1c;font-weight:800}
 .rest-table td.rest-zero{color:#94a3b8}
 .rest-note{font-size:11.5px;color:#64748b;margin:6px 0 0}
-@media(max-width:1200px){.rest-filter{grid-template-columns:repeat(2,minmax(0,1fr))}.rest-kpis{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:1200px){.rest-filter{grid-template-columns:repeat(2,minmax(0,1fr))}}
 </style>
 <?php finance_page_header('Relatório de estoque', ''); ?>
 <?php if ($err !== ''): ?><div class="msg err"><?= finance_h($err) ?></div><?php endif; ?>
@@ -459,7 +495,7 @@ finance_admin_start('Relatório de estoque', 'relatorio_estoque');
     <input type="hidden" name="filtrar" value="1">
     <label>Produto<input name="q" value="<?= finance_h($q) ?>" placeholder="Código, nome, referência ou código de barras"></label>
     <label>Estoque<select name="estoque">
-      <?php foreach (['todos'=>'Todos','positivos'=>'Somente positivos','negativos'=>'Somente negativos','zerados'=>'Somente zerados','positivos_zerados'=>'Positivos e zerados'] as $v => $l): ?><option value="<?= $v ?>" <?= $stockFilter === $v ? 'selected' : '' ?>><?= $l ?></option><?php endforeach; ?>
+      <?php foreach (['todos'=>'Todos','positivos'=>'Somente positivos','negativos'=>'Somente negativos','zerados'=>'Somente zerados','positivos_zerados'=>'Positivos e zerados','abaixo_minimo'=>'Abaixo do mínimo'] as $v => $l): ?><option value="<?= $v ?>" <?= $stockFilter === $v ? 'selected' : '' ?>><?= $l ?></option><?php endforeach; ?>
     </select></label>
     <div class="rest-field"><span>Categorias</span><details class="rest-cats"><summary><span id="restCatsLabel"><?= $selectedCats ? finance_h(count($selectedCats) === 1 ? $selectedCats[0] : count($selectedCats) . ' categorias') : 'Todas as categorias' ?></span><span>▾</span></summary>
       <div class="rest-cats-panel">
@@ -491,26 +527,34 @@ finance_admin_start('Relatório de estoque', 'relatorio_estoque');
     <div class="rest-kpi"><small>Margem s/ custo</small><strong><?= rest_pct($totalMarginCost) ?></strong></div>
     <div class="rest-kpi"><small>Margem s/ venda</small><strong><?= rest_pct($totalMarginSale) ?></strong></div>
     <?php endif; ?>
+    <?php if ($hasMin): ?><div class="rest-kpi buy"><small>Abaixo do mínimo</small><strong><?= number_format($summary['abaixo_min'], 0, ',', '.') ?></strong></div><?php endif; ?>
+    <?php if ($hasMax): ?><div class="rest-kpi buy"><small>Qtd. a comprar</small><strong><?= rest_qty($summary['compra_qtd']) ?></strong></div>
+    <?php if (!$hideCost): ?><div class="rest-kpi buy"><small>Custo da compra</small><strong><?= rest_money($summary['compra_custo']) ?></strong></div><?php endif; ?><?php endif; ?>
   </div>
   <div class="finance-card">
     <?php if ($truncated): ?><div class="msg err">Mostrando os primeiros <?= $limit ?> produtos. Os totais acima consideram todos os <?= number_format($summary['itens'], 0, ',', '.') ?>. Use os filtros para reduzir a lista.</div><?php endif; ?>
     <?php require_once __DIR__ . '/../config/grid_preferences.php'; echo nexa_grid_assets(); ?>
     <table class="rest-table"<?= nexa_grid_auto_attrs($pdo, 'auto_relatorio_estoque') ?>>
-      <thead><tr><th>Código</th><th>Produto</th><th>Categoria</th><th>Un.</th><th class="num">Quantidade</th><?php if (!$hideCost): ?><th class="num">Custo unitário</th><th class="num">Total custo</th><?php endif; ?><th class="num">Valor de venda</th><th class="num">Total venda</th><?php if (!$hideCost): ?><th class="num">Margem s/ custo</th><th class="num">Margem s/ venda</th><?php endif; ?></tr></thead>
+      <thead><tr><th>Código</th><th>Produto</th><th>Categoria</th><th>Un.</th><th class="num">Quantidade</th><th class="num">Mínimo</th><th class="num">Máximo</th><th class="num" title="Quanto falta para chegar ao estoque máximo">Qtd. compra</th><?php if (!$hideCost): ?><th class="num">Custo unitário</th><th class="num">Total custo</th><?php endif; ?><th class="num">Valor de venda</th><th class="num">Total venda</th><?php if (!$hideCost): ?><th class="num">Margem s/ custo</th><th class="num">Margem s/ venda</th><?php endif; ?></tr></thead>
       <tbody>
-      <?php if (!$rows): ?><tr><td colspan="<?= $hideCost ? 7 : 11 ?>">Nenhum produto encontrado com esses filtros.</td></tr><?php endif; ?>
+      <?php if (!$rows): ?><tr><td colspan="<?= $hideCost ? 10 : 14 ?>">Nenhum produto encontrado com esses filtros.</td></tr><?php endif; ?>
       <?php foreach ($rows as $r):
         $qty = (float)$r['qtd']; $cost = (float)$r['custo_unit']; $price = (float)$r['preco'];
         $mCost = $cost > 0.0001 ? ($price - $cost) / $cost * 100 : null;
         $mSale = $price > 0.0001 ? ($price - $cost) / $price * 100 : null;
         $fallback = (int)$r['custo_fallback'] === 1;
+        $min = (float)$r['minimo']; $max = (float)$r['maximo']; $buy = (float)$r['compra'];
+        $below = $min > 0 && $qty < $min;
       ?>
         <tr>
           <td data-sort="<?= finance_h(str_pad($code($r), 12, '0', STR_PAD_LEFT)) ?>"><a href="produto_form.php?id=<?= (int)$r['id'] ?>">#<?= finance_h($code($r)) ?></a></td>
           <td title="<?= finance_h($r['nome']) ?>"><?= finance_h($r['nome']) ?></td>
           <td><?= finance_h($r['categoria'] ?? '') ?></td>
           <td><?= finance_h($r['unidade'] ?? '') ?></td>
-          <td class="num <?= $qty < 0 ? 'rest-neg' : ($qty == 0.0 ? 'rest-zero' : '') ?>" data-sort="<?= $qty ?>"><?= rest_qty($qty) ?></td>
+          <td class="num <?= $qty < 0 ? 'rest-neg' : ($below ? 'rest-low' : ($qty == 0.0 ? 'rest-zero' : '')) ?>" data-sort="<?= $qty ?>"<?= $below ? ' title="Abaixo do mínimo"' : '' ?>><?= rest_qty($qty) ?><?= $below ? ' ▼' : '' ?></td>
+          <td class="num <?= $min > 0 ? '' : 'rest-zero' ?>" data-sort="<?= $min ?>"><?= $min > 0 ? rest_qty($min) : '—' ?></td>
+          <td class="num <?= $max > 0 ? '' : 'rest-zero' ?>" data-sort="<?= $max ?>"><?= $max > 0 ? rest_qty($max) : '—' ?></td>
+          <td class="num <?= $buy > 0 ? 'rest-buy' : 'rest-zero' ?>" data-sort="<?= $buy ?>"><?= $buy > 0 ? rest_qty($buy) : '—' ?></td>
           <?php if (!$hideCost): ?>
           <td class="num" data-sort="<?= $cost ?>"<?= $fallback ? ' title="Sem custo médio: usado o custo do cadastro"' : '' ?>><?= rest_money($cost) ?><?= $fallback ? '*' : '' ?></td>
           <td class="num" data-sort="<?= $qty * $cost ?>"><?= rest_money($qty * $cost) ?></td>
@@ -525,7 +569,7 @@ finance_admin_start('Relatório de estoque', 'relatorio_estoque');
       <?php endforeach; ?>
       </tbody>
     </table>
-    <p class="rest-note">Margem s/ custo = (venda − custo) ÷ custo. Margem s/ venda = (venda − custo) ÷ venda. Serviços não entram.<?= $costMode === 'medio' ? ' * Produto sem custo médio: usado o custo do cadastro.' : '' ?></p>
+    <p class="rest-note">Margem s/ custo = (venda − custo) ÷ custo. Margem s/ venda = (venda − custo) ÷ venda. Qtd. compra = máximo − estoque (só para produtos com máximo cadastrado). ▼ = abaixo do mínimo. Serviços não entram.<?= $costMode === 'medio' ? ' * Produto sem custo médio: usado o custo do cadastro.' : '' ?></p>
   </div>
 <?php endif; ?>
 <script>
