@@ -10,6 +10,31 @@ $error = '';
 $success = '';
 $diagTerm = trim((string)($_GET['produto'] ?? ''));
 
+// Impressão na cozinha por categoria: marca/desmarca o campo "Impressão na cozinha"
+// (produtos.imprimir_cozinha) de todos os produtos das categorias escolhidas,
+// só da empresa atual. Usado pelas Comandas e pela impressão automática do Delivery.
+function maintenance_kitchen_column(PDO $pdo, string $column): bool {
+  try {
+    $st = $pdo->prepare('SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ? LIMIT 1');
+    $st->execute(['produtos', $column]);
+    return (bool)$st->fetchColumn();
+  } catch (Throwable $e) { return false; }
+}
+function maintenance_kitchen_preview(PDO $pdo, int $companyId): array {
+  if (!maintenance_kitchen_column($pdo, 'imprimir_cozinha')) return [];
+  $groupParts = [];
+  if (maintenance_kitchen_column($pdo, 'grupo_impressao')) $groupParts[] = "NULLIF(TRIM(grupo_impressao),'')";
+  if (maintenance_kitchen_column($pdo, 'grupo_producao')) $groupParts[] = "NULLIF(TRIM(grupo_producao),'')";
+  $groupParts[] = "NULLIF(TRIM(categoria),'')";
+  $groupParts[] = "'Cozinha'";
+  $st = $pdo->prepare("SELECT COALESCE(NULLIF(TRIM(categoria),''),'(sem categoria)') AS categoria, COUNT(*) AS total,
+      SUM(CASE WHEN COALESCE(imprimir_cozinha,0)=1 THEN 1 ELSE 0 END) AS marcados,
+      GROUP_CONCAT(DISTINCT COALESCE(" . implode(', ', $groupParts) . ") SEPARATOR ', ') AS setores
+    FROM produtos WHERE company_id = ? GROUP BY COALESCE(NULLIF(TRIM(categoria),''),'(sem categoria)') ORDER BY categoria");
+  $st->execute([$companyId]);
+  return $st->fetchAll(PDO::FETCH_ASSOC) ?: [];
+}
+
 try {
   $schema = product_maintenance_ensure_schema($pdo);
   if (empty($schema['ok'])) {
@@ -33,6 +58,23 @@ try {
       $success = $updated > 0
         ? $updated . ' produto(s) tiveram a configuração de categoria uniformizada com sucesso.'
         : 'Nenhuma categoria com configuração de visibilidade mista foi encontrada.';
+    } elseif ($action === 'kitchen_print_by_category') {
+      if (!maintenance_kitchen_column($pdo, 'imprimir_cozinha')) throw new RuntimeException('Esta base ainda não tem o campo "Impressão na cozinha" no cadastro de produtos.');
+      $kitchenCats = array_values(array_unique(array_filter(array_map(static fn($c) => trim((string)$c), (array)($_POST['kitchen_cat'] ?? [])), static fn($c) => $c !== '')));
+      if (!$kitchenCats) throw new RuntimeException('Escolha ao menos uma categoria.');
+      if (empty($_POST['confirm'])) throw new RuntimeException('Marque a confirmação antes de executar a rotina.');
+      $kitchenOn = (string)($_POST['kitchen_mode'] ?? 'on') !== 'off';
+      $named = array_values(array_filter($kitchenCats, static fn($c) => $c !== '(sem categoria)'));
+      $where = [];
+      $params = [$kitchenOn ? 1 : 0, $companyId];
+      if ($named) { $where[] = 'TRIM(categoria) IN (' . implode(',', array_fill(0, count($named), '?')) . ')'; array_push($params, ...$named); }
+      if (in_array('(sem categoria)', $kitchenCats, true)) $where[] = "(categoria IS NULL OR TRIM(categoria) = '')";
+      $st = $pdo->prepare('UPDATE produtos SET imprimir_cozinha = ? WHERE company_id = ? AND (' . implode(' OR ', $where) . ') AND COALESCE(imprimir_cozinha,0) <> ' . ($kitchenOn ? 1 : 0));
+      $st->execute($params);
+      $changed = $st->rowCount();
+      $success = $changed > 0
+        ? $changed . ' produto(s) de ' . implode(', ', $kitchenCats) . ($kitchenOn ? ' agora estão marcados para Impressão na cozinha.' : ' foram desmarcados da Impressão na cozinha.')
+        : 'Nenhum produto precisou ser alterado: as categorias escolhidas já estavam ' . ($kitchenOn ? 'marcadas.' : 'desmarcadas.');
     } elseif ($action === 'hide_all_catalog_categories') {
       if (empty($_POST['confirm'])) throw new RuntimeException('Marque a confirmação antes de executar a rotina.');
       $result = product_maintenance_hide_all_catalog_categories($pdo, $companyId);
@@ -43,6 +85,7 @@ try {
     }
   }
 
+  $kitchenPreview = maintenance_kitchen_preview($pdo, $companyId);
   $preview = product_maintenance_visibility_preview($pdo, $companyId, false, 100);
   $categoryPreview = product_maintenance_category_visibility_preview($pdo, $companyId, false, 100);
   $hideCatalogPreview = product_maintenance_hide_catalogs_preview($pdo, $companyId, 100);
@@ -73,6 +116,7 @@ try {
     'mixed_categories' => 0, 'categories_count' => 0, 'samples' => [], 'message' => '',
   ];
   $categoryPreview = ['mixed_categories' => 0, 'affected_count' => 0, 'samples' => []];
+  $kitchenPreview = $kitchenPreview ?? [];
   $hideCatalogPreview = ['company_id' => $companyId, 'categories_count' => 0, 'categories_to_change' => 0, 'products_count' => 0, 'active_products_count' => 0, 'records_to_change' => 0, 'samples' => []];
   $diagnostics = [];
   $deliveryListIds = $deliverySearchIds = $publicListIds = $publicSearchIds = [];
@@ -126,6 +170,47 @@ admin_topbar('Utilitários - Manutenção de Produtos', 'manutencao_produtos');
   <div class="maint-stat"><span>Importados a corrigir</span><strong><?= (int)($preview['affected_count'] ?? 0) ?></strong></div>
   <div class="maint-stat"><span>Categorias mistas - geral</span><strong><?= (int)($categoryPreview['mixed_categories'] ?? 0) ?></strong></div>
   <div class="maint-stat"><span>Importados inativos</span><strong><?= (int)($preview['inactive_count'] ?? 0) ?></strong></div>
+</div>
+
+<div class="maint-card" id="impressao-cozinha">
+  <div class="maint-card-head">
+    <div>
+      <h2>Impressão na cozinha por categoria</h2>
+      <div class="maint-muted">Marca ou desmarca, de uma só vez, a opção <strong>Impressão na cozinha</strong> do cadastro de todos os produtos das categorias escolhidas. Só produtos marcados vão para a impressora da cozinha (Comandas e impressão automática do Delivery).</div>
+    </div>
+  </div>
+  <div class="maint-warning"><strong>Escopo protegido:</strong> altera somente o campo <strong>Impressão na cozinha</strong> dos produtos da empresa atual (company_id <?= (int)$companyId ?>). A coluna <strong>Setor de impressão</strong> mostra para qual impressora o produto vai: ele precisa ser um dos setores configurados no Agente de Impressão.</div>
+  <?php if (!$kitchenPreview): ?>
+    <div class="maint-empty">Nenhum produto encontrado (ou a base ainda não tem o campo "Impressão na cozinha").</div>
+  <?php else: ?>
+    <form method="post" onsubmit="return confirm('Confirma alterar a Impressão na cozinha de todos os produtos das categorias marcadas?');">
+      <input type="hidden" name="csrf" value="<?= product_maintenance_h(product_maintenance_csrf_token()) ?>">
+      <input type="hidden" name="action" value="kitchen_print_by_category">
+      <div class="maint-table-wrap" style="max-height:360px;overflow:auto">
+        <table class="maint-table">
+          <thead><tr><th style="width:34px"><input type="checkbox" id="kitchenCatAll" title="Marcar todas"></th><th>Categoria</th><th>Produtos</th><th>Marcados p/ cozinha</th><th>Setor de impressão</th></tr></thead>
+          <tbody>
+          <?php foreach ($kitchenPreview as $row): $tot = (int)$row['total']; $mk = (int)$row['marcados']; ?>
+            <tr>
+              <td><input type="checkbox" name="kitchen_cat[]" value="<?= product_maintenance_h($row['categoria']) ?>" class="kitchen-cat"></td>
+              <td><strong><?= product_maintenance_h($row['categoria']) ?></strong></td>
+              <td><?= $tot ?></td>
+              <td class="<?= $mk === $tot ? 'maint-ok' : ($mk === 0 ? 'maint-bad' : '') ?>"><?= $mk ?> de <?= $tot ?></td>
+              <td><?php foreach (array_filter(array_map('trim', explode(',', (string)$row['setores']))) as $setor): ?><span class="maint-chip"><?= product_maintenance_h($setor) ?></span><?php endforeach; ?></td>
+            </tr>
+          <?php endforeach; ?>
+          </tbody>
+        </table>
+      </div>
+      <div style="display:flex;gap:14px;flex-wrap:wrap;margin-top:14px;font-size:13px;font-weight:800;color:#334155">
+        <label style="display:flex;gap:6px;align-items:center;margin:0"><input type="radio" name="kitchen_mode" value="on" checked> Marcar "Impressão na cozinha"</label>
+        <label style="display:flex;gap:6px;align-items:center;margin:0"><input type="radio" name="kitchen_mode" value="off"> Desmarcar</label>
+      </div>
+      <label class="maint-confirm"><input type="checkbox" name="confirm" value="1" required> <span>Confirmo a alteração dos produtos das categorias marcadas <strong>somente da empresa atual</strong>.</span></label>
+      <button class="btn btn-primary" type="submit">Aplicar nas categorias marcadas</button>
+    </form>
+    <script>document.getElementById('kitchenCatAll')?.addEventListener('change',function(){var on=this.checked;document.querySelectorAll('.kitchen-cat').forEach(function(c){c.checked=on;});});</script>
+  <?php endif; ?>
 </div>
 
 <div class="maint-card">
