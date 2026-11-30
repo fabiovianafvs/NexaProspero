@@ -83,4 +83,4 @@ table[data-ntg-auto]:not(.ntg-table){visibility:hidden}
 .ntg-menu .ntg-icon svg{margin-right:7px}
 .ntg-menu .ntg-icon::after{content:attr(aria-label);font-weight:700;color:#0f172a}
 /* Botões de texto ao lado dos ícones (ex.: Faturar na O.S.): mesma altura e alinhados, mesmo quando a tela tem botões maiores. */
-.ntg-icons>.ntg-mini,.ntg-icons>form>.ntg-mini{height:32px!important;min-height:32px!important;padding:0 10px!important;margin:0!important;line-height:1!important;align-self:center;box-sizing:border-box;vertical-align:middle}
+.ntg-icons .ntg-mini{height:32px!important;min-height:32px!important;padding:0 10px!important;margin:0!important;line-height:1!important;align-self:center;box-sizing:border-box;vertical-align:middle}

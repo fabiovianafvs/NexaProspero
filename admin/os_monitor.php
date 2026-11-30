@@ -35,6 +35,7 @@ $stmt=$pdo->prepare($sql);$stmt->execute($params);$rows=$stmt->fetchAll(PDO::FET
 $stmt=$pdo->prepare("SELECT id,name,color FROM os_statuses WHERE company_id=? AND active=1 ORDER BY sort_order,id");$stmt->execute(array($companyId));$statuses=$stmt->fetchAll(PDO::FETCH_ASSOC);
 
 $sumP=0;$sumS=0;$sumG=0;foreach($rows as $r){$sumP+=(float)$r['total_products'];$sumS+=(float)$r['total_services'];$sumG+=(float)$r['total_general'];}
+if (!$osMobile) $GLOBALS['ADMIN_LAYOUT_WIDE'] = true; // usa toda a largura no computador
 os_page_start('Monitor de O.S.','monitor');
 echo nexa_ml_redirect_script();
 if ($osMobile) {
@@ -155,10 +156,21 @@ if ($osMobile) {
   os_page_end();
   exit;
 }
+// Computador: tela mais compacta (filtros e botões numa linha, linhas do grid mais baixas, ações alinhadas).
+echo '<style>@media(min-width:761px){'
+ .'.os-mon-page .os-title-row{margin-bottom:8px}.os-mon-page .os-title-row h1{font-size:22px}.os-mon-page .os-title-row .btn{min-height:36px}'
+ .'.os-mon-page .card{margin-bottom:10px;padding:4px 6px!important}.os-mon-page .card-head{padding:9px 14px}.os-mon-page .card-body{padding:10px 14px}'
+ .'.os-module .filter-grid.os-mon-filters{gap:8px 10px}.os-mon-filters label{margin-bottom:3px}'
+ .'.os-mon-grid-card{position:relative}.os-mon-grid-card .card-body{padding:8px 10px}.os-mon-grid-card .ntg-auto-bar{position:absolute;top:5px;right:14px;margin:0;z-index:5}'
+ .'.os-module .os-monitor-table td{padding-top:5px;padding-bottom:5px}.os-module .os-monitor-table th{padding-top:7px;padding-bottom:7px}'
+ .'.os-module .os-monitor-table .os-row-actions{display:flex;align-items:center;justify-content:flex-end;gap:4px;flex-wrap:nowrap}'
+ .'.os-module .os-monitor-table .os-row-actions .ntg-mini{height:32px!important;min-height:32px!important;padding:0 10px!important;margin:0!important}'
+ .'}@media(min-width:1300px){.os-module .filter-grid.os-mon-filters{grid-template-columns:minmax(220px,2fr) repeat(5,minmax(112px,1fr)) auto}.os-mon-filters .filter-actions{grid-column:auto;flex-wrap:nowrap;min-height:40px}.os-mon-filters .filter-count{white-space:nowrap}}</style>';
+echo '<div class="os-mon-page">';
 echo '<div class="os-title-row"><h1>Monitor de O.S.</h1><div class="spacer"></div><a class="btn btn-primary" href="os_editar.php">+ Nova O.S.</a></div>';
 if(isset($_GET['ok']))echo '<div class="alert alert-ok">'.os_e($_GET['ok']).'</div>';
 if($photoCleanupCount>0)echo '<div class="alert alert-ok">'.(int)$photoCleanupCount.' foto(s) de avaria de O.S. concluída(s) há mais de 48 horas foram removidas automaticamente. As marcações e observações foram preservadas.</div>';
-echo '<div class="card"><div class="card-head">Filtros</div><div class="card-body"><form method="get"><div class="filter-grid">';
+echo '<div class="card"><div class="card-head">Filtros</div><div class="card-body"><form method="get"><div class="filter-grid os-mon-filters">';
 echo '<div class="filter-search"><label>Pesquisar</label><input name="q" value="'.os_e($q).'" placeholder="Nº O.S., cliente, documento, problema ou campo personalizado"></div>';
 echo '<div><label>Status</label><select name="status_id"><option value="0">Todos</option>';foreach($statuses as $s)echo '<option value="'.(int)$s['id'].'" '.($statusId==(int)$s['id']?'selected':'').'>'.os_e($s['name']).'</option>';echo '</select></div>';
 echo '<div><label>Faturamento</label><select name="billing_status"><option value="">Todos</option>';foreach(array('PENDENTE'=>'Pendente','ENVIADA_PDV'=>'Fluxo anterior / PDV','FATURADA'=>'Faturada','CANCELADA'=>'Cancelada') as $k=>$v)echo '<option value="'.$k.'" '.($billing===$k?'selected':'').'>'.$v.'</option>';echo '</select></div>';
@@ -167,7 +179,7 @@ echo '<div><label>Data inicial</label><input type="date" name="date_from" value=
 echo '<div class="filter-actions"><button class="btn btn-primary" type="submit">Filtrar</button><a class="btn btn-secondary" href="os_monitor.php">Limpar</a><span class="muted small filter-count">'.count($rows).' O.S. encontrada(s)</span></div></div></form></div></div>';
 echo '<style>.os-monitor-kpis .total-box{padding:8px 14px;border-radius:14px;display:flex;align-items:baseline;justify-content:space-between;gap:10px;flex-wrap:wrap}.os-monitor-kpis .total-box span{font-size:12px}.os-monitor-kpis .total-box strong{margin:0;font-size:clamp(17px,1.7vw,21px)}</style>';
 echo '<div class="totals os-monitor-kpis" style="margin-bottom:12px"><div class="total-box"><span>Total em produtos</span><strong>'.os_money($sumP).'</strong></div><div class="total-box"><span>Total em serviços</span><strong>'.os_money($sumS).'</strong></div><div class="total-box"><span>Total geral</span><strong>'.os_money($sumG).'</strong></div></div>';
-echo '<div class="card"><div class="card-head">Ordens de Serviço</div><div class="card-body table-wrap os-monitor-table-wrap">'.nexa_grid_assets().'<table class="table os-monitor-table"'.nexa_grid_auto_attrs($pdo,'auto_os_monitor').'><thead><tr><th>O.S.</th><th>Abertura</th><th>Cliente</th><th>Status</th><th>Itens</th><th class="num">Produtos</th><th class="num">Serviços</th><th class="num">Total</th><th>Faturamento</th><th>Ações</th></tr></thead><tbody>';
+echo '<div class="card os-mon-grid-card"><div class="card-head">Ordens de Serviço</div><div class="card-body table-wrap os-monitor-table-wrap">'.nexa_grid_assets().'<table class="table os-monitor-table"'.nexa_grid_auto_attrs($pdo,'auto_os_monitor').'><thead><tr><th>O.S.</th><th>Abertura</th><th>Cliente</th><th>Status</th><th>Itens</th><th class="num">Produtos</th><th class="num">Serviços</th><th class="num">Total</th><th>Faturamento</th><th>Ações</th></tr></thead><tbody>';
 if(!$rows)echo '<tr><td colspan="10" class="muted">Nenhuma O.S. encontrada.</td></tr>';
 foreach($rows as $r){
  $rowColor=os_ui_hex_color(isset($r['status_color'])?$r['status_color']:null,'#64748B');
@@ -178,4 +190,5 @@ foreach($rows as $r){
  echo '</div></td></tr>';
 }
 echo '</tbody></table></div></div>';
+echo '</div>'; // .os-mon-page
 os_page_end();
