@@ -146,7 +146,7 @@ if (!function_exists('access_permissions_catalog')) {
       'financeiro_dashboard' => ['label' => 'Dashboard financeiro', 'group' => 'Financeiro', 'module' => 'financeiro', 'pages' => ['financeiro.php'], 'nav' => ['fin_dashboard']],
       'financeiro_pessoas' => ['label' => 'Pessoas', 'group' => 'Financeiro', 'module' => ['financeiro','delivery','orcamento'], 'pages' => ['financeiro_pessoas.php','pessoa_aniversario_whatsapp.php'], 'nav' => ['fin_pessoas']],
       'financeiro_receber' => ['label' => 'Contas a receber / Controle de Cartões', 'group' => 'Financeiro', 'module' => 'financeiro', 'pages' => ['financeiro_contas_receber.php','financeiro_cartoes.php','financeiro_recibo_baixa.php','financeiro_recibo_whatsapp.php'], 'nav' => ['fin_receber','fin_cartoes']],
-      'financeiro_pagar' => ['label' => 'Contas a pagar', 'group' => 'Financeiro', 'module' => 'financeiro', 'pages' => ['financeiro_contas_pagar.php'], 'nav' => ['fin_pagar']],
+      'financeiro_pagar' => ['label' => 'Contas a pagar', 'group' => 'Financeiro', 'module' => 'financeiro', 'pages' => ['financeiro_contas_pagar.php','financeiro_recibo_pagar.php'], 'nav' => ['fin_pagar']],
       'financeiro_despesas_fixas' => ['label' => 'Despesas fixas', 'group' => 'Financeiro', 'module' => 'financeiro', 'pages' => ['financeiro_despesas_fixas.php'], 'nav' => ['fin_fixas']],
       'financeiro_vales' => ['label' => 'Vales', 'group' => 'Financeiro', 'module' => 'financeiro', 'pages' => ['financeiro_vales.php','financeiro_vales_ajax.php'], 'nav' => ['fin_vales']],
       'financeiro_movimentos' => ['label' => 'Movimento financeiro', 'group' => 'Financeiro', 'module' => 'financeiro', 'pages' => ['financeiro_movimentos.php'], 'nav' => ['fin_mov']],

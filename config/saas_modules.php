@@ -813,7 +813,7 @@ if (!function_exists('saas_admin_page_required_modules')) {
       'api.php' => ['api'],
       'financeiro.php', 'financeiro_plano_contas.php',
       'financeiro_centros_custo.php', 'financeiro_caixas_bancos.php',
-      'financeiro_contas_receber.php', 'financeiro_boletos.php', 'financeiro_boleto_itau.php', 'financeiro_boleto_imprimir.php', 'financeiro_boleto_whatsapp.php', 'financeiro_itau.php', 'financeiro_contas_pagar.php', 'financeiro_despesas_fixas.php',
+      'financeiro_contas_receber.php', 'financeiro_boletos.php', 'financeiro_boleto_itau.php', 'financeiro_boleto_imprimir.php', 'financeiro_boleto_whatsapp.php', 'financeiro_itau.php', 'financeiro_contas_pagar.php', 'financeiro_recibo_pagar.php', 'financeiro_despesas_fixas.php',
       'financeiro_movimentos.php', 'financeiro_conciliacao.php', 'financeiro_resultado.php', 'configuracoes_cre.php', 'configuracoes_cpa.php', 'configuracoes_caixa.php', 'relatorio_inadimplencia.php', 'relatorio_fluxo_caixa.php' => ['financeiro'],
       'orcamentos.php', 'orcamento_editar.php', 'orcamento_ajax.php', 'orcamento_configuracoes.php' => ['orcamento'],
       'delivery_control.php', 'delivery_control_view.php', 'delivery_orders.php', 'delivery_manifest.php', 'delivery_manifest_view.php', 'delivery_separation_print.php', 'delivery_vehicles.php', 'delivery_fiscal_queue.php' => ['controle_entregas'],
