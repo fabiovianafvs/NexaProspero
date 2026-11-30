@@ -3,6 +3,15 @@ declare(strict_types=1);
 require __DIR__ . '/_bootstrap.php';
 require_once __DIR__ . '/../config/mobile_list.php';
 $ordersMobile = nexa_ml_is_mobile();
+// Kanban do Delivery: depois de trocar o status, o pedido_status.php volta para
+// pedidos.php?kanban_ack=1 (com ok= ou err=). Aqui só devolve o resultado, sem montar a tela.
+if (isset($_GET['kanban_ack'])) {
+  header('Content-Type: application/json; charset=utf-8');
+  header('Cache-Control: no-store');
+  $kanbanErr = trim((string)($_GET['err'] ?? ''));
+  echo json_encode(['ok' => $kanbanErr === '', 'message' => $kanbanErr !== '' ? $kanbanErr : trim((string)($_GET['ok'] ?? ''))], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+  exit;
+}
 require __DIR__ . '/_chrome.php';
 require_once __DIR__ . '/../config/company_sequences.php';
 require_once __DIR__ . '/../config/saas_modules.php';
@@ -987,8 +996,10 @@ setTimeout(function(){ if(!document.documentElement.classList.contains('orders-g
     <?php if ($reportsEnabled): ?>
       <a class="btn" href="<?= pedidos_h($reportsUrl) ?>">Relatórios</a>
     <?php endif; ?>
+    <?php if (!$ordersCrossContext): ?><button type="button" class="btn btn-primary" id="kbOpen" title="Pedidos do Catálogo de Pedidos (Delivery) em colunas por status">🗂️ Kanban Delivery</button><?php endif; ?>
   </div>
 </div>
+<?php if (!$ordersCrossContext) require __DIR__ . '/_pedidos_kanban.php'; ?>
 
 <?php if ($ordersCrossContext): ?>
   <div class="pedidos-alert pedidos-alert-success"><strong>V11.46 · Vendas Multiempresa.</strong> Esta tela está consultando <strong><?= pedidos_h($ordersCompanyName !== '' ? $ordersCompanyName : ('Empresa #' . $ordersCompanyId)) ?></strong>. NFC-e/NF-e em HOMOLOGAÇÃO podem ser emitidas pelos fluxos protegidos. Edição, alteração de status, WhatsApp/E-mail, lotes e demais operações não homologadas continuam bloqueadas pelo F11; as impressões operacionais já homologadas permanecem disponíveis.</div>

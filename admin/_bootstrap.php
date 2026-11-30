@@ -241,7 +241,7 @@ $salesPrintingPages = [
 ];
 $salesBlockedPages = [
   'pedido.php','pedido_editar.php','pedido_regularizacao.php','pedido_status.php','pedido_whatsapp.php','pedido_finalizado.php',
-  'pedidos_contratos_lote.php',
+  'pedidos_contratos_lote.php','pedidos_kanban_api.php',
 ];
 if ($isCrossMultiCompany && in_array($pageLower, $salesBlockedPages, true)) {
   access_render_denied('V11.32 Multiempresa: esta função de Vendas ainda não foi homologada no contexto F11. Já estão liberados Dashboard, Consulta de Pedidos, Pedido PDV, Venda Mobile, PDV Resumido, Caixa, Comandas, Pedido Detalhado, impressões operacionais e configuração/QR/agentes de Comandas. Edição/status posterior, envios do pedido e emissão fiscal continuam protegidos.');
