@@ -48,6 +48,13 @@ $hasNumber = rest_col($pdo, 'numero_cadastro');
 $hasUnit = rest_col($pdo, 'unidade_estoque');
 $hasService = rest_col($pdo, 'is_service');
 
+$hasImage = rest_col($pdo, 'imagem');
+$hasBarcode = rest_col($pdo, 'codigo_barras');
+$hasReference = rest_col($pdo, 'referencia');
+
+// Modo celular (m=1): mesma consulta, exibida como aplicativo (filtros + cards).
+// O próprio navegador acrescenta/retira o m=1 conforme o tamanho da tela.
+$mobile = (string)($_GET['m'] ?? '') === '1';
 $requested = isset($_GET['filtrar']) || isset($_GET['print']);
 $q = trim((string)($_GET['q'] ?? ''));
 $stockFilter = in_array((string)($_GET['estoque'] ?? ''), ['todos','positivos','negativos','zerados','positivos_zerados'], true) ? (string)$_GET['estoque'] : 'todos';
@@ -87,8 +94,8 @@ if ($requested && $hasStock) {
     $parts = ['p.nome LIKE ?', 'CAST(p.id AS CHAR) = ?'];
     $params[] = $like; $params[] = $q;
     if ($hasNumber) { $parts[] = 'p.numero_cadastro = ?'; $params[] = $q; }
-    if (rest_col($pdo, 'codigo_barras')) { $parts[] = 'p.codigo_barras = ?'; $params[] = $q; }
-    if (rest_col($pdo, 'referencia')) { $parts[] = 'p.referencia LIKE ?'; $params[] = $like; }
+    if ($hasBarcode) { $parts[] = 'p.codigo_barras = ?'; $params[] = $q; }
+    if ($hasReference) { $parts[] = 'p.referencia LIKE ?'; $params[] = $like; }
     $where[] = '(' . implode(' OR ', $parts) . ')';
   }
   $costExpr = '0';
@@ -101,7 +108,8 @@ if ($requested && $hasStock) {
     $st->execute($params);
     $summary = array_map('floatval', $st->fetch(PDO::FETCH_ASSOC) ?: $summary);
     $sql = "SELECT p.id, " . ($hasNumber ? 'p.numero_cadastro' : 'NULL') . " AS numero_cadastro, p.nome, p.categoria, " . ($hasUnit ? 'p.unidade_estoque' : "'UN'") . " AS unidade,
-        {$stockExpr} AS qtd, ({$costExpr}) AS custo_unit, COALESCE(p.preco,0) AS preco, {$avgFallback} AS custo_fallback
+        {$stockExpr} AS qtd, ({$costExpr}) AS custo_unit, COALESCE(p.preco,0) AS preco, {$avgFallback} AS custo_fallback,
+        " . ($hasImage ? 'p.imagem' : "''") . " AS imagem, " . ($hasBarcode ? 'p.codigo_barras' : "''") . " AS codigo_barras, " . ($hasReference ? 'p.referencia' : "''") . " AS referencia
       FROM produtos p WHERE {$whereSql} ORDER BY p.nome ASC LIMIT " . ($limit + 1);
     $st = $pdo->prepare($sql);
     $st->execute($params);
@@ -156,6 +164,270 @@ $totalMarginSale = $summary['venda'] > 0.009 ? ($summary['venda'] - $summary['cu
 
 finance_admin_start('Relatório de estoque', 'relatorio_estoque');
 ?>
+<script>
+/* Celular (tela estreita, ou celular deitado) abre o modo aplicativo; computador, a tabela. */
+(function(){
+  try{
+    var mob=window.matchMedia('(max-width:760px), (pointer:coarse) and (max-height:500px)').matches;
+    var u=new URL(window.location.href), m=u.searchParams.get('m')==='1';
+    if(mob!==m){ if(mob) u.searchParams.set('m','1'); else u.searchParams.delete('m'); window.location.replace(u.toString()); }
+  }catch(e){}
+})();
+</script>
+<?php if ($mobile):
+  $activeFilters = ($stockFilter !== 'todos' ? 1 : 0) + ($statusFilter !== 'ativos' ? 1 : 0) + ($costMode === 'medio' ? 1 : 0) + ($selectedCats ? 1 : 0);
+  $mobileRows = [];
+  foreach ($rows as $r) {
+    $img = trim((string)($r['imagem'] ?? ''));
+    $mobileRows[] = [
+      'i' => (int)$r['id'],
+      'c' => $code($r),
+      'n' => (string)$r['nome'],
+      'g' => (string)($r['categoria'] ?? ''),
+      'u' => (string)($r['unidade'] ?? ''),
+      'q' => (float)$r['qtd'],
+      'cu' => $hideCost ? null : (float)$r['custo_unit'],
+      'p' => (float)$r['preco'],
+      'f' => (int)$r['custo_fallback'] === 1 ? 1 : 0,
+      'im' => $img !== '' ? '/uploads/products/' . rawurlencode($img) : '',
+      'b' => trim((string)($r['codigo_barras'] ?? '')),
+      'r' => trim((string)($r['referencia'] ?? '')),
+    ];
+  }
+  $chips = static function (string $name, array $options, string $current): void {
+    echo '<div class="rm-chips">';
+    foreach ($options as $v => $l) {
+      echo '<label class="rm-chip"><input type="radio" name="' . finance_h($name) . '" value="' . finance_h($v) . '"' . ($current === $v ? ' checked' : '') . '><span>' . finance_h($l) . '</span></label>';
+    }
+    echo '</div>';
+  };
+?>
+<style>
+.rm-app{--rm-pri:var(--admin-primary,#0b1f5b);--rm-line:#e2e8f0;--rm-mut:#64748b;max-width:560px;margin:0 auto;padding:6px 0 0;color:#0f172a}
+.rm-app *{box-sizing:border-box}
+.rm-head h1{margin:6px 2px 2px;font-size:26px;letter-spacing:-.03em;color:var(--rm-pri)}
+.rm-head p{margin:0 2px 12px;color:var(--rm-mut);font-size:14px}
+.rm-app.is-results .rm-head{display:none}
+.rm-search{display:flex;align-items:center;gap:8px;background:#fff;border:1px solid #cbd5e1;border-radius:16px;padding:0 6px 0 14px;height:52px;box-shadow:0 6px 18px rgba(2,6,23,.06)}
+.rm-search span{font-size:18px;opacity:.6}
+.rm-search input{flex:1;border:0!important;outline:0;background:transparent!important;height:50px!important;min-height:50px!important;font-size:16px!important;padding:0!important;margin:0!important;box-shadow:none!important;min-width:0}
+.rm-search input::-webkit-search-cancel-button{display:none}
+.rm-search .rm-x{border:0;background:#f1f5f9;border-radius:12px;width:38px;height:38px;font-size:18px;color:#475569;cursor:pointer}
+.rm-search .rm-go{border:0;background:var(--rm-pri);color:#fff;border-radius:12px;height:40px;padding:0 14px;font-weight:800;font-size:14px;cursor:pointer}
+.rm-app.is-home .rm-search .rm-go{display:none}
+.rm-sheet{background:#fff;border:1px solid var(--rm-line);border-radius:20px;padding:14px;margin-top:12px}
+.rm-sheet-top{display:none}
+.rm-group{margin-bottom:14px}
+.rm-group>b{display:block;font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--rm-mut);margin:0 0 7px 2px}
+.rm-chips{display:flex;flex-wrap:wrap;gap:7px}
+.rm-chip{position:relative;margin:0!important;cursor:pointer}
+.rm-chip input{position:absolute;opacity:0;pointer-events:none;width:1px;height:1px}
+.rm-chip span{display:inline-flex;align-items:center;min-height:38px;padding:0 14px;border-radius:999px;border:1px solid #cbd5e1;background:#f8fafc;font-size:14px;font-weight:700;color:#334155}
+.rm-chip input:checked+span{background:var(--rm-pri);border-color:var(--rm-pri);color:#fff}
+.rm-catsearch{width:100%;height:42px!important;min-height:42px!important;border-radius:12px!important;margin:0 0 8px!important;font-size:15px!important}
+.rm-cats{max-height:210px;overflow:auto;padding:2px}
+.rm-actions{display:flex;gap:10px;position:sticky;bottom:0;background:#fff;padding-top:10px}
+.rm-btn{flex:1;display:inline-flex;align-items:center;justify-content:center;height:52px;border-radius:16px;font-size:16px;font-weight:850;text-decoration:none;cursor:pointer;border:1px solid #cbd5e1;background:#fff;color:#0f172a}
+.rm-btn.pri{flex:2;border:0;background:linear-gradient(135deg,var(--admin-primary,#0b1f5b),var(--admin-secondary,#1d4ed8));color:#fff;box-shadow:0 10px 24px rgba(11,31,91,.25)}
+.rm-note{font-size:12.5px;color:var(--rm-mut);margin:10px 2px}
+/* Resultados: filtros viram uma gaveta que sobe de baixo */
+.rm-app.is-results .rm-sheet{position:fixed;left:0;right:0;bottom:0;z-index:130;margin:0;border-radius:24px 24px 0 0;max-height:86dvh;overflow:auto;transform:translateY(105%);transition:transform .22s ease;box-shadow:0 -18px 50px rgba(2,6,23,.25);padding-bottom:max(14px,env(safe-area-inset-bottom))}
+.rm-app.is-results.sheet-open .rm-sheet{transform:none}
+.rm-app.is-results .rm-sheet-top{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px}
+.rm-sheet-top strong{font-size:18px}
+.rm-sheet-top button{border:0;background:#f1f5f9;border-radius:12px;height:38px;padding:0 14px;font-weight:800;cursor:pointer}
+.rm-backdrop{display:none;position:fixed;inset:0;background:rgba(15,23,42,.45);z-index:125}
+.rm-app.sheet-open .rm-backdrop{display:block}
+.rm-kpis{display:flex;gap:8px;overflow-x:auto;margin:12px -2px 4px;padding:2px 2px 6px;scrollbar-width:none}
+.rm-kpis::-webkit-scrollbar{display:none}
+.rm-kpi{flex:0 0 auto;background:#fff;border:1px solid var(--rm-line);border-radius:14px;padding:8px 12px;min-width:104px}
+.rm-kpi small{display:block;font-size:11px;font-weight:800;color:var(--rm-mut);text-transform:uppercase;letter-spacing:.03em}
+.rm-kpi strong{font-size:16px;white-space:nowrap}
+.rm-toolbar{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:6px 2px 8px;font-size:13px;color:var(--rm-mut);font-weight:700}
+.rm-toolbar select{width:auto;height:36px!important;min-height:36px!important;border-radius:10px!important;font-size:13px!important;padding:0 8px!important;margin:0!important}
+.rm-list{display:grid;gap:8px}
+.rm-card{background:#fff;border:1px solid var(--rm-line);border-radius:16px;padding:10px;box-shadow:0 4px 12px rgba(2,6,23,.04);cursor:pointer;-webkit-tap-highlight-color:transparent}
+.rm-card:active{transform:scale(.99)}
+.rm-main{display:flex;gap:10px;align-items:center}
+.rm-main img{width:48px;height:48px;border-radius:12px;object-fit:cover;background:#f1f5f9;flex:0 0 48px}
+.rm-info{flex:1;min-width:0}
+.rm-info strong{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:14.5px;line-height:1.25}
+.rm-info small{display:block;color:var(--rm-mut);font-size:12px;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rm-price{font-size:12.5px;color:#334155;margin-top:3px}
+.rm-price b{color:#0f172a}
+.rm-stock{flex:0 0 auto;min-width:62px;text-align:center;border-radius:12px;padding:6px 8px;background:#ecfdf5;color:#047857}
+.rm-stock b{display:block;font-size:18px;line-height:1.1}
+.rm-stock small{font-size:11px;font-weight:800}
+.rm-card.neg .rm-stock{background:#fef2f2;color:#b91c1c}
+.rm-card.zero .rm-stock{background:#f1f5f9;color:#64748b}
+.rm-more{display:none;margin-top:10px;padding-top:10px;border-top:1px dashed var(--rm-line)}
+.rm-card.open .rm-more{display:block}
+.rm-dl{display:grid;grid-template-columns:1fr 1fr;gap:8px 12px;margin:0}
+.rm-dl div{min-width:0}
+.rm-dl dt{font-size:11px;color:var(--rm-mut);font-weight:800;text-transform:uppercase}
+.rm-dl dd{margin:0;font-weight:800;font-size:14px;overflow-wrap:anywhere}
+.rm-dl .neg{color:#b91c1c}
+.rm-open{display:flex;align-items:center;justify-content:center;margin-top:10px;height:44px;border-radius:12px;background:#eff6ff;color:var(--rm-pri);font-weight:850;text-decoration:none}
+.rm-empty{background:#fff;border:1px dashed #cbd5e1;border-radius:16px;padding:26px 16px;text-align:center;color:var(--rm-mut)}
+.rm-bar{position:fixed;left:0;right:0;bottom:0;z-index:120;display:flex;gap:10px;padding:10px 12px max(10px,env(safe-area-inset-bottom));background:rgba(255,255,255,.96);border-top:1px solid var(--rm-line);backdrop-filter:blur(8px)}
+.rm-bar .rm-btn{height:48px}
+.rm-bar .rm-btn i{font-style:normal;display:inline-grid;place-items:center;min-width:22px;height:22px;border-radius:999px;background:#fff;color:var(--rm-pri);font-size:12px;margin-left:6px;padding:0 6px}
+.rm-alert{background:#fff7ed;border:1px solid #fed7aa;color:#9a3412;border-radius:14px;padding:10px 12px;font-size:13px;margin:6px 0}
+</style>
+
+<div class="rm-app <?= $requested ? 'is-results' : 'is-home' ?>" id="rmApp">
+  <div class="rm-head"><h1>Estoque</h1><p>Pesquise um produto e veja saldo, preço e custo.</p></div>
+  <?php if ($err !== ''): ?><div class="rm-alert"><?= finance_h($err) ?></div><?php endif; ?>
+
+  <form method="get" id="rmForm" autocomplete="off">
+    <input type="hidden" name="filtrar" value="1">
+    <input type="hidden" name="m" value="1">
+    <div class="rm-search">
+      <span aria-hidden="true">🔍</span>
+      <input type="search" name="q" id="rmQ" value="<?= finance_h($q) ?>" placeholder="Nome, código, referência ou cód. barras" enterkeyhint="search">
+      <button type="button" class="rm-x" id="rmQClear" aria-label="Limpar pesquisa"<?= $q === '' ? ' hidden' : '' ?>>×</button>
+      <button type="submit" class="rm-go">Buscar</button>
+    </div>
+
+    <div class="rm-sheet" id="rmSheet">
+      <div class="rm-sheet-top"><strong>Filtros</strong><button type="button" data-rm-close>Fechar</button></div>
+      <div class="rm-group"><b>Estoque</b><?php $chips('estoque', ['todos'=>'Todos','positivos'=>'Positivos','negativos'=>'Negativos','zerados'=>'Zerados','positivos_zerados'=>'Positivos e zerados'], $stockFilter); ?></div>
+      <div class="rm-group"><b>Situação</b><?php $chips('situacao', ['ativos'=>'Ativos','inativos'=>'Inativos','todos'=>'Todos'], $statusFilter); ?></div>
+      <?php if ($hasAvgCost): ?><div class="rm-group"><b>Custo</b><?php $chips('custo', ['custo'=>'Custo','medio'=>'Custo médio'], $costMode); ?></div><?php endif; ?>
+      <div class="rm-group"><b>Categorias <span id="rmCatsCount"><?= $selectedCats ? '(' . count($selectedCats) . ')' : '' ?></span></b>
+        <?php if (!$cats): ?><div class="rm-note">Nenhuma categoria cadastrada.</div><?php else: ?>
+          <?php if (count($cats) > 8): ?><input type="search" class="rm-catsearch" id="rmCatSearch" placeholder="Procurar categoria"><?php endif; ?>
+          <div class="rm-chips rm-cats">
+            <?php foreach ($cats as $c): ?><label class="rm-chip" data-cat="<?= finance_h(mb_strtolower((string)$c)) ?>"><input type="checkbox" name="cat[]" value="<?= finance_h($c) ?>" <?= in_array((string)$c, $selectedCats, true) ? 'checked' : '' ?>><span><?= finance_h($c) ?></span></label><?php endforeach; ?>
+          </div>
+        <?php endif; ?>
+      </div>
+      <div class="rm-actions">
+        <a class="rm-btn" href="relatorio_estoque.php?m=1">Limpar</a>
+        <button class="rm-btn pri" type="submit">Filtrar</button>
+      </div>
+    </div>
+  </form>
+
+  <?php if ($requested && $err === ''): ?>
+    <div class="rm-kpis">
+      <div class="rm-kpi"><small>Produtos</small><strong><?= number_format($summary['itens'], 0, ',', '.') ?></strong></div>
+      <div class="rm-kpi"><small>Quantidade</small><strong><?= rest_qty($summary['qtd']) ?></strong></div>
+      <?php if (!$hideCost): ?><div class="rm-kpi"><small>Total custo</small><strong><?= rest_money($summary['custo']) ?></strong></div><?php endif; ?>
+      <div class="rm-kpi"><small>Total venda</small><strong><?= rest_money($summary['venda']) ?></strong></div>
+      <?php if (!$hideCost): ?>
+      <div class="rm-kpi"><small>Margem s/ custo</small><strong><?= rest_pct($totalMarginCost) ?></strong></div>
+      <div class="rm-kpi"><small>Margem s/ venda</small><strong><?= rest_pct($totalMarginSale) ?></strong></div>
+      <?php endif; ?>
+    </div>
+    <?php if ($truncated): ?><div class="rm-alert">Mostrando os primeiros <?= $limit ?> produtos. Os totais consideram todos. Use os filtros para reduzir a lista.</div><?php endif; ?>
+    <div class="rm-toolbar">
+      <span id="rmCount"><?= count($rows) ?> produto(s)</span>
+      <select id="rmSort" aria-label="Ordenar">
+        <option value="nome">Nome (A–Z)</option>
+        <option value="qtd_desc">Maior estoque</option>
+        <option value="qtd_asc">Menor estoque</option>
+        <option value="preco_desc">Maior preço</option>
+        <option value="total_desc">Maior valor em estoque</option>
+      </select>
+    </div>
+    <div class="rm-list" id="rmList"></div>
+    <div id="rmMore" style="height:1px"></div>
+    <?php if ($hideCost): ?><p class="rm-note">Seu perfil não visualiza preço de custo: custos e margens não são exibidos.</p><?php endif; ?>
+
+    <div class="rm-bar">
+      <button type="button" class="rm-btn pri" id="rmOpenFilters">Filtros<?= $activeFilters ? '<i>' . $activeFilters . '</i>' : '' ?></button>
+      <?php if ($rows): ?><a class="rm-btn" href="<?= finance_h($query(['print' => 'contagem'])) ?>" target="_blank">🖨️ Contagem</a><?php endif; ?>
+    </div>
+    <div class="rm-backdrop" data-rm-close></div>
+    <script type="application/json" id="rmData"><?= json_encode($mobileRows, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_PARTIAL_OUTPUT_ON_ERROR) ?></script>
+  <?php endif; ?>
+</div>
+
+<script>
+(function(){
+  document.body.classList.add('admin-compact-mobile');
+  var app=document.getElementById('rmApp'); if(!app) return;
+  var form=document.getElementById('rmForm'), q=document.getElementById('rmQ'), qx=document.getElementById('rmQClear');
+  q.addEventListener('input',function(){ qx.hidden=q.value===''; });
+  qx.addEventListener('click',function(){ q.value=''; qx.hidden=true; q.focus(); });
+
+  // Categorias: procurar e contar marcadas
+  var cs=document.getElementById('rmCatSearch'), cc=document.getElementById('rmCatsCount');
+  if(cs) cs.addEventListener('input',function(){ var t=cs.value.trim().toLowerCase(); app.querySelectorAll('[data-cat]').forEach(function(l){ l.style.display=!t||l.dataset.cat.indexOf(t)>-1?'':'none'; }); });
+  app.addEventListener('change',function(e){ if(e.target.name==='cat[]'&&cc){ var n=app.querySelectorAll('input[name="cat[]"]:checked').length; cc.textContent=n?'('+n+')':''; } });
+
+  // Gaveta de filtros (modo resultados)
+  var openBtn=document.getElementById('rmOpenFilters');
+  if(openBtn) openBtn.addEventListener('click',function(){ app.classList.add('sheet-open'); });
+  app.querySelectorAll('[data-rm-close]').forEach(function(b){ b.addEventListener('click',function(){ app.classList.remove('sheet-open'); }); });
+
+  var dataEl=document.getElementById('rmData'); if(!dataEl) return;
+  var rows=[]; try{ rows=JSON.parse(dataEl.textContent)||[]; }catch(e){}
+  var list=document.getElementById('rmList'), more=document.getElementById('rmMore'), sortSel=document.getElementById('rmSort');
+  var nf2=new Intl.NumberFormat('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2});
+  var nf1=new Intl.NumberFormat('pt-BR',{minimumFractionDigits:1,maximumFractionDigits:1});
+  function money(v){ return 'R$ '+nf2.format(v||0); }
+  function qty(v){ v=+v||0; return new Intl.NumberFormat('pt-BR',{minimumFractionDigits:0,maximumFractionDigits:Math.abs(v-Math.round(v))>0.0001?3:0}).format(v); }
+  function pct(v){ return v===null?'—':nf1.format(v)+'%'; }
+  function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g,function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
+  var hasCost=<?= $hideCost ? 'false' : 'true' ?>;
+
+  function card(r){
+    var cls=r.q<0?' neg':(r.q===0?' zero':'');
+    var sub='#'+esc(r.c)+(r.g?' · '+esc(r.g):'');
+    var price='Venda <b>'+money(r.p)+'</b>'+(hasCost?' · Custo <b>'+money(r.cu)+(r.f?'*':'')+'</b>':'');
+    var det='';
+    if(hasCost){
+      var mc=r.cu>0.0001?(r.p-r.cu)/r.cu*100:null, ms=r.p>0.0001?(r.p-r.cu)/r.p*100:null;
+      det+='<div><dt>Total custo</dt><dd>'+money(r.q*r.cu)+'</dd></div>';
+      det+='<div><dt>Total venda</dt><dd>'+money(r.q*r.p)+'</dd></div>';
+      det+='<div><dt>Margem s/ custo</dt><dd class="'+(mc!==null&&mc<0?'neg':'')+'">'+pct(mc)+'</dd></div>';
+      det+='<div><dt>Margem s/ venda</dt><dd class="'+(ms!==null&&ms<0?'neg':'')+'">'+pct(ms)+'</dd></div>';
+    } else {
+      det+='<div><dt>Total venda</dt><dd>'+money(r.q*r.p)+'</dd></div>';
+    }
+    if(r.b) det+='<div><dt>Cód. barras</dt><dd>'+esc(r.b)+'</dd></div>';
+    if(r.r) det+='<div><dt>Referência</dt><dd>'+esc(r.r)+'</dd></div>';
+    if(r.f) det+='<div style="grid-column:1/-1"><dt>Obs.</dt><dd style="font-weight:600">* Sem custo médio: usado o custo do cadastro</dd></div>';
+    return '<article class="rm-card'+cls+'">'
+      +'<div class="rm-main"><img loading="lazy" alt="" src="'+esc(r.im||'/assets/no-image.svg')+'" onerror="this.src=\'/assets/no-image.svg\'">'
+      +'<div class="rm-info"><strong>'+esc(r.n)+'</strong><small>'+sub+'</small><div class="rm-price">'+price+'</div></div>'
+      +'<div class="rm-stock"><b>'+qty(r.q)+'</b><small>'+esc(r.u||'UN')+'</small></div></div>'
+      +'<div class="rm-more"><dl class="rm-dl">'+det+'</dl><a class="rm-open" href="produto_form.php?id='+(+r.i)+'">Abrir cadastro do produto</a></div>'
+      +'</article>';
+  }
+
+  var view=rows.slice(), shown=0, step=40;
+  function renderMore(){
+    if(shown>=view.length) return;
+    var html=''; var end=Math.min(view.length,shown+step);
+    for(var i=shown;i<end;i++) html+=card(view[i]);
+    list.insertAdjacentHTML('beforeend',html); shown=end;
+  }
+  function reset(){
+    list.innerHTML=''; shown=0;
+    if(!view.length){ list.innerHTML='<div class="rm-empty">Nenhum produto encontrado com esses filtros.<br>Toque em <b>Filtros</b> para mudar a pesquisa.</div>'; return; }
+    renderMore();
+  }
+  function sortBy(k){
+    var col=new Intl.Collator('pt-BR',{sensitivity:'base',numeric:true});
+    view=rows.slice();
+    if(k==='qtd_desc') view.sort(function(a,b){ return b.q-a.q; });
+    else if(k==='qtd_asc') view.sort(function(a,b){ return a.q-b.q; });
+    else if(k==='preco_desc') view.sort(function(a,b){ return b.p-a.p; });
+    else if(k==='total_desc') view.sort(function(a,b){ return b.q*b.p-a.q*a.p; });
+    else view.sort(function(a,b){ return col.compare(a.n,b.n); });
+    reset();
+  }
+  sortSel.addEventListener('change',function(){ sortBy(sortSel.value); window.scrollTo({top:0,behavior:'smooth'}); });
+  list.addEventListener('click',function(e){ if(e.target.closest('a')) return; var c=e.target.closest('.rm-card'); if(c) c.classList.toggle('open'); });
+  if('IntersectionObserver' in window){ new IntersectionObserver(function(en){ if(en[0].isIntersecting) renderMore(); },{rootMargin:'600px'}).observe(more); }
+  else { window.addEventListener('scroll',function(){ if(window.innerHeight+window.scrollY>document.body.offsetHeight-800) renderMore(); }); }
+  reset();
+})();
+</script>
+<?php else: ?>
 <style>
 .rest-filter{display:grid;grid-template-columns:minmax(170px,1.2fr) 170px minmax(160px,1fr) 140px 120px max-content;gap:10px;align-items:end}
 .rest-filter label,.rest-filter .rest-field{display:grid;gap:4px;margin:0!important;font-size:12px;font-weight:800;color:#334155;min-width:0}
@@ -267,4 +539,5 @@ finance_admin_start('Relatório de estoque', 'relatorio_estoque');
   document.addEventListener('click',function(e){if(box.open&&!box.contains(e.target))box.open=false});
 })();
 </script>
+<?php endif; ?>
 <?php finance_admin_end(); ?>
