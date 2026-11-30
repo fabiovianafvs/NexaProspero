@@ -22,8 +22,9 @@ foreach (['aberto' => '#2563eb', 'confirmado' => '#4f46e5', 'em_producao' => '#d
 .kb-head h2{margin:0;font-size:18px;color:var(--admin-primary,#0b1f5b);letter-spacing:-.02em;white-space:nowrap}
 .kb-head .kb-sp{flex:1}
 #kbModal .kb-head input,#kbModal .kb-head select{height:34px!important;min-height:34px!important;margin:0!important;border:1px solid #cbd5e1!important;border-radius:10px!important;padding:0 10px!important;font-size:13px!important;width:auto!important;flex:0 0 auto!important;box-shadow:none!important}
-#kbModal .kb-head input[type=search]{width:170px!important}
-#kbModal .kb-logo{height:42px;width:auto;display:block;flex:0 0 auto}
+#kbModal .kb-head input[type=search]{width:280px!important}
+#kbModal .kb-brand{flex:0 0 auto;width:132px;height:46px;display:flex;align-items:center;justify-content:center;border:1px solid #dbe4f0;border-radius:12px;background:#fff;padding:1px 4px;box-shadow:0 8px 20px rgba(11,31,91,.08)}
+#kbModal .kb-logo{display:block;width:100%;height:100%;object-fit:contain}
 .kb-period{display:flex;align-items:center;gap:5px;padding:3px 5px;border:1px solid #e2e8f0;border-radius:12px;background:#f8fafc}
 .kb-period.on{border-color:#93c5fd;background:#eff6ff}
 .kb-period span{font-size:12px;color:#64748b;font-weight:700}
@@ -70,7 +71,7 @@ foreach (['aberto' => '#2563eb', 'confirmado' => '#4f46e5', 'em_producao' => '#d
 .kb-toast{position:fixed;z-index:2200;left:50%;bottom:22px;transform:translateX(-50%);max-width:min(560px,92vw);background:#0f172a;color:#fff;border-radius:12px;padding:10px 14px;font-size:13px;font-weight:700;box-shadow:0 14px 34px rgba(2,6,23,.35);display:none}
 .kb-toast.err{background:#b91c1c}
 .kb-msg{grid-column:1/-1;background:#fff;border-radius:14px;padding:30px;text-align:center;color:#64748b}
-@media(max-width:1000px){#kbModal .kb-head input[type=search]{width:130px!important}}
+@media(max-width:1000px){#kbModal .kb-head input[type=search]{width:180px!important}}
 </style>
 
 <div class="kb-modal" id="kbModal" role="dialog" aria-modal="true" aria-labelledby="kbTitle">
@@ -78,7 +79,7 @@ foreach (['aberto' => '#2563eb', 'confirmado' => '#4f46e5', 'em_producao' => '#d
     <div class="kb-head">
       <div class="kb-row1">
         <h2 id="kbTitle">🗂️ Kanban Delivery</h2>
-        <img class="kb-logo" src="/assets/logo-nexa-v6-1.png" alt="Nexa Próspero">
+        <span class="kb-brand"><img class="kb-logo" src="/assets/logo-nexa-v6-1.png" alt="Nexa Próspero"></span>
       </div>
       <div class="kb-row2">
       <input type="search" id="kbSearch" placeholder="🔍 Nº ou cliente" autocomplete="off">
