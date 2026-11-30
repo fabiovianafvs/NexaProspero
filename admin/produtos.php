@@ -223,7 +223,13 @@ function produtos_admin_ensure_order_columns(PDO $pdo): array {
 }
 
 $q = trim((string)($_GET['q'] ?? ''));
-$categoriaFiltro = trim((string)($_GET['categoria'] ?? ''));
+// Categorias: várias podem ser marcadas (cat[]); o parâmetro antigo "categoria" continua aceito.
+$categoriasFiltro = array_map(static fn($c) => trim((string)$c), is_array($_GET['cat'] ?? null) ? $_GET['cat'] : []);
+if (trim((string)($_GET['categoria'] ?? '')) !== '') $categoriasFiltro[] = trim((string)$_GET['categoria']);
+$categoriasFiltro = array_values(array_unique(array_filter($categoriasFiltro, static fn($c) => $c !== '')));
+// Modo celular (m=1): mesma pesquisa, exibida como aplicativo (filtros + cards).
+$productsMobile = (string)($_GET['m'] ?? '') === '1';
+$productsMobileFilter = isset($_GET['filtrar']);
 $grupoFiltro = trim((string)($_GET['grupo_producao'] ?? ''));
 $statusFiltro = trim((string)($_GET['status'] ?? ''));
 
@@ -389,7 +395,7 @@ $join = $hasCodigoFirebirdMap ? " LEFT JOIN produtos_firebird_map m ON m.company
 $where = ["p.company_id = ?"];
 $params = [$productsCompanyId];
 
-$searchRequested = $q !== '' || $categoriaFiltro !== '' || $grupoFiltro !== '' || $statusFiltro !== '';
+$searchRequested = $q !== '' || $categoriasFiltro || $grupoFiltro !== '' || $statusFiltro !== '' || ($productsMobile && $productsMobileFilter);
 foreach ($gridFilters as $gridFilterValue) {
   if ($gridFilterValue !== '') { $searchRequested = true; break; }
 }
@@ -429,9 +435,9 @@ if ($q !== '') {
   $where[] = '(' . implode(' OR ', $parts) . ')';
 }
 
-if ($categoriaFiltro !== '') {
-  $where[] = "p.categoria = ?";
-  $params[] = $categoriaFiltro;
+if ($categoriasFiltro) {
+  $where[] = 'p.categoria IN (' . implode(',', array_fill(0, count($categoriasFiltro), '?')) . ')';
+  array_push($params, ...$categoriasFiltro);
 }
 if ($hasProductionGroup && $grupoFiltro !== '') {
   $where[] = "p.grupo_producao = ?";
@@ -551,6 +557,291 @@ if ($searchRequested) {
 $totalRows = count($rows);
 ?>
 <?php admin_topbar('Central - Produtos','produtos'); ?>
+<script>
+/* Celular (tela estreita, ou celular deitado) abre o modo aplicativo; computador, a grade. */
+(function(){
+  try{
+    var mob=window.matchMedia('(max-width:760px), (pointer:coarse) and (max-height:500px)').matches;
+    var u=new URL(window.location.href), m=u.searchParams.get('m')==='1';
+    if(mob!==m){ if(mob) u.searchParams.set('m','1'); else { u.searchParams.delete('m'); u.searchParams.delete('filtrar'); } window.location.replace(u.toString()); }
+  }catch(e){}
+})();
+</script>
+<?php if ($productsMobile):
+  $pmActive = ($categoriasFiltro ? 1 : 0) + ($grupoFiltro !== '' ? 1 : 0) + ($statusFiltro !== '' ? 1 : 0);
+  $pmRows = [];
+  foreach ($rows as $r) {
+    $img = trim((string)($r['imagem'] ?? ''));
+    $numero = (string)company_sequence_display($r, 'produtos');
+    $prospero = trim((string)($r['codigo_firebird'] ?? ''));
+    if ($prospero !== '' && $prospero === trim($numero)) $prospero = '';
+    $isComposite = $compositionEnabled && (int)($r['possui_composicao'] ?? 0) === 1;
+    $item = [
+      'i' => (int)$r['id'],
+      'c' => $numero,
+      'n' => (string)($r['nome'] ?? ''),
+      'd' => trim((string)($r['descricao'] ?? '')),
+      'g' => trim((string)($r['categoria'] ?? '')),
+      'gp' => trim((string)($r['grupo_producao'] ?? '')),
+      'p' => (float)($r['preco'] ?? 0),
+      'cu' => $showProductCost ? (float)($r['custo'] ?? 0) : null,
+      'a' => (int)($r['ativo'] ?? 0) === 1 ? 1 : 0,
+      'sv' => (int)($r['is_service'] ?? 0) === 1 ? 1 : 0,
+      'mp' => $compositionEnabled && (int)($r['is_materia_prima'] ?? 0) === 1 ? 1 : 0,
+      'cp' => $isComposite ? 1 : 0,
+      'im' => $img !== '' ? '/uploads/products/' . rawurlencode($img) : '',
+      'b' => trim((string)($r['codigo_barras'] ?? '')),
+      'r' => trim((string)($r['referencia'] ?? '')),
+      'cc' => trim((string)($r['codigo_cardapio'] ?? '')),
+      'pr' => $prospero,
+    ];
+    if ($hasStockControl) {
+      $atual = (float)($r['estoque_atual'] ?? 0);
+      $res = (float)($r['estoque_reservado_manual'] ?? 0) + (float)($r['estoque_reservado_pedidos'] ?? 0);
+      $min = (float)($r['estoque_minimo'] ?? 0);
+      $disp = $isComposite ? (float)($r['estoque_composicao_calculado'] ?? 0) : ($atual - $res);
+      $un = stock_unit_clean($r['unidade_estoque'] ?? 'UN');
+      $item += ['q' => $isComposite ? $disp : $atual, 'rs' => $res, 'ds' => $disp, 'u' => $un !== '' ? $un : 'UN', 'mi' => $min, 'ma' => (float)($r['estoque_maximo'] ?? 0), 'lo' => $min > 0 && $disp <= $min ? 1 : 0];
+    }
+    $pmRows[] = $item;
+  }
+  $pmChips = static function (string $name, array $options, string $current): void {
+    echo '<div class="rm-chips">';
+    foreach ($options as $v => $l) echo '<label class="rm-chip"><input type="radio" name="' . hstr($name) . '" value="' . hstr((string)$v) . '"' . ($current === (string)$v ? ' checked' : '') . '><span>' . hstr($l) . '</span></label>';
+    echo '</div>';
+  };
+?>
+<style>
+.rm-app{--rm-pri:var(--admin-primary,#0b1f5b);--rm-line:#e2e8f0;--rm-mut:#64748b;max-width:560px;margin:0 auto;padding:6px 0 0;color:#0f172a}
+.rm-app *{box-sizing:border-box}
+.rm-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
+.rm-head h1{margin:6px 2px 2px;font-size:26px;letter-spacing:-.03em;color:var(--rm-pri)}
+.rm-head p{margin:0 2px 12px;color:var(--rm-mut);font-size:14px}
+.rm-head .rm-new{margin-top:8px;flex:0 0 auto;height:40px;padding:0 14px;border-radius:12px;background:var(--rm-pri);color:#fff;font-weight:850;text-decoration:none;display:inline-flex;align-items:center}
+.rm-app.is-results .rm-head{display:none}
+.rm-search{display:flex;align-items:center;gap:8px;background:#fff;border:1px solid #cbd5e1;border-radius:16px;padding:0 6px 0 14px;height:52px;box-shadow:0 6px 18px rgba(2,6,23,.06)}
+.rm-search span{font-size:18px;opacity:.6}
+.rm-search input{flex:1;border:0!important;outline:0;background:transparent!important;height:50px!important;min-height:50px!important;font-size:16px!important;padding:0!important;margin:0!important;box-shadow:none!important;min-width:0}
+.rm-search input::-webkit-search-cancel-button{display:none}
+.rm-search .rm-x{border:0;background:#f1f5f9;border-radius:12px;width:38px;height:38px;font-size:18px;color:#475569;cursor:pointer}
+.rm-search .rm-go{border:0;background:var(--rm-pri);color:#fff;border-radius:12px;height:40px;padding:0 14px;font-weight:800;font-size:14px;cursor:pointer}
+.rm-app.is-home .rm-search .rm-go{display:none}
+.rm-sheet{background:#fff;border:1px solid var(--rm-line);border-radius:20px;padding:14px;margin-top:12px}
+.rm-sheet-top{display:none}
+.rm-group{margin-bottom:14px}
+.rm-group>b{display:block;font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--rm-mut);margin:0 0 7px 2px}
+.rm-chips{display:flex;flex-wrap:wrap;gap:7px}
+.rm-chip{position:relative;margin:0!important;cursor:pointer}
+.rm-chip input{position:absolute;opacity:0;pointer-events:none;width:1px;height:1px}
+.rm-chip span{display:inline-flex;align-items:center;min-height:38px;padding:0 14px;border-radius:999px;border:1px solid #cbd5e1;background:#f8fafc;font-size:14px;font-weight:700;color:#334155}
+.rm-chip input:checked+span{background:var(--rm-pri);border-color:var(--rm-pri);color:#fff}
+.rm-catsearch{width:100%;height:42px!important;min-height:42px!important;border-radius:12px!important;margin:0 0 8px!important;font-size:15px!important;border:1px solid #cbd5e1;padding:0 12px}
+.rm-scroll{max-height:210px;overflow:auto;padding:2px}
+.rm-actions{display:flex;gap:10px;position:sticky;bottom:0;background:#fff;padding-top:10px}
+.rm-btn{flex:1;display:inline-flex;align-items:center;justify-content:center;height:52px;border-radius:16px;font-size:16px;font-weight:850;text-decoration:none;cursor:pointer;border:1px solid #cbd5e1;background:#fff;color:#0f172a}
+.rm-btn.pri{flex:2;border:0;background:linear-gradient(135deg,var(--admin-primary,#0b1f5b),var(--admin-secondary,#1d4ed8));color:#fff;box-shadow:0 10px 24px rgba(11,31,91,.25)}
+.rm-note{font-size:12.5px;color:var(--rm-mut);margin:10px 2px}
+.rm-app.is-results .rm-sheet{position:fixed;left:0;right:0;bottom:0;z-index:130;margin:0;border-radius:24px 24px 0 0;max-height:86dvh;overflow:auto;transform:translateY(105%);transition:transform .22s ease;box-shadow:0 -18px 50px rgba(2,6,23,.25);padding-bottom:max(14px,env(safe-area-inset-bottom))}
+.rm-app.is-results.sheet-open .rm-sheet{transform:none}
+.rm-app.is-results .rm-sheet-top{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px}
+.rm-sheet-top strong{font-size:18px}
+.rm-sheet-top button{border:0;background:#f1f5f9;border-radius:12px;height:38px;padding:0 14px;font-weight:800;cursor:pointer}
+.rm-backdrop{display:none;position:fixed;inset:0;background:rgba(15,23,42,.45);z-index:125}
+.rm-app.sheet-open .rm-backdrop{display:block}
+.rm-toolbar{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:12px 2px 8px;font-size:13px;color:var(--rm-mut);font-weight:700}
+.rm-toolbar span{white-space:nowrap}
+.rm-toolbar select{width:auto;flex:0 1 auto;min-width:0;max-width:56vw;height:36px!important;min-height:36px!important;border-radius:10px!important;font-size:13px!important;padding:0 8px!important;margin:0!important}
+.rm-list{display:grid;gap:8px}
+.rm-card{background:#fff;border:1px solid var(--rm-line);border-radius:16px;padding:10px;box-shadow:0 4px 12px rgba(2,6,23,.04);cursor:pointer;-webkit-tap-highlight-color:transparent}
+.rm-card.off{opacity:.72}
+.rm-main{display:flex;gap:10px;align-items:center}
+.rm-main img{width:52px;height:52px;border-radius:12px;object-fit:cover;background:#f1f5f9;flex:0 0 52px}
+.rm-info{flex:1;min-width:0}
+.rm-info strong{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:14.5px;line-height:1.25}
+.rm-info small{display:block;color:var(--rm-mut);font-size:12px;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rm-price{font-size:12.5px;color:#334155;margin-top:3px}
+.rm-price b{color:#0f172a}
+.rm-stock{flex:0 0 auto;min-width:62px;text-align:center;border-radius:12px;padding:6px 8px;background:#ecfdf5;color:#047857}
+.rm-stock b{display:block;font-size:18px;line-height:1.1}
+.rm-stock small{font-size:11px;font-weight:800}
+.rm-stock.neg{background:#fef2f2;color:#b91c1c}
+.rm-stock.zero{background:#f1f5f9;color:#64748b}
+.rm-stock.low{background:#fff7ed;color:#c2410c}
+.rm-tags{display:flex;flex-wrap:wrap;gap:5px;margin-top:6px}
+.rm-tags span{font-size:11px;font-weight:800;border-radius:8px;padding:2px 7px;background:#f1f5f9;color:#475569}
+.rm-tags .t-off{background:#fee2e2;color:#b91c1c}.rm-tags .t-sv{background:#eef2ff;color:#3730a3}.rm-tags .t-mp{background:#ecfdf5;color:#047857}.rm-tags .t-cp{background:#eff6ff;color:#1d4ed8}
+.rm-more{display:none;margin-top:10px;padding-top:10px;border-top:1px dashed var(--rm-line)}
+.rm-card.open .rm-more{display:block}
+.rm-desc{font-size:13px;color:#475569;margin:0 0 8px}
+.rm-dl{display:grid;grid-template-columns:1fr 1fr;gap:8px 12px;margin:0}
+.rm-dl div{min-width:0}
+.rm-dl dt{font-size:11px;color:var(--rm-mut);font-weight:800;text-transform:uppercase}
+.rm-dl dd{margin:0;font-weight:800;font-size:14px;overflow-wrap:anywhere}
+.rm-cardbtns{display:flex;gap:8px;margin-top:10px}
+.rm-cardbtns form{flex:1;margin:0;display:flex}
+.rm-cardbtns a,.rm-cardbtns button{flex:1;display:flex;align-items:center;justify-content:center;height:44px;border-radius:12px;font-weight:850;font-size:14px;text-decoration:none;cursor:pointer;border:1px solid #cbd5e1;background:#fff;color:#0f172a;width:100%}
+.rm-cardbtns a.pri{flex:2;background:var(--rm-pri);border-color:var(--rm-pri);color:#fff}
+.rm-cardbtns .dis{opacity:.5;pointer-events:none}
+.rm-empty{background:#fff;border:1px dashed #cbd5e1;border-radius:16px;padding:26px 16px;text-align:center;color:var(--rm-mut)}
+.rm-bar{position:fixed;left:0;right:0;bottom:0;z-index:120;display:flex;gap:10px;padding:10px 12px max(10px,env(safe-area-inset-bottom));background:rgba(255,255,255,.96);border-top:1px solid var(--rm-line);backdrop-filter:blur(8px)}
+.rm-bar .rm-btn{height:48px}
+.rm-bar .rm-btn i{font-style:normal;display:inline-grid;place-items:center;min-width:22px;height:22px;border-radius:999px;background:#fff;color:var(--rm-pri);font-size:12px;margin-left:6px;padding:0 6px}
+.rm-alert{background:#fff7ed;border:1px solid #fed7aa;color:#9a3412;border-radius:14px;padding:10px 12px;font-size:13px;margin:6px 0}
+.rm-ok{background:#ecfdf5;border:1px solid #a7f3d0;color:#047857;border-radius:14px;padding:10px 12px;font-size:13px;margin:6px 0}
+</style>
+
+<div class="rm-app <?= $searchRequested ? 'is-results' : 'is-home' ?>" id="rmApp">
+  <?php if (isset($_GET['saved']) && $_GET['saved'] === '1'): ?><div class="rm-ok" role="status">Produto salvo com sucesso.</div><?php endif; ?>
+  <div class="rm-head"><div><h1>Produtos</h1><p>Pesquise um produto para consultar ou editar.</p></div><a class="rm-new" href="produto_form.php">+ Novo</a></div>
+  <?php if ($productsCrossContext): ?><div class="rm-alert">Empresa selecionada pelo F11: <strong><?= hstr($productsCompanyName) ?></strong></div><?php endif; ?>
+
+  <form method="get" id="rmForm" autocomplete="off">
+    <input type="hidden" name="filtrar" value="1">
+    <input type="hidden" name="m" value="1">
+    <div class="rm-search">
+      <span aria-hidden="true">🔍</span>
+      <input type="search" name="q" id="rmQ" value="<?= hstr($q) ?>" placeholder="Nome, código, referência ou cód. barras" enterkeyhint="search">
+      <button type="button" class="rm-x" id="rmQClear" aria-label="Limpar pesquisa"<?= $q === '' ? ' hidden' : '' ?>>×</button>
+      <button type="submit" class="rm-go">Buscar</button>
+    </div>
+
+    <div class="rm-sheet" id="rmSheet">
+      <div class="rm-sheet-top"><strong>Filtros</strong><button type="button" data-rm-close>Fechar</button></div>
+      <div class="rm-group"><b>Status</b><?php $pmChips('status', ['' => 'Todos', 'ativo' => 'Ativos', 'inativo' => 'Inativos'], $statusFiltro); ?></div>
+      <div class="rm-group"><b>Categorias <span id="rmCatsCount"><?= $categoriasFiltro ? '(' . count($categoriasFiltro) . ')' : '' ?></span></b>
+        <?php if (!$cats): ?><div class="rm-note">Nenhuma categoria cadastrada.</div><?php else: ?>
+          <?php if (count($cats) > 8): ?><input type="search" class="rm-catsearch" data-filter-for="rmCats" placeholder="Procurar categoria"><?php endif; ?>
+          <div class="rm-chips rm-scroll" id="rmCats">
+            <?php foreach ($cats as $c): ?><label class="rm-chip" data-name="<?= hstr(mb_strtolower((string)$c)) ?>"><input type="checkbox" name="cat[]" value="<?= hstr($c) ?>" <?= in_array((string)$c, $categoriasFiltro, true) ? 'checked' : '' ?>><span><?= hstr($c) ?></span></label><?php endforeach; ?>
+          </div>
+        <?php endif; ?>
+      </div>
+      <?php if ($hasProductionGroup && $productionGroups): ?>
+      <div class="rm-group"><b>Grupo produção</b>
+        <?php if (count($productionGroups) > 8): ?><input type="search" class="rm-catsearch" data-filter-for="rmGroups" placeholder="Procurar grupo"><?php endif; ?>
+        <div class="rm-chips rm-scroll" id="rmGroups">
+          <label class="rm-chip" data-name=""><input type="radio" name="grupo_producao" value="" <?= $grupoFiltro === '' ? 'checked' : '' ?>><span>Todos</span></label>
+          <?php foreach ($productionGroups as $g): ?><label class="rm-chip" data-name="<?= hstr(mb_strtolower((string)$g)) ?>"><input type="radio" name="grupo_producao" value="<?= hstr($g) ?>" <?= $grupoFiltro === (string)$g ? 'checked' : '' ?>><span><?= hstr($g) ?></span></label><?php endforeach; ?>
+        </div>
+      </div>
+      <?php endif; ?>
+      <div class="rm-actions">
+        <a class="rm-btn" href="produtos.php?m=1">Limpar</a>
+        <button class="rm-btn pri" type="submit">Filtrar</button>
+      </div>
+    </div>
+  </form>
+
+  <?php if ($searchRequested): ?>
+    <?php if ($hasMoreRows): ?><div class="rm-alert">Mostrando os primeiros 500 produtos. Use a pesquisa ou os filtros para reduzir a lista.</div><?php endif; ?>
+    <div class="rm-toolbar">
+      <span><?= number_format($totalRows, 0, ',', '.') ?><?= $hasMoreRows ? '+' : '' ?> itens</span>
+      <select id="rmSort" aria-label="Ordenar">
+        <option value="">Ordem padrão</option>
+        <option value="nome">Nome (A–Z)</option>
+        <option value="codigo">Código</option>
+        <option value="preco_desc">Maior preço</option>
+        <option value="preco_asc">Menor preço</option>
+        <?php if ($hasStockControl): ?><option value="qtd_desc">Maior estoque</option><option value="qtd_asc">Menor estoque</option><?php endif; ?>
+      </select>
+    </div>
+    <div class="rm-list" id="rmList"></div>
+    <div id="rmMore" style="height:1px"></div>
+
+    <div class="rm-bar">
+      <button type="button" class="rm-btn pri" id="rmOpenFilters">Filtros<?= $pmActive ? '<i>' . $pmActive . '</i>' : '' ?></button>
+      <a class="rm-btn" href="produto_form.php">+ Novo</a>
+    </div>
+    <div class="rm-backdrop" data-rm-close></div>
+    <script type="application/json" id="rmData"><?= json_encode($pmRows, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_PARTIAL_OUTPUT_ON_ERROR) ?></script>
+  <?php endif; ?>
+</div>
+
+<script>
+(function(){
+  document.body.classList.add('admin-compact-mobile');
+  var app=document.getElementById('rmApp'); if(!app) return;
+  var q=document.getElementById('rmQ'), qx=document.getElementById('rmQClear');
+  q.addEventListener('input',function(){ qx.hidden=q.value===''; });
+  qx.addEventListener('click',function(){ q.value=''; qx.hidden=true; q.focus(); });
+  app.querySelectorAll('[data-filter-for]').forEach(function(inp){
+    var box=document.getElementById(inp.getAttribute('data-filter-for'));
+    inp.addEventListener('input',function(){ var t=inp.value.trim().toLowerCase(); box.querySelectorAll('[data-name]').forEach(function(l){ l.style.display=!t||l.dataset.name===''||l.dataset.name.indexOf(t)>-1?'':'none'; }); });
+  });
+  var cc=document.getElementById('rmCatsCount');
+  app.addEventListener('change',function(e){ if(e.target.name==='cat[]'&&cc){ var n=app.querySelectorAll('input[name="cat[]"]:checked').length; cc.textContent=n?'('+n+')':''; } });
+  var openBtn=document.getElementById('rmOpenFilters');
+  if(openBtn) openBtn.addEventListener('click',function(){ app.classList.add('sheet-open'); });
+  app.querySelectorAll('[data-rm-close]').forEach(function(b){ b.addEventListener('click',function(){ app.classList.remove('sheet-open'); }); });
+
+  var dataEl=document.getElementById('rmData'); if(!dataEl) return;
+  var rows=[]; try{ rows=JSON.parse(dataEl.textContent)||[]; }catch(e){}
+  var list=document.getElementById('rmList'), more=document.getElementById('rmMore'), sortSel=document.getElementById('rmSort');
+  var hasCost=<?= $showProductCost ? 'true' : 'false' ?>, hasStock=<?= $hasStockControl ? 'true' : 'false' ?>, cross=<?= $productsCrossContext ? 'true' : 'false' ?>;
+  var nf2=new Intl.NumberFormat('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2});
+  function money(v){ return 'R$ '+nf2.format(v||0); }
+  function qty(v){ v=+v||0; return new Intl.NumberFormat('pt-BR',{minimumFractionDigits:0,maximumFractionDigits:Math.abs(v-Math.round(v))>0.0001?3:0}).format(v); }
+  function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g,function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
+  function item(label,val){ return val!==''&&val!=null?'<div><dt>'+label+'</dt><dd>'+esc(val)+'</dd></div>':''; }
+
+  function card(r){
+    var sub='#'+esc(r.c)+(r.g?' · '+esc(r.g):'');
+    var price='Venda <b>'+money(r.p)+'</b>'+(hasCost?' · Custo <b>'+money(r.cu)+'</b>':'');
+    var stock='';
+    if(hasStock&&!r.sv){
+      var sc=r.ds<0?' neg':(r.lo?' low':(r.ds===0?' zero':''));
+      stock='<div class="rm-stock'+sc+'"><b>'+qty(r.q)+'</b><small>'+(r.lo?'▼ ':'')+esc(r.u)+'</small></div>';
+    }
+    var tags=(r.a?'':'<span class="t-off">Inativo</span>')+(r.sv?'<span class="t-sv">Serviço</span>':'')+(r.mp?'<span class="t-mp">Matéria-prima</span>':'')+(r.cp?'<span class="t-cp">Composto</span>':'');
+    var det='';
+    if(hasStock&&!r.sv){
+      det+=item('Reservado',qty(r.rs))+item('Disponível',qty(r.ds));
+      if(r.mi>0) det+=item('Mínimo',qty(r.mi));
+      if(r.ma>0) det+=item('Máximo',qty(r.ma));
+    }
+    if(hasCost&&r.cu>0.0001&&r.p>0) det+=item('Margem s/ venda',new Intl.NumberFormat('pt-BR',{minimumFractionDigits:1,maximumFractionDigits:1}).format((r.p-r.cu)/r.p*100)+'%');
+    det+=item('Grupo produção',r.gp)+item('Referência',r.r)+item('Cód. barras',r.b)+item('Cód. cardápio',r.cc)+item('Cód. Próspero',r.pr);
+    var dup=cross?'<button type="button" class="dis" disabled>Duplicar</button>'
+      :'<form method="post" action="produto_form.php" onsubmit="return confirm(\'Duplicar este produto? A descrição receberá o texto Duplicado.\');"><input type="hidden" name="action" value="duplicate"><input type="hidden" name="produto_id" value="'+(+r.i)+'"><button type="submit">Duplicar</button></form>';
+    return '<article class="rm-card'+(r.a?'':' off')+'">'
+      +'<div class="rm-main"><img loading="lazy" alt="" src="'+esc(r.im||'/assets/no-image.svg')+'" onerror="this.onerror=null;this.src=\'/assets/no-image.svg\'">'
+      +'<div class="rm-info"><strong>'+esc(r.n)+'</strong><small>'+sub+'</small><div class="rm-price">'+price+'</div></div>'+stock+'</div>'
+      +(tags?'<div class="rm-tags">'+tags+'</div>':'')
+      +'<div class="rm-more">'+(r.d?'<p class="rm-desc">'+esc(r.d)+'</p>':'')+(det?'<dl class="rm-dl">'+det+'</dl>':'')
+      +'<div class="rm-cardbtns"><a class="pri" href="produto_form.php?id='+(+r.i)+'">Editar</a>'+dup+'</div></div>'
+      +'</article>';
+  }
+
+  var view=rows.slice(), shown=0, step=40;
+  function renderMore(){
+    if(shown>=view.length) return;
+    var html='', end=Math.min(view.length,shown+step);
+    for(var i=shown;i<end;i++) html+=card(view[i]);
+    list.insertAdjacentHTML('beforeend',html); shown=end;
+  }
+  function reset(){
+    list.innerHTML=''; shown=0;
+    if(!view.length){ list.innerHTML='<div class="rm-empty">Nenhum produto encontrado.<br>Toque em <b>Filtros</b> para mudar a pesquisa.</div>'; return; }
+    renderMore();
+  }
+  sortSel.addEventListener('change',function(){
+    var k=sortSel.value, col=new Intl.Collator('pt-BR',{sensitivity:'base',numeric:true});
+    view=rows.slice();
+    if(k==='nome') view.sort(function(a,b){ return col.compare(a.n,b.n); });
+    else if(k==='codigo') view.sort(function(a,b){ return col.compare(String(a.c),String(b.c)); });
+    else if(k==='preco_desc') view.sort(function(a,b){ return b.p-a.p; });
+    else if(k==='preco_asc') view.sort(function(a,b){ return a.p-b.p; });
+    else if(k==='qtd_desc') view.sort(function(a,b){ return (b.q||0)-(a.q||0); });
+    else if(k==='qtd_asc') view.sort(function(a,b){ return (a.q||0)-(b.q||0); });
+    reset(); window.scrollTo({top:0,behavior:'smooth'});
+  });
+  list.addEventListener('click',function(e){ if(e.target.closest('a,button,form')) return; var c=e.target.closest('.rm-card'); if(c) c.classList.toggle('open'); });
+  if('IntersectionObserver' in window){ new IntersectionObserver(function(en){ if(en[0].isIntersecting) renderMore(); },{rootMargin:'600px'}).observe(more); }
+  else { window.addEventListener('scroll',function(){ if(window.innerHeight+window.scrollY>document.body.offsetHeight-800) renderMore(); }); }
+  reset();
+})();
+</script>
+<?php else: ?>
 <!-- Estilos antes do conteúdo: a tela já é desenhada no formato final (sem "piscar"). -->
 <style>
 .page-head-products{display:flex;justify-content:space-between;gap:16px;align-items:flex-start;margin:14px 0 14px}
@@ -559,6 +850,15 @@ $totalRows = count($rows);
 .page-actions-products{margin-top:2px;flex-shrink:0}.btn-disabled{opacity:.55;cursor:not-allowed;pointer-events:none}.products-filter-card{margin-bottom:16px}.products-filter-grid{display:grid;grid-template-columns:minmax(280px,2fr) minmax(160px,1fr) minmax(160px,1fr) minmax(140px,.7fr) auto;gap:14px;align-items:end}.filter-actions-products{display:flex;gap:8px;align-items:center;justify-content:flex-end;padding-bottom:1px}.products-list-head h2{margin:0 0 4px;color:#001e60}.btn-mobile-wide{display:none}
 .products-grid-toolbar{align-items:center;flex-wrap:wrap}.columns-picker{position:relative}.columns-picker>summary{list-style:none;cursor:pointer}.columns-picker>summary::-webkit-details-marker{display:none}.columns-picker-menu{position:absolute;right:0;top:calc(100% + 7px);z-index:40;min-width:220px;max-height:380px;overflow:auto;background:#fff;border:1px solid #dbeafe;border-radius:14px;box-shadow:0 18px 40px rgba(15,35,80,.18);padding:12px}.columns-picker-menu strong{display:block;margin-bottom:8px;color:#0b1f5b}.columns-picker-menu label{display:flex;gap:8px;align-items:center;padding:6px 4px;font-size:13px;font-weight:800;color:#334155}.columns-picker-note{border-top:1px solid #eef4ff;margin-top:8px;padding-top:8px;font-size:11px;color:#64748b}
 .products-grid-wrap{overflow-x:auto;overflow-y:visible;border-top:1px solid #e5edf8;max-height:none;height:auto}.products-grid{width:100%;border-collapse:separate;border-spacing:0;min-width:1320px;font-size:12px;table-layout:fixed}.products-grid th,.products-grid td{padding:9px 10px;border-bottom:1px solid #e9eff8;border-right:1px solid #f1f5f9;vertical-align:middle;text-align:left}.products-grid th:last-child,.products-grid td:last-child{border-right:0}.products-grid thead th{position:sticky;top:0;z-index:15;background:#f7faff;color:#243b70;font-size:11px;text-transform:uppercase;letter-spacing:.025em;font-weight:900}.products-grid tbody tr:nth-child(odd) td{background:#fff}.products-grid tbody tr:nth-child(even) td{background:#dfe8f4}.products-grid tbody tr:hover td{background:#cbdaf0}.products-grid thead th.filter-open{z-index:95}.products-grid thead th[data-col]{user-select:none}.col-drag-handle{display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;width:14px;height:22px;margin-right:1px;color:#94a3b8;cursor:grab;border-radius:4px;font-size:12px;line-height:1;letter-spacing:-2px}.col-drag-handle:hover{color:#3558c9;background:#e8efff}.col-drag-handle:active{cursor:grabbing}.col-resizer{position:absolute;top:0;right:-3px;z-index:110;width:7px;height:100%;cursor:col-resize;touch-action:none}.col-resizer:after{content:"";position:absolute;top:20%;bottom:20%;left:3px;width:1px;background:#c8d4e8;opacity:.55}.col-resizer:hover:after,.products-grid.resizing-columns .col-resizer:after{background:#3558c9;opacity:1;width:2px}.products-grid.resizing-columns,.products-grid.resizing-columns *{cursor:col-resize!important}.products-grid thead th.col-drop-before{box-shadow:inset 3px 0 0 #3558c9}.products-grid thead th.col-drop-after{box-shadow:inset -3px 0 0 #3558c9}.products-grid thead th.col-dragging{opacity:.58}.grid-layout-hint{font-size:11px;color:#64748b}.grid-th-inner{display:flex;align-items:center;gap:5px;min-height:22px}.sort-link{display:flex;min-width:0;flex:1;gap:5px;align-items:center;justify-content:space-between;color:inherit;text-decoration:none;white-space:nowrap}.sort-link span{font-size:12px;color:#64748b}.grid-filter-menu{position:relative;flex:0 0 auto}.grid-filter-menu>summary{list-style:none}.grid-filter-menu>summary::-webkit-details-marker{display:none}.grid-filter-trigger{width:22px;height:22px;display:inline-flex;align-items:center;justify-content:center;border:1px solid transparent;border-radius:6px;color:#71809c;cursor:pointer;background:transparent}.grid-filter-trigger:hover{background:#eaf1ff;color:#2448b8;border-color:#cfdbf5}.grid-filter-trigger svg{width:14px;height:14px}.grid-filter-menu.has-filter .grid-filter-trigger{background:#e8efff;color:#163da8;border-color:#b9c9f3;box-shadow:inset 0 -2px 0 #3558c9}.grid-filter-menu[open] .grid-filter-trigger{background:#e8efff;color:#163da8;border-color:#b9c9f3}.grid-filter-popover{position:absolute;top:calc(100% + 7px);right:0;z-index:80;width:240px;padding:12px;background:#fff;border:1px solid #d9e3f2;border-radius:12px;box-shadow:0 16px 38px rgba(15,35,80,.22);text-transform:none;letter-spacing:normal;font-weight:600}.grid-filter-title{font-size:12px;font-weight:900;color:#18336f;margin-bottom:8px}.grid-filter-input{width:100%;height:36px;border:1px solid #ccd8ea;border-radius:8px;padding:6px 9px;background:#fff;color:#0f172a;font-size:12px;outline:none}.grid-filter-input:focus{border-color:#4c6fff;box-shadow:0 0 0 2px rgba(76,111,255,.10)}.grid-filter-actions{display:flex;gap:7px;margin-top:9px}.grid-filter-actions .btn{min-height:32px;padding:6px 10px;font-size:11px;flex:1;justify-content:center}.grid-thumb{width:42px;height:42px;object-fit:cover;border-radius:10px;border:1px solid #dbeafe;background:#f8fbff}.image-cell{width:62px;text-align:center!important}.code-cell{white-space:nowrap}.product-cell{min-width:250px;max-width:390px}.product-name-grid{display:block;color:#0b1f5b;font-size:13px;font-weight:900;text-decoration:none}.product-badges-grid{display:flex;gap:5px;flex-wrap:wrap;margin-top:3px}.product-desc-grid{max-width:360px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:3px}.service-badge{background:#eef2ff!important;color:#3730a3!important;border:1px solid #c7d2fe!important;font-size:9px!important;padding:2px 5px!important}.composition-raw-badge{background:#ecfdf5!important;color:#047857!important;border:1px solid #a7f3d0!important;font-size:9px!important;padding:2px 5px!important}.composition-product-badge{background:#eff6ff!important;color:#1d4ed8!important;border:1px solid #bfdbfe!important;font-size:9px!important;padding:2px 5px!important}.stock-grid-cell{min-width:150px}.stock-grid-cell strong{display:block}.stock-grid-cell small{display:block;color:#64748b;margin-top:2px}.stock-low-grid{background:#fff7ed!important}.nowrap{white-space:nowrap}.actions-col{min-width:175px;position:sticky;right:0;box-shadow:-6px 0 10px rgba(15,35,80,.03)}.products-grid thead .actions-col{background:#f7faff!important}.products-grid tbody tr:nth-child(odd) .actions-col{background:#fff!important}.products-grid tbody tr:nth-child(even) .actions-col{background:#dfe8f4!important}.products-grid tbody tr:hover .actions-col{background:#cbdaf0!important}.grid-row-actions{display:flex;gap:6px;align-items:center;justify-content:flex-end}.grid-row-actions form{margin:0}.grid-row-actions .btn{min-width:72px;justify-content:center}.empty-products-grid{text-align:center!important;color:#52627d;padding:34px!important;background:#fbfdff!important;font-size:13px}.col-hidden{display:none!important}.grid-pref-status{display:inline-block;margin-left:5px;font-weight:800;color:#64748b}.grid-pref-status.saving{color:#2563eb}.grid-pref-status.saved{color:#047857}.grid-pref-status.error{color:#b91c1c}
+.prod-cats{position:relative}
+.prod-cats>summary{list-style:none;display:flex;align-items:center;justify-content:space-between;gap:8px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:700}
+.prod-cats>summary::-webkit-details-marker{display:none}
+.prod-cats>summary span:first-child{overflow:hidden;text-overflow:ellipsis}
+.prod-cats-panel{position:absolute;z-index:60;top:calc(100% + 4px);left:0;min-width:260px;max-width:360px;max-height:320px;overflow:auto;background:#fff;border:1px solid #cbd5e1;border-radius:12px;box-shadow:0 14px 38px #0f172a2b;padding:8px}
+.prod-cats-panel label{display:flex!important;gap:8px;align-items:center;padding:4px 2px;font-weight:700;font-size:12.5px;cursor:pointer;margin:0}
+.prod-cats-panel input[type=checkbox]{width:auto;margin:0}
+.prod-cats-tools{display:flex;gap:6px;justify-content:space-between;border-bottom:1px solid #e2e8f0;padding-bottom:6px;margin-bottom:6px}
+.prod-cats-tools input{flex:1;height:30px;min-height:30px;padding:2px 8px;font-size:12px;border:1px solid #cbd5e1;border-radius:8px}
 @media(max-width:1100px){.products-filter-grid{grid-template-columns:1fr 1fr}.filter-actions-products{justify-content:flex-start}.page-actions-products{display:none}.btn-mobile-wide{display:inline-flex}.products-grid-wrap{max-height:none;height:auto}.columns-picker-menu{left:0;right:auto}}
 @media(max-width:680px){.products-filter-grid{grid-template-columns:1fr}.filter-actions-products{display:grid;grid-template-columns:1fr 1fr}.filter-actions-products .btn{width:100%;justify-content:center}.products-list-head{display:grid;gap:10px}.products-grid-toolbar{justify-content:flex-start}.btn-mobile-wide{width:100%;justify-content:center}.page-head-products{margin-top:8px}.products-grid-wrap{max-height:none;height:auto}.products-grid{min-width:1180px}}
 </style>
@@ -621,13 +921,15 @@ if (empty($barcodeColumns)) unset($gridColumnLabels['barras']);
       <input class="field" name="q" id="productsSearchInput" value="<?= hstr($q) ?>" placeholder="Código, nome, referência, cardápio, barras, descrição, categoria ou grupo" autocomplete="off" autofocus>
     </div>
     <div class="row">
-      <label>Categoria</label>
-      <select class="field" name="categoria">
-        <option value="">Todas</option>
-        <?php foreach ($cats as $c): ?>
-          <option value="<?= hstr($c) ?>" <?= $categoriaFiltro === (string)$c ? 'selected' : '' ?>><?= hstr($c) ?></option>
-        <?php endforeach; ?>
-      </select>
+      <label>Categorias</label>
+      <details class="prod-cats">
+        <summary class="field"><span id="prodCatsLabel"><?= $categoriasFiltro ? hstr(count($categoriasFiltro) === 1 ? $categoriasFiltro[0] : count($categoriasFiltro) . ' categorias') : 'Todas as categorias' ?></span><span>▾</span></summary>
+        <div class="prod-cats-panel">
+          <div class="prod-cats-tools"><input type="search" placeholder="Procurar categoria" id="prodCatsSearch"><button type="button" class="btn btn-sm" id="prodCatsClear">Limpar</button></div>
+          <?php if (!$cats): ?><div class="muted" style="font-size:12px">Nenhuma categoria cadastrada.</div><?php endif; ?>
+          <?php foreach ($cats as $c): ?><label data-cat="<?= hstr(mb_strtolower((string)$c)) ?>"><input type="checkbox" name="cat[]" value="<?= hstr($c) ?>" <?= in_array((string)$c, $categoriasFiltro, true) ? 'checked' : '' ?>><?= hstr($c) ?></label><?php endforeach; ?>
+        </div>
+      </details>
     </div>
     <?php if ($hasProductionGroup): ?>
       <div class="row">
@@ -1183,5 +1485,17 @@ if (empty($barcodeColumns)) unset($gridColumnLabels['barras']);
   });
 })();
 </script>
+<script>
+(function(){
+  var box=document.querySelector('.prod-cats');if(!box)return;
+  var label=document.getElementById('prodCatsLabel'),search=document.getElementById('prodCatsSearch'),clear=document.getElementById('prodCatsClear');
+  function refresh(){var c=Array.from(box.querySelectorAll('input[name="cat[]"]:checked')).map(function(i){return i.value});label.textContent=c.length?(c.length===1?c[0]:c.length+' categorias'):'Todas as categorias'}
+  box.addEventListener('change',refresh);
+  search&&search.addEventListener('input',function(){var t=search.value.trim().toLowerCase();box.querySelectorAll('label[data-cat]').forEach(function(l){l.style.display=!t||l.dataset.cat.indexOf(t)>-1?'':'none'})});
+  clear&&clear.addEventListener('click',function(){box.querySelectorAll('input[name="cat[]"]').forEach(function(i){i.checked=false});refresh()});
+  document.addEventListener('click',function(e){if(box.open&&!box.contains(e.target))box.open=false});
+})();
+</script>
+<?php endif; ?>
 
 <?php admin_footer(); ?>
