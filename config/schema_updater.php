@@ -890,6 +890,16 @@ if (!function_exists('nexa_schema_updater_registry')) {
         'sha256' => 'e40be0c8578dafb0686c6b2bf469c8811993c37813f880c9a5f6142463a55d32',
         'order' => 202611300100,
       ],
+      [
+        'id' => '20261130_pessoas_sem_cobranca_whatsapp_v1',
+        'module' => 'pessoas_sem_cobranca_whatsapp',
+        'version' => 202611300200,
+        'label' => 'Pessoas: não receber cobrança no WhatsApp v1',
+        'description' => 'Acrescenta no cadastro de Pessoas a opção "Não receber aviso de cobrança no WhatsApp". Quem estiver marcado fica de fora da régua automática de cobrança (lembretes de vencimento). Todos continuam recebendo como hoje até alguém marcar a opção.',
+        'file' => __DIR__ . '/../db/20261130_pessoas_sem_cobranca_whatsapp_v1.sql',
+        'sha256' => '912d5e8034d66c5cf169e903f99e5be8999c7cba6042a3a30c23651bb5aff671',
+        'order' => 202611300200,
+      ],
     ];
   }
 }

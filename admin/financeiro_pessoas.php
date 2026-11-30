@@ -44,6 +44,7 @@ commercial_ensure_schema($pdo);
 $hasPessoaNumero = company_sequence_has_column($pdo, 'pessoas');
 // Código da pessoa em outro sistema (migração "Pessoas - Código integração v1").
 $hasIntegrationCode = finance_column_exists($pdo, 'finance_people', 'integration_code');
+$hasNoBillingWhatsapp = finance_column_exists($pdo, 'finance_people', 'no_billing_whatsapp');
 
 
 if (!function_exists('fp_grid_user_id')) {
@@ -450,6 +451,11 @@ try {
     if ($integrationCodePosted) {
       $pdo->prepare('UPDATE finance_people SET integration_code=? WHERE company_id=? AND id=?')
         ->execute([$integrationCode !== '' ? $integrationCode : null, $cid, $personIdSaved]);
+    }
+    // "Não receber aviso de cobrança no WhatsApp": fica de fora da régua automática (WhatsApp > Cobranças).
+    if ($hasNoBillingWhatsapp && isset($_POST['no_billing_whatsapp_form'])) {
+      $pdo->prepare('UPDATE finance_people SET no_billing_whatsapp=? WHERE company_id=? AND id=?')
+        ->execute([!empty($_POST['no_billing_whatsapp']) ? 1 : 0, $cid, $personIdSaved]);
     }
 
     // V12 ST: classificação informativa do regime da pessoa jurídica.
@@ -921,6 +927,12 @@ if ($err): ?><div class="msg err"><?= finance_h($err) ?></div><?php endif; ?>
           <div><label>WhatsApp</label><input name="whatsapp" id="personWhatsapp" value="<?= finance_h($edit['whatsapp'] ?? '') ?>"></div>
           <div><label>Telefone</label><input name="phone" id="personPhone" value="<?= finance_h($edit['phone'] ?? '') ?>"></div>
         </div>
+        <?php if ($hasNoBillingWhatsapp): ?>
+        <input type="hidden" name="no_billing_whatsapp_form" value="1">
+        <label class="checkline" style="margin-top:8px" title="O cliente fica de fora dos lembretes automáticos de vencimento (WhatsApp > Cobranças). O envio manual do boleto continua possível.">
+          <input type="checkbox" name="no_billing_whatsapp" value="1" <?= !empty($edit['no_billing_whatsapp']) ? 'checked' : '' ?>> Não receber aviso de cobrança no WhatsApp
+        </label>
+        <?php endif; ?>
       </div>
 
       <div class="finance-form-section">

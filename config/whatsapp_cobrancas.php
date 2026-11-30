@@ -28,6 +28,16 @@ if (!function_exists('wa_cob_ready')) {
   }
 }
 
+if (!function_exists('wa_cob_optout_column')) {
+  /** Existe a coluna finance_people.no_billing_whatsapp ("Não receber aviso de cobrança no WhatsApp")? */
+  function wa_cob_optout_column(PDO $pdo): bool {
+    static $memo = [];
+    $k = spl_object_id($pdo);
+    if (isset($memo[$k])) return $memo[$k];
+    try { $pdo->query('SELECT no_billing_whatsapp FROM finance_people LIMIT 0'); return $memo[$k] = true; } catch (Throwable $e) { return $memo[$k] = false; }
+  }
+}
+
 if (!function_exists('wa_cob_default_steps')) {
   function wa_cob_default_steps(): array {
     return [
@@ -142,8 +152,9 @@ if (!function_exists('wa_cob_variables')) {
 if (!function_exists('wa_cob_titles')) {
   /** Títulos em aberto com vencimento em $dueDate (e o cadastro da pessoa). */
   function wa_cob_titles(PDO $pdo, int $companyId, string $dueDate): array {
+    $noBilling = wa_cob_optout_column($pdo) ? 'COALESCE(p.no_billing_whatsapp,0)' : '0';
     $st = $pdo->prepare("SELECT r.id, r.person_id, r.description, r.document_number, r.installment, r.due_date, r.open_amount,
-        p.name, p.phone, p.whatsapp
+        p.name, p.phone, p.whatsapp, {$noBilling} AS no_billing_whatsapp
       FROM finance_receivables r
       JOIN finance_people p ON p.company_id=r.company_id AND p.id=r.person_id
       WHERE r.company_id=? AND r.due_date=? AND UPPER(COALESCE(r.status,'')) IN ('ABERTO','PARCIAL') AND COALESCE(r.open_amount,0) > 0.009
@@ -224,6 +235,7 @@ if (!function_exists('wa_cob_plan')) {
         $skip = '';
         $already->execute([$companyId, (int)$t['id'], $days, $due]);
         if ($already->fetchColumn()) $skip = 'Já enviado';
+        elseif (!empty($t['no_billing_whatsapp'])) $skip = 'Cliente marcado para não receber cobrança no WhatsApp';
         elseif ($phone === '') $skip = 'Sem celular no cadastro';
         elseif ($cfg['respect_optout'] && wa_camp_is_optout($optouts, $phone)) $skip = 'Pediu para não receber (PARAR)';
         else {
