@@ -491,9 +491,10 @@ if (!function_exists('mc5_file_analyze')) {
 
 if (!function_exists('mc5_distinct')) {
   /** Valores distintos (código => [nome, quantidade]) de uma coluna da planilha. */
-  function mc5_distinct(int $cid, array $job, string $key, string $codeCol, string $nameCol): array {
+  function mc5_distinct(int $cid, array $job, string $key, string $codeCol, string $nameCol, ?array $cfg = null): array {
     $out = [];
     foreach (mc5_csv_read($cid, $job, $key) as $r) {
+      if ($cfg !== null && !mc5_row_in_scope($cfg, $key, $r)) continue;
       $code = trim((string)($r[$codeCol] ?? ''));
       if (!isset($out[$code])) $out[$code] = ['name' => trim((string)($r[$nameCol] ?? '')), 'count' => 0];
       $out[$code]['count']++;
@@ -550,12 +551,146 @@ if (!function_exists('mc5_chart_for')) {
   }
 }
 
+/* ------------------------------------------------- o que importar (escopo) */
+
+if (!function_exists('mc5_scope')) {
+  /**
+   * O que o cliente quer levar do CPlus5. Sem escolha salva = tudo (migração completa).
+   * Dependências entram sozinhas: título a receber precisa do cliente, entrada precisa do
+   * fornecedor e do produto, estoque precisa do produto etc.
+   */
+  function mc5_scope(array $cfg): array {
+    $s = (array)($cfg['scope'] ?? []);
+    $bool = static function (string $k) use ($s): bool { return array_key_exists($k, $s) ? !empty($s[$k]) : true; };
+    $pick = static function (string $k, array $valid, string $def) use ($s): string {
+      $v = (string)($s[$k] ?? $def);
+      return in_array($v, $valid, true) ? $v : $def;
+    };
+    $out = [
+      'clientes' => $bool('clientes'),
+      'fornecedores' => $bool('fornecedores'),
+      'produtos' => $bool('produtos'),
+      'contas' => $bool('contas'),
+      'receber' => $pick('receber', ['todos', 'abertos', 'nao'], 'todos'),
+      'pagar' => $pick('pagar', ['todos', 'abertos', 'nao'], 'todos'),
+      'pedidos' => $bool('pedidos'),
+      'os' => $pick('os', ['todas', 'abertas', 'nao'], 'todas'),
+      'entradas' => $bool('entradas'),
+      'estoque' => $pick('estoque', ['kardex', 'saldo', 'nao'], 'kardex'),
+    ];
+    if ($out['receber'] !== 'nao' || $out['pedidos'] || $out['os'] !== 'nao') $out['clientes'] = true;
+    if ($out['pagar'] !== 'nao' || $out['entradas']) $out['fornecedores'] = true;
+    if ($out['pedidos'] || $out['os'] !== 'nao' || $out['entradas'] || $out['estoque'] !== 'nao') $out['produtos'] = true;
+    return $out;
+  }
+}
+
+if (!function_exists('mc5_scope_from_post')) {
+  function mc5_scope_from_post(array $post): array {
+    $in = (array)($post['scope'] ?? []);
+    return mc5_scope(['scope' => [
+      'clientes' => !empty($in['clientes']), 'fornecedores' => !empty($in['fornecedores']),
+      'produtos' => !empty($in['produtos']), 'contas' => !empty($in['contas']),
+      'receber' => (string)($in['receber'] ?? 'nao'), 'pagar' => (string)($in['pagar'] ?? 'nao'),
+      'pedidos' => !empty($in['pedidos']), 'os' => (string)($in['os'] ?? 'nao'),
+      'entradas' => !empty($in['entradas']), 'estoque' => (string)($in['estoque'] ?? 'nao'),
+    ]]);
+  }
+}
+
+if (!function_exists('mc5_step_enabled')) {
+  function mc5_step_enabled(array $cfg, string $step): bool {
+    $s = mc5_scope($cfg);
+    switch ($step) {
+      case 'pessoas': return $s['clientes'] || $s['fornecedores'];
+      case 'produtos': return $s['produtos'];
+      case 'contas': return $s['contas'];
+      case 'receber': return $s['receber'] !== 'nao';
+      case 'pagar': return $s['pagar'] !== 'nao';
+      case 'pedidos': return $s['pedidos'];
+      case 'os': return $s['os'] !== 'nao';
+      case 'entradas': return $s['entradas'];
+      case 'estoque': return $s['estoque'] !== 'nao';
+    }
+    return false;
+  }
+}
+
+if (!function_exists('mc5_step_scope_sig')) {
+  /** Assinatura do escopo da etapa: mudou = a lista de trabalho muda. */
+  function mc5_step_scope_sig(array $cfg, string $step): string {
+    $s = mc5_scope($cfg);
+    switch ($step) {
+      case 'pessoas': return ($s['clientes'] ? 'C' : '') . ($s['fornecedores'] ? 'F' : '');
+      case 'receber': case 'pagar': case 'os': case 'estoque': return (string)$s[$step];
+    }
+    return mc5_step_enabled($cfg, $step) ? '1' : '0';
+  }
+}
+
+if (!function_exists('mc5_step_scope_label')) {
+  function mc5_step_scope_label(array $cfg, string $step): string {
+    $s = mc5_scope($cfg);
+    if (!mc5_step_enabled($cfg, $step)) return '';
+    switch ($step) {
+      case 'pessoas': return $s['clientes'] && $s['fornecedores'] ? '' : ($s['clientes'] ? 'Só clientes.' : 'Só fornecedores.');
+      case 'receber': case 'pagar': return $s[$step] === 'abertos' ? 'Só os títulos em aberto (e com baixa parcial).' : '';
+      case 'os': return $s['os'] === 'abertas' ? 'Só as O.S. em aberto.' : '';
+      case 'estoque': return $s['estoque'] === 'saldo' ? 'Só o saldo atual de cada produto (sem o histórico de movimentações).' : '';
+    }
+    return '';
+  }
+}
+
+if (!function_exists('mc5_row_in_scope')) {
+  /** A linha da planilha entra no escopo escolhido? (títulos em aberto, O.S. em aberto) */
+  function mc5_row_in_scope(array $cfg, string $key, array $r): bool {
+    $s = mc5_scope($cfg);
+    $sit = strtoupper(trim((string)($r['SITUACAO'] ?? '')));
+    if (($key === 'receber' || $key === 'pagar') && $s[$key] === 'abertos') return $sit === 'ABERTO' || $sit === 'PARCIAL';
+    if ($key === 'os' && $s['os'] === 'abertas') return $sit === 'ABERTA';
+    return true;
+  }
+}
+
+if (!function_exists('mc5_scope_apply')) {
+  /**
+   * Grava o novo escopo no pacote. Etapa cujo escopo mudou volta ao início (o de/para impede
+   * duplicar o que já entrou). O modo do estoque não muda depois que a etapa começou.
+   */
+  function mc5_scope_apply(array &$job, array $post): array {
+    $notes = [];
+    $raw = (array)($post['scope'] ?? []);
+    $newScope = mc5_scope_from_post($post);
+    $old = (array)($job['config'] ?? []);
+    $oldScope = mc5_scope($old);
+    $stock = (array)($job['steps']['estoque'] ?? []);
+    if ($stock && $newScope['estoque'] !== $oldScope['estoque']) {
+      $newScope['estoque'] = $oldScope['estoque'];
+      $newScope = mc5_scope(['scope' => $newScope]);
+      $notes[] = 'O estoque já começou a ser importado; o modo do estoque não foi alterado.';
+    }
+    $new = $old;
+    $new['scope'] = $newScope;
+    foreach (array_keys(mc5_steps()) as $step) {
+      if ($step === 'estoque' && $stock) continue;
+      if (!empty($job['steps'][$step]) && mc5_step_scope_sig($old, $step) !== mc5_step_scope_sig($new, $step)) unset($job['steps'][$step]);
+    }
+    foreach (['clientes' => 'Clientes', 'fornecedores' => 'Fornecedores', 'produtos' => 'Produtos'] as $k => $label) {
+      if ($newScope[$k] && empty($raw[$k])) $notes[] = $label . ' entram também, porque outra escolha precisa deles.';
+    }
+    $job['config'] = $new;
+    return $notes;
+  }
+}
+
 if (!function_exists('mc5_step_blockers')) {
   /** O que falta para a etapa poder rodar (planilhas, vínculos, etapa anterior). */
   function mc5_step_blockers(PDO $pdo, int $cid, array $job, string $step): array {
     $steps = mc5_steps();
     $files = (array)($job['files'] ?? []);
     $out = [];
+    if (!mc5_step_enabled((array)($job['config'] ?? []), $step)) return [];
     // Planilha não enviada não bloqueia: a etapa termina sem nada para importar
     // (ex.: loja que não usa O.S.). Planilha com coluna faltando bloqueia.
     $needs = $steps[$step][1];
@@ -571,15 +706,16 @@ if (!function_exists('mc5_step_blockers')) {
     }
     foreach (['receber', 'pagar'] as $kind) {
       if ($step === $kind && !empty($files[$kind]['rows'])) {
-        foreach (mc5_distinct($cid, $job, $kind, 'NATUREZA_CODIGO', 'NATUREZA_NOME') as $code => $_) {
+        foreach (mc5_distinct($cid, $job, $kind, 'NATUREZA_CODIGO', 'NATUREZA_NOME', $cfg) as $code => $_) {
           if (mc5_chart_for($cfg, $kind, (string)$code) <= 0) { $out[] = 'Escolha o plano de contas do ' . ($kind === 'receber' ? 'Contas a Receber' : 'Contas a Pagar') . ' (padrão ou por natureza).'; break; }
         }
       }
     }
     if ($step === 'entradas' && (int)($cfg['entry_operation_id'] ?? 0) <= 0) $out[] = 'Escolha a operação fiscal das entradas.';
-    // Ordem: todas as etapas anteriores concluídas.
+    // Ordem: todas as etapas anteriores concluídas (as que não serão importadas não contam).
     foreach (array_keys($steps) as $prev) {
       if ($prev === $step) break;
+      if (!mc5_step_enabled($cfg, $prev)) continue;
       $st = (array)($job['steps'][$prev] ?? []);
       if (($st['status'] ?? '') !== 'CONCLUIDA') { $out[] = 'Conclua antes a etapa "' . $steps[$prev][0] . '".'; break; }
     }
@@ -610,6 +746,9 @@ if (!function_exists('mc5_work')) {
       $p = $dir . '/csv/' . mc5_files()[$k][0];
       $sig[] = is_file($p) ? filemtime($p) . '.' . filesize($p) : '0';
     }
+    $cfg = (array)($job['config'] ?? []);
+    $sig[] = mc5_step_scope_sig($cfg, $step);
+    $scope = mc5_scope($cfg);
     $cache = $dir . '/cache/work_' . $step . '_' . md5(implode('|', $sig)) . '.gz';
     if (is_file($cache)) {
       $w = @unserialize((string)@gzdecode((string)file_get_contents($cache)), ['allowed_classes' => false]);
@@ -620,6 +759,7 @@ if (!function_exists('mc5_work')) {
       case 'pessoas':
         $people = [];
         foreach (['clientes' => 'is_customer', 'fornecedores' => 'is_supplier'] as $k => $flag) {
+          if (empty($scope[$k])) continue;
           foreach (mc5_csv_read($cid, $job, $k) as $r) {
             $code = trim((string)($r['CODIGO'] ?? ''));
             if ($code === '' || trim((string)($r['NOME'] ?? '')) === '') continue;
@@ -639,19 +779,22 @@ if (!function_exists('mc5_work')) {
         break;
       case 'receber':
       case 'pagar':
-        $work = mc5_csv_read($cid, $job, $step);
+        foreach (mc5_csv_read($cid, $job, $step) as $r) if (mc5_row_in_scope($cfg, $step, $r)) $work[] = $r;
         break;
       case 'pedidos':
         foreach (mc5_group(mc5_csv_read($cid, $job, 'pedidos'), 'ID_VENDA_ORIGEM') as $id => $items) $work[] = ['id' => $id, 'items' => $items];
         break;
       case 'os':
-        foreach (mc5_group(mc5_csv_read($cid, $job, 'os'), 'ID_OS_ORIGEM') as $id => $items) $work[] = ['id' => $id, 'items' => $items];
+        foreach (mc5_group(mc5_csv_read($cid, $job, 'os'), 'ID_OS_ORIGEM') as $id => $items) {
+          if (mc5_row_in_scope($cfg, 'os', $items[0])) $work[] = ['id' => $id, 'items' => $items];
+        }
         break;
       case 'entradas':
         foreach (mc5_group(mc5_csv_read($cid, $job, 'entradas'), 'ID_ENTRADA_ORIGEM') as $id => $items) $work[] = ['id' => $id, 'items' => $items];
         break;
       case 'estoque':
-        $kardex = mc5_csv_read($cid, $job, 'kardex');
+        // "Só o saldo": abertura = estoque atual do CPlus5, sem o histórico (kardex).
+        $kardex = $scope['estoque'] === 'kardex' ? mc5_csv_read($cid, $job, 'kardex') : [];
         $sum = [];
         $first = null;
         foreach ($kardex as $r) {
@@ -697,6 +840,9 @@ if (!function_exists('mc5_run_step')) {
   function mc5_run_step(PDO $pdo, int $cid, array $job, string $step, float $budget = 4.0, int $userId = 0): array {
     $steps = mc5_steps();
     if (!isset($steps[$step])) throw new RuntimeException('Etapa desconhecida.');
+    if (!mc5_step_enabled((array)($job['config'] ?? []), $step)) {
+      return ['status' => 'PULADA', 'offset' => 0, 'total' => 0, 'created' => 0, 'existing' => 0, 'skipped' => 0, 'errors' => 0, 'messages' => [], 'done' => true];
+    }
     $blockers = mc5_step_blockers($pdo, $cid, $job, $step);
     if ($blockers) throw new RuntimeException(implode(' ', $blockers));
     if (!mc5_lock($pdo, $cid)) throw new RuntimeException('Outra tela está importando esta empresa agora. Aguarde ou feche a outra aba.');

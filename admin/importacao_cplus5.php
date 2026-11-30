@@ -82,6 +82,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
       $job['config'] = mc5_config_from_post($pdo, $cid, $job, $_POST);
       mc5_job_save($pdo, $cid, $job);
       $msg = 'Vínculos salvos.';
+    } elseif ($action === 'save_scope') {
+      $notes = mc5_scope_apply($job, $_POST);
+      mc5_job_save($pdo, $cid, $job);
+      $msg = trim('Escolha do que importar salva. ' . implode(' ', $notes));
     } elseif ($action === 'discard') {
       mc5_job_discard($pdo, $cid, $job);
       $msg = 'Pacote descartado. O que já foi importado continua no Nexa; um pacote novo não duplica esses registros.';
@@ -102,15 +106,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 $job = $schema['ok'] ? mc5_job_current($pdo, $cid, false) : null;
 $files = (array)($job['files'] ?? []);
 $cfg = (array)($job['config'] ?? []);
+$scope = mc5_scope($cfg);
 $stepStates = (array)($job['steps'] ?? []);
-$taxCodes = $job && !empty($files['produtos']['rows']) ? mc5_distinct($cid, $job, 'produtos', 'COD_TRIBUTACAO', 'DESCRICAO_TRIBUTACAO') : [];
-$natRec = $job && !empty($files['receber']['rows']) ? mc5_distinct($cid, $job, 'receber', 'NATUREZA_CODIGO', 'NATUREZA_NOME') : [];
-$natPag = $job && !empty($files['pagar']['rows']) ? mc5_distinct($cid, $job, 'pagar', 'NATUREZA_CODIGO', 'NATUREZA_NOME') : [];
+$taxCodes = $job && $scope['produtos'] && !empty($files['produtos']['rows']) ? mc5_distinct($cid, $job, 'produtos', 'COD_TRIBUTACAO', 'DESCRICAO_TRIBUTACAO') : [];
+$natRec = $job && $scope['receber'] !== 'nao' && !empty($files['receber']['rows']) ? mc5_distinct($cid, $job, 'receber', 'NATUREZA_CODIGO', 'NATUREZA_NOME', $cfg) : [];
+$natPag = $job && $scope['pagar'] !== 'nao' && !empty($files['pagar']['rows']) ? mc5_distinct($cid, $job, 'pagar', 'NATUREZA_CODIGO', 'NATUREZA_NOME', $cfg) : [];
 $taxProfiles = $taxCodes ? fiscal_tax_profiles($pdo, $cid, false, 'PRODUCT') : [];
 $taxMap = $taxCodes ? product_import_tax_mapping_for_source($pdo, $cid, MC5_SOURCE) : [];
 $charts = ($natRec || $natPag) ? mc5_chart_accounts($pdo, $cid) : [];
 $entryOps = [];
-if ($job && !empty($files['entradas']['rows'])) {
+if ($job && $scope['entradas'] && !empty($files['entradas']['rows'])) {
   try { $entryOps = fiscal_operations($pdo, $cid, 'ENTRADA'); } catch (Throwable $e) {}
   if (empty($cfg['entry_operation_id']) && $entryOps) $cfg['entry_operation_id'] = (int)$entryOps[0]['id'];
 }
@@ -136,10 +141,37 @@ if ($schema['ok']) {
 }
 
 $stepLabel = ['ANDAMENTO' => 'Em andamento', 'CONCLUIDA' => 'Concluída'];
+$sheetRows = static function (string $k) use ($files): int { return (int)($files[$k]['rows'] ?? 0); };
+// Quantos registros cada opção traz (para o cliente ver o tamanho de cada escolha).
+$scopeCounts = [];
+if ($job && $files) {
+  foreach (['receber', 'pagar'] as $k) {
+    if (!$sheetRows($k)) continue;
+    $all = 0; $open = 0;
+    foreach (mc5_csv_read($cid, $job, $k) as $r) { $all++; $sit = strtoupper(trim((string)($r['SITUACAO'] ?? ''))); if ($sit === 'ABERTO' || $sit === 'PARCIAL') $open++; }
+    $scopeCounts[$k] = ['todos' => $all, 'abertos' => $open];
+  }
+  if ($sheetRows('os')) {
+    $all = []; $open = [];
+    foreach (mc5_csv_read($cid, $job, 'os') as $r) { $id = (string)($r['ID_OS_ORIGEM'] ?? ''); $all[$id] = 1; if (strtoupper(trim((string)($r['SITUACAO'] ?? ''))) === 'ABERTA') $open[$id] = 1; }
+    $scopeCounts['os'] = ['todas' => count($all), 'abertas' => count($open)];
+  }
+  if ($sheetRows('pedidos')) {
+    $ids = [];
+    foreach (mc5_csv_read($cid, $job, 'pedidos') as $r) $ids[(string)($r['ID_VENDA_ORIGEM'] ?? '')] = 1;
+    $scopeCounts['pedidos'] = count($ids);
+  }
+  if ($sheetRows('entradas')) {
+    $ids = [];
+    foreach (mc5_csv_read($cid, $job, 'entradas') as $r) $ids[(string)($r['ID_ENTRADA_ORIGEM'] ?? '')] = 1;
+    $scopeCounts['entradas'] = count($ids);
+  }
+}
+$fmtN = static function (int $n): string { return number_format($n, 0, ',', '.'); };
 admin_topbar('Migração do CPlus5', 'importacao');
 ?>
 <style>
-.mc5-wrap{max-width:1200px;margin:0 auto;padding:22px;display:grid;gap:16px}.mc5-card{background:#fff;border:1px solid #e2e8f0;border-radius:18px;padding:20px;box-shadow:0 10px 28px rgba(15,23,42,.06)}.mc5-card h2{margin:0 0 8px;color:#0b1f5b;font-size:20px}.mc5-muted{color:#64748b;line-height:1.55}.mc5-actions{display:flex;gap:9px;flex-wrap:wrap;align-items:center;margin-top:12px}.mc5-btn{border:1px solid #cbd5e1;border-radius:12px;padding:10px 15px;background:#fff;color:#0f172a;font-weight:800;cursor:pointer;text-decoration:none;display:inline-flex;align-items:center;gap:7px}.mc5-btn.primary{background:#0b1f5b;border-color:#0b1f5b;color:#fff}.mc5-btn.danger{background:#fff;border-color:#fecaca;color:#991b1b}.mc5-btn:disabled{opacity:.45;cursor:not-allowed}.mc5-msg{padding:12px 15px;border-radius:14px}.mc5-msg.ok{background:#ecfdf5;color:#065f46;border:1px solid #a7f3d0}.mc5-msg.err{background:#fef2f2;color:#991b1b;border:1px solid #fecaca}.mc5-msg.warn{background:#fffbeb;color:#92400e;border:1px solid #fde68a}.mc5-table{width:100%;border-collapse:collapse}.mc5-table th,.mc5-table td{padding:9px 10px;border-bottom:1px solid #e2e8f0;text-align:left;vertical-align:top;font-size:14px}.mc5-table th{background:#f8fafc;color:#334155;font-size:12px;text-transform:uppercase;letter-spacing:.02em}.mc5-scroll{overflow:auto;border:1px solid #e2e8f0;border-radius:14px}.mc5-step{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:50%;background:#dbeafe;color:#1d4ed8;font-weight:900;margin-right:8px}.mc5-pill{display:inline-block;padding:3px 9px;border-radius:999px;font-size:12px;font-weight:800;background:#f1f5f9;color:#475569}.mc5-pill.ok{background:#dcfce7;color:#166534}.mc5-pill.run{background:#dbeafe;color:#1d4ed8}.mc5-pill.bad{background:#fee2e2;color:#991b1b}.mc5-bar{height:10px;background:#e2e8f0;border-radius:99px;overflow:hidden;min-width:140px}.mc5-bar>div{height:100%;background:#0b1f5b;width:0;transition:width .25s}.mc5-grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}.mc5-small{font-size:12px;color:#64748b}.mc5-table select{width:100%;padding:7px;border:1px solid #cbd5e1;border-radius:9px}.mc5-errs{max-height:220px;overflow:auto;font-size:12px;color:#991b1b;margin:6px 0 0;padding-left:18px}@media(max-width:850px){.mc5-grid2{grid-template-columns:1fr}.mc5-wrap{padding:12px}}
+.mc5-wrap{max-width:1200px;margin:0 auto;padding:22px;display:grid;gap:16px}.mc5-card{background:#fff;border:1px solid #e2e8f0;border-radius:18px;padding:20px;box-shadow:0 10px 28px rgba(15,23,42,.06)}.mc5-card h2{margin:0 0 8px;color:#0b1f5b;font-size:20px}.mc5-muted{color:#64748b;line-height:1.55}.mc5-actions{display:flex;gap:9px;flex-wrap:wrap;align-items:center;margin-top:12px}.mc5-btn{border:1px solid #cbd5e1;border-radius:12px;padding:10px 15px;background:#fff;color:#0f172a;font-weight:800;cursor:pointer;text-decoration:none;display:inline-flex;align-items:center;gap:7px}.mc5-btn.primary{background:#0b1f5b;border-color:#0b1f5b;color:#fff}.mc5-btn.danger{background:#fff;border-color:#fecaca;color:#991b1b}.mc5-btn:disabled{opacity:.45;cursor:not-allowed}.mc5-msg{padding:12px 15px;border-radius:14px}.mc5-msg.ok{background:#ecfdf5;color:#065f46;border:1px solid #a7f3d0}.mc5-msg.err{background:#fef2f2;color:#991b1b;border:1px solid #fecaca}.mc5-msg.warn{background:#fffbeb;color:#92400e;border:1px solid #fde68a}.mc5-table{width:100%;border-collapse:collapse}.mc5-table th,.mc5-table td{padding:9px 10px;border-bottom:1px solid #e2e8f0;text-align:left;vertical-align:top;font-size:14px}.mc5-table th{background:#f8fafc;color:#334155;font-size:12px;text-transform:uppercase;letter-spacing:.02em}.mc5-scroll{overflow:auto;border:1px solid #e2e8f0;border-radius:14px}.mc5-step{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:50%;background:#dbeafe;color:#1d4ed8;font-weight:900;margin-right:8px}.mc5-pill{display:inline-block;padding:3px 9px;border-radius:999px;font-size:12px;font-weight:800;background:#f1f5f9;color:#475569}.mc5-pill.ok{background:#dcfce7;color:#166534}.mc5-pill.run{background:#dbeafe;color:#1d4ed8}.mc5-pill.bad{background:#fee2e2;color:#991b1b}.mc5-bar{height:10px;background:#e2e8f0;border-radius:99px;overflow:hidden;min-width:140px}.mc5-bar>div{height:100%;background:#0b1f5b;width:0;transition:width .25s}.mc5-grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}.mc5-small{font-size:12px;color:#64748b}.mc5-table select{width:100%;padding:7px;border:1px solid #cbd5e1;border-radius:9px}.mc5-opts{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:10px;margin-top:12px}.mc5-opt{display:flex;gap:9px;align-items:flex-start;padding:12px;border:1px solid #dbe4f0;border-radius:14px;background:#f8fbff;cursor:pointer}.mc5-opt select{width:100%;margin-top:6px;padding:7px;border:1px solid #cbd5e1;border-radius:9px}.mc5-opt.locked{border-color:#bfdbfe;background:#eff6ff}.mc5-forced{display:block;color:#1d4ed8;font-weight:700}.mc5-errs{max-height:220px;overflow:auto;font-size:12px;color:#991b1b;margin:6px 0 0;padding-left:18px}@media(max-width:850px){.mc5-grid2{grid-template-columns:1fr}.mc5-wrap{padding:12px}}
 </style>
 <div class="mc5-wrap">
   <div class="mc5-actions" style="margin:0"><a class="mc5-btn" href="importacao.php">← Central de Importações</a></div>
@@ -179,9 +211,49 @@ admin_topbar('Migração do CPlus5', 'importacao');
     <?php endif; ?>
   </section>
 
-  <?php if ($job && ($taxCodes || $natRec || $natPag || $entryOps || !empty($files['pedidos']['rows']))): ?>
+  <?php if ($job && $files): ?>
+  <section class="mc5-card" id="mc5Scope">
+    <h2><span class="mc5-step">2</span>O que importar</h2>
+    <p class="mc5-muted">Escolha o que o cliente quer levar do CPlus5. O que ficar de fora não entra no Nexa. Algumas escolhas puxam outras: contas a receber, pedidos e O.S. precisam dos clientes; contas a pagar e entradas precisam dos fornecedores; estoque, pedidos, O.S. e entradas precisam dos produtos.</p>
+    <div class="mc5-actions" style="margin-top:6px">
+      <button class="mc5-btn" type="button" data-preset="tudo">Tudo (migração completa)</button>
+      <button class="mc5-btn" type="button" data-preset="essencial">Só o essencial: cadastros, títulos e O.S. em aberto e saldo do estoque</button>
+    </div>
+    <form method="post" id="mc5ScopeForm">
+      <input type="hidden" name="csrf" value="<?= mc5_h($csrf) ?>"><input type="hidden" name="action" value="save_scope">
+      <div class="mc5-opts">
+        <?php
+        $chk = static function (string $k, string $title, string $hint, bool $showRows = true) use ($scope, $sheetRows, $fmtN, $files): void {
+          $rows = $showRows ? $sheetRows($k) : 0; ?>
+          <label class="mc5-opt" data-opt="<?= mc5_h($k) ?>"><input type="checkbox" name="scope[<?= mc5_h($k) ?>]" value="1" <?= $scope[$k] ? 'checked' : '' ?>>
+            <span><strong><?= mc5_h($title) ?></strong><br><span class="mc5-small"><?= mc5_h($hint) ?><?= $rows ? ' · ' . $fmtN($rows) . ' na planilha' : (empty($files[$k]) ? ' · planilha não enviada' : '') ?></span><span class="mc5-small mc5-forced" data-role="forced"></span></span></label>
+        <?php };
+        $sel = static function (string $k, string $title, array $options) use ($scope): void { ?>
+          <label class="mc5-opt" data-opt="<?= mc5_h($k) ?>"><span style="width:100%"><strong><?= mc5_h($title) ?></strong>
+            <select name="scope[<?= mc5_h($k) ?>]"><?php foreach ($options as $v => $label): ?><option value="<?= mc5_h($v) ?>" <?= $scope[$k] === $v ? 'selected' : '' ?>><?= mc5_h($label) ?></option><?php endforeach; ?></select></span></label>
+        <?php };
+        $cnt = static function (string $k, string $opt) use ($scopeCounts, $fmtN): string { return isset($scopeCounts[$k][$opt]) ? ' (' . $fmtN((int)$scopeCounts[$k][$opt]) . ')' : ''; };
+        $chk('clientes', 'Clientes', 'Cadastro completo dos clientes');
+        $chk('fornecedores', 'Fornecedores', 'Cadastro completo dos fornecedores');
+        $chk('produtos', 'Produtos', 'Grupo, NCM, tributação, custo e preço');
+        $sel('receber', 'Contas a receber', ['todos' => 'Abertos e quitados' . $cnt('receber', 'todos'), 'abertos' => 'Só os em aberto' . $cnt('receber', 'abertos'), 'nao' => 'Não importar']);
+        $sel('pagar', 'Contas a pagar', ['todos' => 'Abertos e quitados' . $cnt('pagar', 'todos'), 'abertos' => 'Só os em aberto' . $cnt('pagar', 'abertos'), 'nao' => 'Não importar']);
+        $sel('os', 'Ordens de serviço', ['todas' => 'Todas' . $cnt('os', 'todas'), 'abertas' => 'Só as em aberto' . $cnt('os', 'abertas'), 'nao' => 'Não importar']);
+        $sel('estoque', 'Estoque', ['kardex' => 'Saldo atual + histórico de movimentações', 'saldo' => 'Só o saldo atual de cada produto', 'nao' => 'Não importar']);
+        $chk('contas', 'Caixas, bancos e extrato', 'Saldo atual como saldo inicial; extrato só para consulta');
+        $chk('pedidos', 'Pedidos (vendas)', 'Histórico de vendas com os itens' . (isset($scopeCounts['pedidos']) ? ' · ' . $fmtN((int)$scopeCounts['pedidos']) . ' vendas' : ''), !isset($scopeCounts['pedidos']));
+        $chk('entradas', 'Entradas de notas', 'Notas de compra com o XML' . (isset($scopeCounts['entradas']) ? ' · ' . $fmtN((int)$scopeCounts['entradas']) . ' entradas' : ''), !isset($scopeCounts['entradas']));
+        ?>
+      </div>
+      <?php if (!empty($stepStates)): ?><p class="mc5-small" style="margin:10px 0 0">Mudar a escolha de uma etapa já iniciada faz a etapa recomeçar do início — sem duplicar o que já entrou. O que já foi importado não é apagado. O modo do estoque não muda depois que a etapa de estoque começou.</p><?php endif; ?>
+      <div class="mc5-actions"><button class="mc5-btn primary" type="submit">Salvar o que importar</button></div>
+    </form>
+  </section>
+  <?php endif; ?>
+
+  <?php if ($job && ($taxCodes || $natRec || $natPag || $entryOps || ($scope['pedidos'] && !empty($files['pedidos']['rows'])))): ?>
   <section class="mc5-card">
-    <h2><span class="mc5-step">2</span>Vínculos</h2>
+    <h2><span class="mc5-step">3</span>Vínculos</h2>
     <p class="mc5-muted">Diga ao Nexa como cada código do CPlus5 deve entrar. Os vínculos ficam salvos.</p>
     <form method="post">
       <input type="hidden" name="csrf" value="<?= mc5_h($csrf) ?>"><input type="hidden" name="action" value="save_config">
@@ -210,7 +282,7 @@ admin_topbar('Migração do CPlus5', 'importacao');
         <?php if ($entryOps): ?><label><strong>Operação fiscal das entradas de notas</strong><br><select name="entry_operation_id" style="width:100%;padding:9px;border:1px solid #cbd5e1;border-radius:10px;margin-top:6px"><?php foreach ($entryOps as $op): ?><option value="<?= (int)$op['id'] ?>" <?= (int)($cfg['entry_operation_id'] ?? 0) === (int)$op['id'] ? 'selected' : '' ?>><?= mc5_h(($op['code'] ?? '') . ' - ' . $op['name']) ?></option><?php endforeach; ?></select></label><?php endif; ?>
         <label style="display:flex;gap:9px;align-items:flex-start;padding:12px;border:1px solid #dbe4f0;border-radius:14px;background:#f8fbff"><input type="checkbox" name="keep_numbers" value="1" <?= !empty($cfg['keep_numbers']) ? 'checked' : '' ?>><span><strong>Manter os números do CPlus5</strong><br><span class="mc5-small">Pedidos, O.S. e cadastro de pessoas ficam com o mesmo número do CPlus5 quando ele estiver livre no Nexa.</span></span></label>
       </div>
-      <?php if (!empty($files['pedidos']['rows'])): ?>
+      <?php if ($scope['pedidos'] && !empty($files['pedidos']['rows'])): ?>
         <label style="display:block;margin-top:12px"><strong>Vendas que estão em aberto no CPlus5</strong> <span class="mc5-small">(pré-vendas nunca finalizadas)</span><br>
           <select name="open_sales" style="width:100%;max-width:560px;padding:9px;border:1px solid #cbd5e1;border-radius:10px;margin-top:6px">
             <?php foreach (['cancelar' => 'Importar como canceladas (histórico, não reservam estoque) — recomendado', 'manter' => 'Importar em aberto (aparecem como pedidos pendentes e reservam estoque)', 'pular' => 'Não importar'] as $k => $label): ?><option value="<?= $k ?>" <?= ($cfg['open_sales'] ?? 'cancelar') === $k ? 'selected' : '' ?>><?= mc5_h($label) ?></option><?php endforeach; ?>
@@ -223,7 +295,7 @@ admin_topbar('Migração do CPlus5', 'importacao');
 
   <?php if ($job && $files): ?>
   <section class="mc5-card">
-    <h2><span class="mc5-step">3</span>Importar</h2>
+    <h2><span class="mc5-step">4</span>Importar</h2>
     <p class="mc5-muted">As etapas rodam nesta ordem. <strong>Leve</strong> usa lotes curtos com pausa maior (indicado em horário de uso); <strong>Normal</strong> termina mais rápido. Durante a etapa de estoque, evite vender no Nexa os produtos que estão sendo migrados.</p>
     <div class="mc5-actions">
       <label class="mc5-small">Velocidade <select id="mc5Speed" style="padding:7px;border-radius:9px;border:1px solid #cbd5e1"><option value="leve">Leve</option><option value="normal">Normal</option></select></label>
@@ -233,9 +305,16 @@ admin_topbar('Migração do CPlus5', 'importacao');
     </div>
     <div class="mc5-scroll" style="margin-top:12px"><table class="mc5-table">
       <thead><tr><th>Etapa</th><th>Andamento</th><th>Resultado</th><th></th></tr></thead><tbody>
-      <?php foreach (mc5_steps() as $step => $def): $s = (array)($stepStates[$step] ?? []); $tot = (int)($s['total'] ?? 0); $off = (int)($s['offset'] ?? 0); $pct = $tot > 0 ? min(100, (int)round($off * 100 / $tot)) : (($s['status'] ?? '') === 'CONCLUIDA' ? 100 : 0); ?>
+      <?php foreach (mc5_steps() as $step => $def): $s = (array)($stepStates[$step] ?? []); $tot = (int)($s['total'] ?? 0); $off = (int)($s['offset'] ?? 0); $pct = $tot > 0 ? min(100, (int)round($off * 100 / $tot)) : (($s['status'] ?? '') === 'CONCLUIDA' ? 100 : 0);
+        $on = mc5_step_enabled($cfg, $step); $scopeLabel = mc5_step_scope_label($cfg, $step);
+        if (!$on): ?>
+        <tr data-step="<?= mc5_h($step) ?>" data-off="1" style="opacity:.55">
+          <td><strong><?= mc5_h($def[0]) ?></strong><br><span class="mc5-small">Fora da escolha do que importar.</span></td>
+          <td><span class="mc5-pill" data-role="status">Não será importada</span></td><td class="mc5-small" data-role="counts"><?php if ($s): ?>Já importados antes: <?= (int)($s['created'] ?? 0) ?><?php endif; ?></td><td></td>
+        </tr>
+        <?php continue; endif; ?>
         <tr data-step="<?= mc5_h($step) ?>">
-          <td><strong><?= mc5_h($def[0]) ?></strong><br><span class="mc5-small"><?= mc5_h($def[2]) ?></span>
+          <td><strong><?= mc5_h($def[0]) ?></strong><br><span class="mc5-small"><?= mc5_h($def[2]) ?></span><?php if ($scopeLabel !== ''): ?><br><span class="mc5-pill run" style="margin-top:4px"><?= mc5_h($scopeLabel) ?></span><?php endif; ?>
             <?php if (!empty($blockers[$step]) && ($s['status'] ?? '') !== 'CONCLUIDA'): ?><div class="mc5-small" style="color:#92400e;margin-top:4px" data-role="blockers">⚠ <?= mc5_h(implode(' ', $blockers[$step])) ?></div><?php endif; ?></td>
           <td style="min-width:170px"><span class="mc5-pill <?= ($s['status'] ?? '') === 'CONCLUIDA' ? 'ok' : (($s['status'] ?? '') === 'ANDAMENTO' ? 'run' : '') ?>" data-role="status"><?= mc5_h($stepLabel[$s['status'] ?? ''] ?? 'Pendente') ?></span>
             <div class="mc5-bar" style="margin-top:7px"><div data-role="bar" style="width:<?= $pct ?>%"></div></div><span class="mc5-small" data-role="pct"><?= $tot > 0 ? number_format($off, 0, ',', '.') . ' de ' . number_format($tot, 0, ',', '.') : '' ?></span></td>
@@ -251,7 +330,7 @@ admin_topbar('Migração do CPlus5', 'importacao');
 
   <?php if ($summary): ?>
   <section class="mc5-card">
-    <h2><span class="mc5-step">4</span>Conferência</h2>
+    <h2><span class="mc5-step">5</span>Conferência</h2>
     <div class="mc5-scroll"><table class="mc5-table"><thead><tr><th>Item</th><th>No CPlus5 (planilha)</th><th>No Nexa</th></tr></thead><tbody>
       <?php foreach (['receber' => 'Contas a receber em aberto', 'pagar' => 'Contas a pagar em aberto'] as $k => $label): if (empty($summary[$k])) continue; $ok = abs($summary[$k]['sheet_open'] - $summary[$k]['nexa_open']) < 0.01; ?>
         <tr><td><?= mc5_h($label) ?></td><td>R$ <?= number_format($summary[$k]['sheet_open'], 2, ',', '.') ?></td><td><?= $ok ? '✅' : '⚠' ?> R$ <?= number_format($summary[$k]['nexa_open'], 2, ',', '.') ?></td></tr>
@@ -349,7 +428,7 @@ admin_topbar('Migração do CPlus5', 'importacao');
     try{
       for(const step of steps){
         const tr=row(step);
-        if(tr&&tr.querySelector('[data-role=status]').textContent==='Concluída')continue;
+        if(tr&&(tr.dataset.off==='1'||tr.querySelector('[data-role=status]').textContent==='Concluída'))continue;
         runInfo.textContent='Importando: '+(tr?tr.querySelector('strong').textContent:step)+'...';
         const ok=await runStep(step);
         if(!ok){runInfo.textContent='Pausado. Clique em importar para continuar de onde parou.';return;}
@@ -362,6 +441,39 @@ admin_topbar('Migração do CPlus5', 'importacao');
   const all=document.getElementById('mc5RunAll');
   if(all)all.addEventListener('click',()=>{if(confirm('Importar todas as etapas em sequência para esta empresa?'))start(order);});
   document.querySelectorAll('[data-role=run]').forEach(b=>b.addEventListener('click',()=>{const tr=b.closest('tr');if(confirm('Importar a etapa "'+tr.querySelector('strong').textContent+'"?'))start([tr.dataset.step]);}));
+  // O que importar: atalhos e dependências (o servidor confere de novo ao salvar).
+  const sf=document.getElementById('mc5ScopeForm');
+  if(sf){
+    const f=k=>sf.querySelector('[name="scope['+k+']"]');
+    const on=k=>{const el=f(k);return el.type==='checkbox'?el.checked:el.value!=='nao';};
+    const needs={
+      clientes:[['receber','contas a receber'],['pedidos','pedidos'],['os','O.S.']],
+      fornecedores:[['pagar','contas a pagar'],['entradas','entradas']],
+      produtos:[['pedidos','pedidos'],['os','O.S.'],['entradas','entradas'],['estoque','estoque']]
+    };
+    function deps(){
+      Object.keys(needs).forEach(k=>{
+        const by=needs[k].filter(([d])=>on(d)).map(([,l])=>l);
+        const box=f(k),lab=box.closest('.mc5-opt');
+        if(by.length)box.checked=true;
+        box.dataset.locked=by.length?'1':'';
+        lab.classList.toggle('locked',!!by.length);
+        lab.querySelector('[data-role=forced]').textContent=by.length?('Necessário para '+by.join(', ')+'.').replace('..','.'):'';
+      });
+    }
+    sf.addEventListener('change',deps);
+    sf.querySelectorAll('input[type=checkbox]').forEach(b=>b.addEventListener('click',e=>{if(b.dataset.locked==='1'&&!b.checked){e.preventDefault();b.checked=true;}}));
+    const presets={
+      tudo:{clientes:1,fornecedores:1,produtos:1,contas:1,pedidos:1,entradas:1,receber:'todos',pagar:'todos',os:'todas',estoque:'kardex'},
+      essencial:{clientes:1,fornecedores:1,produtos:1,contas:0,pedidos:0,entradas:0,receber:'abertos',pagar:'abertos',os:'abertas',estoque:'saldo'}
+    };
+    document.querySelectorAll('[data-preset]').forEach(b=>b.addEventListener('click',()=>{
+      const p=presets[b.dataset.preset];
+      Object.keys(p).forEach(k=>{const el=f(k);if(el.type==='checkbox')el.checked=!!p[k];else el.value=p[k];});
+      deps();
+    }));
+    deps();
+  }
   window.addEventListener('beforeunload',e=>{if(running&&!paused){e.preventDefault();e.returnValue='';}});
 })();
 </script>
