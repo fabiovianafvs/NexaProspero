@@ -175,6 +175,12 @@ admin_topbar('Central - Importações', 'importacao');
         <p class="import-muted">Envie o arquivo ZIP em partes pequenas, com processamento na VPS em lotes de 20 a 150 anexos, acompanhamento do progresso e retomada após interrupção.</p>
         <div class="import-actions"><a class="import-btn primary" href="importacao_anexos_cplus4.php">Abrir importação de anexos</a></div>
       </section>
+      <section class="import-card source-card customers">
+        <span class="source-badge">Disponível</span><div class="source-icon">5</div>
+        <h2>Migração completa do CPlus5</h2>
+        <p class="import-muted">Clientes, fornecedores, produtos, contas a receber e a pagar, caixas e bancos, pedidos, ordens de serviço, entradas de notas e estoque, a partir das planilhas geradas pelo kit de extração. Importação em lotes, com retomada e sem duplicar.</p>
+        <div class="import-actions"><a class="import-btn primary" href="importacao_cplus5.php">Abrir migração do CPlus5</a></div>
+      </section>
       <section class="import-card source-card future">
         <span class="source-badge future">Preparado</span><div class="source-icon">+</div>
         <h2>Próximas integrações</h2>

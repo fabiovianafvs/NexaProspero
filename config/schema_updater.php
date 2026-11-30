@@ -900,6 +900,16 @@ if (!function_exists('nexa_schema_updater_registry')) {
         'sha256' => '912d5e8034d66c5cf169e903f99e5be8999c7cba6042a3a30c23651bb5aff671',
         'order' => 202611300200,
       ],
+      [
+        'id' => '20261130_migracao_cplus5_v1',
+        'module' => 'migracao_cplus5',
+        'version' => 202611300300,
+        'label' => 'Migração CPlus5 v1',
+        'description' => 'Cria as tabelas do migrador do CPlus5 (Central de Importações > Migração do CPlus5): pacote de planilhas enviado, de/para entre os registros do CPlus5 e do Nexa (para não duplicar ao repetir) e o extrato das contas do CPlus5 só para consulta. Não altera dados existentes.',
+        'file' => __DIR__ . '/../db/20261130_migracao_cplus5_v1.sql',
+        'sha256' => 'f3fd9ea213979812149c5320e2d6a7a2fb95c2b21cb2874847012663cc7f2410',
+        'order' => 202611300300,
+      ],
     ];
   }
 }

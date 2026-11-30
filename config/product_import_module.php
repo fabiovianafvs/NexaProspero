@@ -837,6 +837,7 @@ if (!function_exists('product_import_source_label')) {
     return match (product_import_source_type($sourceType)) {
       'PROSPERO_EXCEL' => 'Planilha do Próspero ERP',
       'CPLUS4' => 'CPlus 4 / Planilha',
+      'CPLUS5' => 'CPlus 5 / Migração',
       'PROSPERO_FIREBIRD' => 'Próspero ERP / Firebird',
       default => ucwords(strtolower(str_replace('_', ' ', $sourceType))),
     };
@@ -892,7 +893,7 @@ if (!function_exists('product_import_find_existing_for_source')) {
       $id = (int)($st->fetchColumn() ?: 0);
       if ($id > 0) return $id;
     } catch (Throwable $e) {}
-    if ($sourceType === 'CPLUS4') {
+    if ($sourceType === 'CPLUS4' || $sourceType === 'CPLUS5') {
       // CPlus possui CODIGO comercial próprio; não correlacionar por codigo_firebird/barcode de outros ERPs.
       if (!$hasNumber) return 0;
       $st = $pdo->prepare('SELECT id FROM produtos WHERE company_id=? AND numero_cadastro=? LIMIT 1');

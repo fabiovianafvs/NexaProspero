@@ -1,0 +1,28 @@
+﻿MIGRAÇÃO DO CPLUS5 PARA O NEXA PRÓSPERO
+=======================================
+
+1) No servidor onde está o banco do CPlus5, copie esta pasta inteira (com a pasta "sql").
+2) Clique duas vezes em "Gerar_Planilhas_CPlus5.bat".
+   - Informe servidor (normalmente localhost), porta (5432), usuário e senha do PostgreSQL
+     e o nome do banco do CPlus5.
+   - O programa só LÊ o banco: nada é alterado no CPlus5.
+3) Na Área de Trabalho aparece a pasta "Migracao_CPlus5_<banco>_<data>" com as planilhas
+   e o arquivo .zip com tudo.
+4) No Nexa: Central de Importações > Migração do CPlus5 > envie o arquivo .zip e siga as etapas.
+
+Planilhas geradas (CSV separado por ponto e vírgula, abrem no Excel):
+  01_clientes            clientes e pessoas que aparecem em vendas, O.S. e contas a receber
+  02_fornecedores        fornecedores e pessoas de contas a pagar, entradas e extrato
+  03_produtos            produtos com grupo, NCM, CEST, regra de ICMS, custo, preço e estoque atual
+  04_contas_receber      todos os títulos (abertos, pagos e cancelados)
+  05_contas_pagar        todos os títulos (abertos, pagos e cancelados)
+  06_contas_financeiras  caixas e bancos com o saldo atual
+  07_movimento_financeiro extrato das contas (só para consulta)
+  08_pedidos             vendas, uma linha por item
+  09_ordens_servico      ordens de serviço, uma linha por item
+  10_entradas            entradas de notas, uma linha por item
+  10b_entradas_xml       XML das notas de entrada (não abrir no Excel)
+  11_estoque_lancamentos todos os lançamentos de estoque (kardex)
+
+Se for corrigir algo no Excel, salve de novo como "CSV (separado por vírgulas)" e mantenha
+os nomes das colunas.
