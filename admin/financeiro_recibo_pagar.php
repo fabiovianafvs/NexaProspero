@@ -106,6 +106,7 @@ $render = static function (array $r, string $via) use ($company, $companyLine, $
       <div class="rcp-date"><?= fpr_h($city . fpr_date_long((string)$r['date'])) ?>.</div>
       <div class="rcp-sign">
         <div class="rcp-line"></div>
+        <span class="rcp-sign-label">Assinatura do favorecido</span>
         <strong><?= fpr_h($r['person']['name'] !== '' ? $r['person']['name'] : 'Favorecido') ?></strong>
         <small><?= $r['person']['doc'] !== '' ? 'CPF/CNPJ ' . fpr_h($r['person']['doc']) : 'CPF/CNPJ: ______________________' ?></small>
       </div>
@@ -131,41 +132,36 @@ finance_page_header('Recibo de pagamento', count($receipts) > 1 ? count($receipt
 <style>
 .rcp-toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px}.rcp-toolbar .btn.active{background:#0B1F5B;color:#fff;border-color:#0B1F5B}
 .rcp-stage{background:#eef2f7;border:1px solid #dbe4f0;border-radius:18px;padding:16px;overflow:auto}
-.rcp-sheet{width:210mm;max-width:100%;margin:0 auto 16px;background:#fff;box-shadow:0 12px 35px rgba(15,23,42,.12)}
-.rcp-half{height:148mm;box-sizing:border-box;padding:9mm 12mm;overflow:hidden}
+.rcp-sheet{box-shadow:0 12px 35px rgba(15,23,42,.12);margin:0 auto 16px}
+@media print{@page{size:A4 portrait;margin:0}body *{visibility:hidden!important}#rcpStage,#rcpStage *{visibility:visible!important}#rcpStage{position:absolute;left:0;top:0;padding:0;border:0;border-radius:0;background:#fff;overflow:visible}#rcpStage .rcp-sheet{box-shadow:none;margin:0;page-break-after:always;break-after:page}}
+</style>
+<style id="rcpCss">
+.rcp-sheet{width:210mm;max-width:100%;background:#fff}
+.rcp-half{height:148mm;box-sizing:border-box;padding:11mm 13mm 9mm;overflow:hidden}
 .rcp-half+.rcp-half{border-top:1px dashed #94a3b8}
-.rcp{font-family:Arial,Helvetica,sans-serif;color:#111827;font-size:11px;height:100%;display:flex;flex-direction:column}
+.rcp{font-family:Arial,Helvetica,sans-serif;color:#111827;font-size:11px;height:100%;display:flex;flex-direction:column;box-sizing:border-box}
 .rcp-head{display:flex;justify-content:space-between;gap:14px;border-bottom:2px solid #0B1F5B;padding-bottom:6px}
 .rcp-company strong{display:block;font-size:14px}.rcp-company small{display:block;color:#475569;font-size:9.5px;margin-top:2px}
 .rcp-title{text-align:right;white-space:nowrap}.rcp-title h2{margin:0;font-size:20px;letter-spacing:.12em;color:#0B1F5B}.rcp-title small{display:block;color:#475569;font-size:9.5px}
 .rcp-value{margin-top:4px;border:2px solid #0B1F5B;border-radius:6px;padding:4px 10px;font-size:15px;font-weight:900}
 .rcp-text{margin:9px 0 7px;line-height:1.55;font-size:11.5px;text-align:justify}
-.rcp-table{width:100%;border-collapse:collapse;font-size:10px}.rcp-table th{background:#f1f5f9;text-align:left;padding:3px 5px;border:1px solid #cbd5e1;font-size:9px;text-transform:uppercase}
-.rcp-table td{padding:3px 5px;border:1px solid #e2e8f0;vertical-align:top}.rcp-table .n{text-align:right;white-space:nowrap}.rcp-table small{color:#64748b}
+.rcp .rcp-table{min-width:0!important;width:100%!important;table-layout:fixed;border-collapse:collapse;background:#fff}
+.rcp .rcp-table th,.rcp .rcp-table td{font-size:10px!important;padding:3px 5px!important;white-space:normal!important;line-height:1.3;text-align:left;vertical-align:top;border:1px solid #e2e8f0}
+.rcp .rcp-table th{font-size:8.5px!important;background:#f1f5f9;border-color:#cbd5e1;text-transform:uppercase}
+.rcp .rcp-table th:nth-child(1){width:13mm}.rcp .rcp-table th:nth-child(3){width:20mm}.rcp .rcp-table th:nth-child(4){width:13mm}.rcp .rcp-table th:nth-child(5){width:20mm}.rcp .rcp-table th:nth-child(6){width:26mm}
+.rcp .rcp-table .n{text-align:right!important;white-space:nowrap!important}.rcp-table small{color:#64748b}
 .rcp-info{display:grid;gap:2px;margin-top:6px;font-size:10px}
-.rcp-foot{margin-top:auto;display:flex;justify-content:space-between;align-items:flex-end;gap:20px;padding-top:8px}
-.rcp-date{font-size:11px}.rcp-sign{width:58%;text-align:center}.rcp-line{border-top:1px solid #111827;margin-bottom:3px}.rcp-sign strong{display:block;font-size:11px}.rcp-sign small{display:block;color:#475569;font-size:9.5px}
-#rcpStage .rcp-table{min-width:0!important;width:100%!important;table-layout:fixed}
-#rcpStage .rcp-table th,#rcpStage .rcp-table td{font-size:10px!important;padding:3px 5px!important;white-space:normal!important;line-height:1.3}
-#rcpStage .rcp-table th{font-size:8.5px!important}
-#rcpStage .rcp-table th:nth-child(1){width:13mm}#rcpStage .rcp-table th:nth-child(3){width:20mm}#rcpStage .rcp-table th:nth-child(4){width:13mm}#rcpStage .rcp-table th:nth-child(5){width:20mm}#rcpStage .rcp-table th:nth-child(6){width:26mm}
-#rcpStage .rcp-table .n{white-space:nowrap!important}
-@media print{
-  @page{size:A4 portrait;margin:0}
-  body{background:#fff!important}
-  .admin-sidebar,.admin-topbar,.finance-tabs,.rcp-toolbar,.finance-page-head,.admin-footer,.msg,#nexaChatBubble{display:none!important}
-  .admin-main,.admin-content,.finance-content{margin:0!important;padding:0!important;width:100%!important;max-width:none!important;zoom:1!important}
-  html,body{zoom:1!important}
-  .rcp-stage{border:0!important;padding:0!important;background:#fff!important;overflow:visible!important;border-radius:0!important}
-  .rcp-sheet{box-shadow:none!important;margin:0!important;width:210mm!important;max-width:none!important;page-break-after:always;break-after:page}
-  .rcp-sheet:last-child{page-break-after:auto;break-after:auto}
-}
+.rcp-foot{margin-top:auto;display:flex;justify-content:space-between;align-items:flex-end;gap:20px;padding-top:16mm}
+.rcp-date{font-size:11px;padding-bottom:9mm}.rcp-sign{width:58%;text-align:center}
+.rcp-line{border-top:1px solid #111827;margin-bottom:2mm}
+.rcp-sign .rcp-sign-label{display:block;color:#64748b;font-size:8.5px;margin-bottom:2.5mm}
+.rcp-sign strong{display:block;font-size:11px;margin-bottom:1.5mm}.rcp-sign small{display:block;color:#475569;font-size:9.5px}
 </style>
 <div class="rcp-toolbar">
   <a class="btn <?= $vias === 1 ? 'active' : '' ?>" href="<?= fpr_h($url($base . '&vias=1')) ?>">1 via (meia folha)</a>
   <a class="btn <?= $vias === 2 ? 'active' : '' ?>" href="<?= fpr_h($url($base . '&vias=2')) ?>">2 vias na mesma folha</a>
-  <button class="btn btn-primary" type="button" onclick="window.print()">🖨 Imprimir</button>
-  <span class="finance-muted">Na janela de impressão, use papel A4, retrato, escala 100% (sem "ajustar à página").</span>
+  <button class="btn btn-primary" type="button" onclick="rcpPrint()">🖨 Imprimir</button>
+  <span class="finance-muted">Na impressão: papel A4, retrato, margens "Nenhuma" ou "Padrão" e escala 100%.</span>
 </div>
 <div class="rcp-stage" id="rcpStage">
 <?php foreach (array_chunk($halves, 2) as $pair): ?>
@@ -175,7 +171,29 @@ finance_page_header('Recibo de pagamento', count($receipts) > 1 ? count($receipt
 <?php endforeach; ?>
 </div>
 <script>
-<?php if ($auto): ?>window.addEventListener('load', function(){ setTimeout(function(){ window.print(); }, 350); });<?php endif; ?>
+/* Imprime numa página separada (iframe) só com o recibo: sem o menu, o zoom e as margens do painel. */
+function rcpPrint(){
+  var old = document.getElementById('rcpPrintFrame'); if (old) old.remove();
+  var f = document.createElement('iframe');
+  f.id = 'rcpPrintFrame';
+  f.setAttribute('aria-hidden', 'true');
+  f.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden';
+  document.body.appendChild(f);
+  var css = document.getElementById('rcpCss').textContent;
+  var html = '<!doctype html><html><head><meta charset="utf-8"><title>Recibo</title><style>' + css
+    + '@page{size:A4 portrait;margin:0}html,body{margin:0;padding:0;background:#fff;zoom:1}'
+    + '.rcp-sheet{width:210mm!important;max-width:none!important;height:296mm;overflow:hidden;page-break-after:always;break-after:page}'
+    + '.rcp-sheet:last-child{page-break-after:auto;break-after:auto}'
+    + '*{-webkit-print-color-adjust:exact;print-color-adjust:exact}</style></head><body>'
+    + document.getElementById('rcpStage').innerHTML + '</body></html>';
+  var d = f.contentWindow.document; d.open(); d.write(html); d.close();
+  setTimeout(function(){ try { f.contentWindow.focus(); f.contentWindow.print(); } catch (e) { window.print(); } }, 250);
+}
+/* Ctrl+P também usa a página limpa. */
+window.addEventListener('keydown', function(e){
+  if ((e.ctrlKey || e.metaKey) && (e.key === 'p' || e.key === 'P')) { e.preventDefault(); rcpPrint(); }
+});
+<?php if ($auto): ?>window.addEventListener('load', function(){ setTimeout(rcpPrint, 350); });<?php endif; ?>
 document.addEventListener('keydown', function(e){
   if (e.key === 'Escape') { e.preventDefault(); window.location.href = <?= json_encode($url($backHref), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) ?>; }
 });
