@@ -404,6 +404,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
       'whatsapp_pdv_auto_send' => post_bool('whatsapp_pdv_auto_send'),
       'delivery_alerts' => [
         'new_order_enabled' => post_bool('delivery_new_order_alert_enabled'),
+        'auto_print_kitchen' => post_bool('delivery_auto_print_kitchen'),
       ],
       'logo' => (array)($biz['logo'] ?? []),
       'pdv_checkout' => [
@@ -935,6 +936,16 @@ admin_topbar('Central - Configurações','params');
       <label for="delivery_new_order_alert_enabled" style="margin:0;"><strong>Habilita bip ao chegar novo pedido do delivery</strong></label>
     </div>
     <div class="hint" style="margin-top:6px;">Usa o Nexa Realtime: o alerta é disparado por evento no instante em que o pedido do catálogo é confirmado, sem consultas periódicas ao banco.</div>
+
+    <?php $deliveryAutoPrintReady = function_exists('delivery_auto_print_ready') ? delivery_auto_print_ready($pdo, (int)COMPANY_ID) : false; ?>
+    <div class="checkline" style="margin-top:14px;">
+      <input id="delivery_auto_print_kitchen" type="checkbox" name="delivery_auto_print_kitchen" value="1" <?= !empty($biz['delivery_alerts']['auto_print_kitchen']) ? 'checked' : '' ?>>
+      <label for="delivery_auto_print_kitchen" style="margin:0;"><strong>Impressão automática do pedido do delivery (catálogo de pedidos)</strong></label>
+    </div>
+    <div class="hint" style="margin-top:6px;">Quando o cliente confirma um pedido no Catálogo de Pedidos, os itens vão sozinhos para a impressora da cozinha, separados por setor de impressão (como nas comandas), sem precisar de ninguém. Quem imprime é o <strong>Agente de Impressão</strong> instalado no computador da loja (Comandas &gt; Agentes de impressão) ou o Monitor de impressão aberto no navegador.</div>
+    <?php if (!$deliveryAutoPrintReady): ?>
+      <div class="hint" style="margin-top:6px;color:#b45309;font-weight:700;">⚠ Ainda não disponível nesta empresa: é preciso o módulo Comandas e a atualização "Impressão automática do Delivery v1" aplicada no Atualizador do Banco. A opção pode ser marcada agora e passa a valer assim que isso estiver pronto.</div>
+    <?php endif; ?>
 
     <div style="margin-top:18px;" id="recalculo-estoque">
       <h4 style="margin:0 0 10px;">Manutenção do estoque</h4>

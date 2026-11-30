@@ -880,6 +880,16 @@ if (!function_exists('nexa_schema_updater_registry')) {
         'sha256' => 'da92910d3f799f81253b0a07512fa41803f1e267c3ce9f92b4e84baec4d6f004',
         'order' => 202611260100,
       ],
+      [
+        'id' => '20261130_impressao_auto_delivery_v1',
+        'module' => 'impressao_auto_delivery',
+        'version' => 202611300100,
+        'label' => 'Impressão automática do Delivery v1',
+        'description' => 'Acrescenta o campo do pedido na fila de impressão da cozinha (a mesma do Agente de Impressão das Comandas), para imprimir sozinho na cozinha os pedidos do Catálogo de Pedidos quando a opção estiver ligada em Configurações gerais. Não altera dados existentes.',
+        'file' => __DIR__ . '/../db/20261130_impressao_auto_delivery_v1.sql',
+        'sha256' => 'e40be0c8578dafb0686c6b2bf469c8811993c37813f880c9a5f6142463a55d32',
+        'order' => 202611300100,
+      ],
     ];
   }
 }

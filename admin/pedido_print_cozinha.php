@@ -52,7 +52,7 @@ if ($jobId > 0) {
   $job = comanda_print_job($pdo, $companyId, $jobId);
   if (!$job) { http_response_code(404); echo 'Trabalho de impressão não encontrado.'; exit; }
   $jobItems = comanda_print_job_items($pdo, $companyId, $job);
-  $title = 'COMANDA ' . trim((string)($job['comanda_codigo'] ?? ''));
+  $title = ((int)($job['pedido_id'] ?? 0) > 0 ? '' : 'COMANDA ') . trim((string)($job['comanda_codigo'] ?? ''));
   $customerParts = array_values(array_unique(array_filter([
     trim((string)($job['comanda_nome'] ?? '')),
     trim((string)($job['customer_name'] ?? '')),

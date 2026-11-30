@@ -6,6 +6,7 @@ require_once __DIR__ . '/gestao_module.php';
 require_once __DIR__ . '/balanca_module.php';
 require_once __DIR__ . '/schema_runtime.php';
 require_once __DIR__ . '/product_menu_code.php';
+require_once __DIR__ . '/delivery_auto_print.php';
 
 if (!function_exists('comanda_column_exists')) {
   function comanda_column_exists(PDO $pdo, string $table, string $column): bool {
@@ -942,6 +943,14 @@ if (!function_exists('comanda_print_queue_reconcile_recent')) {
 
 if (!function_exists('comanda_print_job')) {
   function comanda_print_job(PDO $pdo, int $companyId, int $jobId): ?array {
+    // Trabalhos do Delivery (Catálogo de Pedidos) usam a mesma fila, sem comanda
+    // (comanda_id = 0, pedido_id = pedido). Sem a migração, segue como antes.
+    if (function_exists('delivery_auto_print_column') && delivery_auto_print_column($pdo, 'comanda_print_jobs', 'pedido_id')) {
+      $row = finance_query_one($pdo, "SELECT pj.*, c.id AS comanda_ref, c.codigo AS comanda_codigo, c.nome AS comanda_nome, po.customer_name, po.customer_phone FROM comanda_print_jobs pj LEFT JOIN comandas c ON c.company_id=pj.company_id AND c.id=pj.comanda_id LEFT JOIN comanda_public_orders po ON po.company_id=pj.company_id AND po.id=pj.public_order_id WHERE pj.company_id=? AND pj.id=? LIMIT 1", [$companyId, $jobId]);
+      if (!$row) return null;
+      if ((int)($row['pedido_id'] ?? 0) > 0) return delivery_print_job_pedido_header($pdo, $companyId, $row);
+      return $row['comanda_ref'] === null ? null : $row;
+    }
     $row = finance_query_one($pdo, "SELECT pj.*, c.codigo AS comanda_codigo, c.nome AS comanda_nome, po.customer_name, po.customer_phone FROM comanda_print_jobs pj JOIN comandas c ON c.company_id=pj.company_id AND c.id=pj.comanda_id LEFT JOIN comanda_public_orders po ON po.company_id=pj.company_id AND po.id=pj.public_order_id WHERE pj.company_id=? AND pj.id=? LIMIT 1", [$companyId, $jobId]);
     return $row ?: null;
   }
@@ -949,6 +958,7 @@ if (!function_exists('comanda_print_job')) {
 
 if (!function_exists('comanda_print_job_items')) {
   function comanda_print_job_items(PDO $pdo, int $companyId, array $job): array {
+    if ((int)($job['pedido_id'] ?? 0) > 0 && function_exists('delivery_print_job_pedido_items')) return delivery_print_job_pedido_items($pdo, $companyId, $job);
     $ids = json_decode((string)($job['item_ids_json'] ?? '[]'), true);
     $ids = array_values(array_unique(array_filter(array_map('intval', is_array($ids) ? $ids : []))));
     if (!$ids) return [];
@@ -995,7 +1005,8 @@ if (!function_exists('comanda_print_job_mark')) {
       try { $pdo->prepare('UPDATE comanda_public_orders SET status=?, printed_at=NULL, updated_at=NOW() WHERE company_id=? AND id=?')->execute([$orderStatus, $companyId, (int)$job['public_order_id']]); } catch (Throwable $e) {}
     }
     if ($status === 'IMPRESSO') {
-      if ($job) {
+      // Trabalho do Delivery: os ids são de pedido_itens, não de comanda_items.
+      if ($job && (int)($job['pedido_id'] ?? 0) <= 0) {
         $ids = json_decode((string)($job['item_ids_json'] ?? '[]'), true);
         $ids = array_values(array_unique(array_filter(array_map('intval', is_array($ids) ? $ids : []))));
         if ($ids) {

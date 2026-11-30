@@ -1113,6 +1113,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
           false
         );
 
+        // Impressão automática na cozinha (Configurações gerais > Impressão automática do
+        // pedido do delivery). Só coloca o pedido na fila do Agente de Impressão; nunca
+        // impede o pedido (erros vão só para o log).
+        try {
+          require_once __DIR__ . '/config/delivery_auto_print.php';
+          delivery_auto_print_after_order($pdo, (int)COMPANY_ID, (int)$pedidoId, is_array($biz ?? null) ? $biz : null);
+        } catch (Throwable $e) {
+          error_log('[Nexa impressão automática delivery] ' . $e->getMessage());
+        }
+
         // Exportação automática para Firebird/Próspero, quando ativada nas Configurações.
         // Se falhar, o pedido continua gravado e permanece na fila para reprocessamento.
         try {

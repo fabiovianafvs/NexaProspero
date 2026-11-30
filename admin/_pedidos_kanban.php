@@ -58,7 +58,14 @@ foreach (['aberto' => '#2563eb', 'confirmado' => '#4f46e5', 'em_producao' => '#d
 .kb-age{font-size:10.5px;font-weight:800;color:#64748b;white-space:nowrap}
 .kb-age.warn{color:#c2410c}.kb-age.late{color:#dc2626}
 .kb-name{font-weight:800;color:#0f172a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:1px}
-.kb-pay{display:inline-block;margin-top:3px;max-width:100%;font-size:10.5px;font-weight:850;color:#065f46;background:#d1fae5;border-radius:6px;padding:1px 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kb-bottom{display:flex;align-items:center;justify-content:space-between;gap:4px;margin-top:3px;min-height:20px}
+.kb-prn{display:flex;gap:3px;flex:0 0 auto}
+.kb-pbtn{position:relative;width:24px;height:22px;display:inline-flex;align-items:center;justify-content:center;border:1px solid #d5e0f0;border-radius:6px;background:#fff;color:#1e40af;text-decoration:none;cursor:pointer}
+.kb-pbtn:hover{background:#dce9fe;border-color:#93b4ec}
+.kb-pbtn svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.kb-pbtn i{position:absolute;right:-4px;bottom:-5px;font-style:normal;font-size:8px;font-weight:900;line-height:1;background:#1e40af;color:#fff;border-radius:4px;padding:1px 2px}
+.kb-pbtn.cz i{background:#b45309}.kb-pbtn.pr i{background:#047857}
+.kb-pay{display:inline-block;max-width:100%;font-size:10.5px;font-weight:850;color:#065f46;background:#d1fae5;border-radius:6px;padding:1px 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .kb-empty{font-size:12px;color:#94a3b8;text-align:center;padding:14px 4px}
 .kb-tip{position:fixed;z-index:2100;width:290px;max-height:70vh;overflow:auto;background:#0f172a;color:#e2e8f0;border-radius:12px;padding:10px 12px;font-size:12px;line-height:1.4;box-shadow:0 18px 40px rgba(2,6,23,.45);pointer-events:none;display:none}
 .kb-tip b{color:#fff}
@@ -107,6 +114,14 @@ foreach (['aberto' => '#2563eb', 'confirmado' => '#4f46e5', 'em_producao' => '#d
 <script>
 (function(){
   var COLS = <?= json_encode($kanbanColumns, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP) ?>;
+  var KITCHEN = <?= !empty($showKitchenButton) ? 'true' : 'false' ?>;
+  var PRN = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9V3h12v6M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><path d="M6 14h12v8H6zM18 12h.01"/></svg>';
+  function printBtns(p){
+    var h = '<a class="kb-pbtn" draggable="false" target="_blank" rel="noopener" title="Imprimir pedido" href="pedido_print.php?id=' + p.id + '&autoprint=1&return_to=pedidos.php">' + PRN + '</a>'
+      + '<a class="kb-pbtn pr" draggable="false" target="_blank" rel="noopener" title="Imprimir produção" href="pedido_print_producao.php?id=' + p.id + '&auto=1">' + PRN + '<i>P</i></a>';
+    if (KITCHEN) h += '<a class="kb-pbtn cz" draggable="false" target="_blank" rel="noopener" title="Imprimir cozinha" href="pedido_print_cozinha.php?id=' + p.id + '&auto=1">' + PRN + '<i>C</i></a>';
+    return '<span class="kb-prn">' + h + '</span>';
+  }
   var ACTIVE = {aberto:1, confirmado:1, em_producao:1, saiu_entrega:1};
   var modal = document.getElementById('kbModal'), board = document.getElementById('kbBoard');
   var tip = document.getElementById('kbTip'), toastEl = document.getElementById('kbToast');
@@ -182,7 +197,7 @@ foreach (['aberto' => '#2563eb', 'confirmado' => '#4f46e5', 'em_producao' => '#d
           + '<div class="kb-top"><a class="kb-no" href="pedido_editar.php?id=' + p.id + '" target="_blank" rel="noopener" title="Abrir o pedido">#' + esc(p.no) + '</a>'
           + (byDelivery && p.pv ? '<span class="kb-pv" title="Entrega prevista">📅 ' + esc(p.pv) + '</span>' : '<span class="kb-age' + ageCls + '">' + (ACTIVE[p.st] ? age(p.min) : esc(p.hr)) + '</span>') + '</div>'
           + '<div class="kb-name">' + esc(p.cl) + '</div>'
-          + (p.pg ? '<span class="kb-pay">' + esc(p.pg) + '</span>' : '')
+          + '<div class="kb-bottom">' + (p.pg ? '<span class="kb-pay">' + esc(p.pg) + '</span>' : '<span></span>') + printBtns(p) + '</div>'
           + '</article>';
       });
       html += '</div></section>';

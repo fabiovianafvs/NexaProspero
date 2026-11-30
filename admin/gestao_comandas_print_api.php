@@ -97,6 +97,11 @@ try {
   $st->execute($params); $counts = ['PENDENTE'=>0,'PROCESSANDO'=>0,'IMPRESSO'=>0,'ERRO'=>0];
   foreach (($st->fetchAll(PDO::FETCH_ASSOC) ?: []) as $r) $counts[(string)$r['status']] = (int)$r['qtd'];
   $sql = "SELECT pj.*, COALESCE(pj.printed_at,pj.updated_at,pj.created_at) AS event_at, c.codigo AS comanda_codigo, po.customer_name FROM comanda_print_jobs pj JOIN comandas c ON c.company_id=pj.company_id AND c.id=pj.comanda_id LEFT JOIN comanda_public_orders po ON po.company_id=pj.company_id AND po.id=pj.public_order_id WHERE pj.company_id=?";
+  // Trabalhos do Delivery (Catálogo de Pedidos) não têm comanda: aparecem como "DELIVERY nº".
+  if (function_exists('delivery_auto_print_column') && delivery_auto_print_column($pdo, 'comanda_print_jobs', 'pedido_id')) {
+    $numExpr = delivery_auto_print_column($pdo, 'pedidos', 'numero_pedido') ? 'COALESCE(pe.numero_pedido, pe.id)' : 'pe.id';
+    $sql = "SELECT pj.*, COALESCE(pj.printed_at,pj.updated_at,pj.created_at) AS event_at, COALESCE(c.codigo, CONCAT('DELIVERY ', $numExpr)) AS comanda_codigo, COALESCE(po.customer_name, pe.nome_cliente) AS customer_name FROM comanda_print_jobs pj LEFT JOIN comandas c ON c.company_id=pj.company_id AND c.id=pj.comanda_id LEFT JOIN comanda_public_orders po ON po.company_id=pj.company_id AND po.id=pj.public_order_id LEFT JOIN pedidos pe ON pe.company_id=pj.company_id AND pe.id=pj.pedido_id WHERE pj.company_id=? AND (c.id IS NOT NULL OR pe.id IS NOT NULL)";
+  }
   $p = [$companyId]; if ($group !== '' && $group !== '__all__') { $sql .= ' AND pj.group_name=?'; $p[]=$group; }
   $recentToExclusive = (new DateTimeImmutable($recentTo))->modify('+1 day')->format('Y-m-d');
   $sql .= ' AND COALESCE(pj.printed_at,pj.updated_at,pj.created_at) >= ? AND COALESCE(pj.printed_at,pj.updated_at,pj.created_at) < ?';
