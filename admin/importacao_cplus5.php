@@ -422,8 +422,16 @@ admin_topbar('Migração do CPlus5', 'importacao');
     }
     return false;
   }
+  // Escolha do que importar alterada e não salva: não deixa importar nem salvar vínculos.
+  let scopeDirty=false;
+  function scopeGuard(){
+    if(!scopeDirty)return true;
+    alert('Você mudou "O que importar" e ainda não salvou.\nClique em "Salvar o que importar" antes de continuar.');
+    const sec=document.getElementById('mc5Scope');if(sec)sec.scrollIntoView({behavior:'smooth'});
+    return false;
+  }
   async function start(steps){
-    if(running)return;running=true;paused=false;pauseBtn.disabled=false;
+    if(running||!scopeGuard())return;running=true;paused=false;pauseBtn.disabled=false;
     document.querySelectorAll('[data-role=run],#mc5RunAll').forEach(b=>b.disabled=true);
     try{
       for(const step of steps){
@@ -439,7 +447,12 @@ admin_topbar('Migração do CPlus5', 'importacao');
   }
   if(pauseBtn)pauseBtn.addEventListener('click',()=>{paused=true;pauseBtn.disabled=true;runInfo.textContent='Pausando depois do lote atual...';});
   const all=document.getElementById('mc5RunAll');
-  if(all)all.addEventListener('click',()=>{if(confirm('Importar todas as etapas em sequência para esta empresa?'))start(order);});
+  if(all)all.addEventListener('click',()=>{
+    if(!scopeGuard())return;
+    const on=order.map(row).filter(tr=>tr&&tr.dataset.off!=='1').map(tr=>'• '+tr.querySelector('strong').textContent);
+    const off=order.map(row).filter(tr=>tr&&tr.dataset.off==='1').map(tr=>'• '+tr.querySelector('strong').textContent);
+    if(confirm('Vai importar para esta empresa:\n'+on.join('\n')+(off.length?'\n\nNÃO vai importar:\n'+off.join('\n'):'')+'\n\nContinuar?'))start(order);
+  });
   document.querySelectorAll('[data-role=run]').forEach(b=>b.addEventListener('click',()=>{const tr=b.closest('tr');if(confirm('Importar a etapa "'+tr.querySelector('strong').textContent+'"?'))start([tr.dataset.step]);}));
   // O que importar: atalhos e dependências (o servidor confere de novo ao salvar).
   const sf=document.getElementById('mc5ScopeForm');
@@ -461,7 +474,9 @@ admin_topbar('Migração do CPlus5', 'importacao');
         lab.querySelector('[data-role=forced]').textContent=by.length?('Necessário para '+by.join(', ')+'.').replace('..','.'):'';
       });
     }
-    sf.addEventListener('change',deps);
+    sf.addEventListener('change',()=>{deps();scopeDirty=true;});
+    sf.addEventListener('submit',()=>{scopeDirty=false;});
+    document.querySelectorAll('form').forEach(fm=>{if(fm!==sf&&fm.querySelector('[name=action][value=save_config]'))fm.addEventListener('submit',e=>{if(!scopeGuard())e.preventDefault();});});
     sf.querySelectorAll('input[type=checkbox]').forEach(b=>b.addEventListener('click',e=>{if(b.dataset.locked==='1'&&!b.checked){e.preventDefault();b.checked=true;}}));
     const presets={
       tudo:{clientes:1,fornecedores:1,produtos:1,contas:1,pedidos:1,entradas:1,receber:'todos',pagar:'todos',os:'todas',estoque:'kardex'},
@@ -470,7 +485,7 @@ admin_topbar('Migração do CPlus5', 'importacao');
     document.querySelectorAll('[data-preset]').forEach(b=>b.addEventListener('click',()=>{
       const p=presets[b.dataset.preset];
       Object.keys(p).forEach(k=>{const el=f(k);if(el.type==='checkbox')el.checked=!!p[k];else el.value=p[k];});
-      deps();
+      deps();scopeDirty=true;
     }));
     deps();
   }

@@ -690,6 +690,8 @@ if (!function_exists('mc5_step_blockers')) {
     $steps = mc5_steps();
     $files = (array)($job['files'] ?? []);
     $out = [];
+    // A escolha do que importar precisa ser salva antes (sem ela, nada roda).
+    if (!isset(((array)($job['config'] ?? []))['scope'])) return ['Escolha em "2. O que importar" o que vai para o Nexa e clique em "Salvar o que importar".'];
     if (!mc5_step_enabled((array)($job['config'] ?? []), $step)) return [];
     // Planilha não enviada não bloqueia: a etapa termina sem nada para importar
     // (ex.: loja que não usa O.S.). Planilha com coluna faltando bloqueia.
