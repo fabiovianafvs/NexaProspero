@@ -230,6 +230,28 @@ if ($showSettle && $settleTitle && $financeCrossContext) {
   try { finance_multi_company_assert_settlement_safe($pdo, $cid, 'PAGAR', [(int)$settleTitle['id']]); }
   catch (Throwable $settleGuardError) { $showSettle = false; if ($err === '') $err = $settleGuardError->getMessage(); }
 }
+// Última pesquisa lembrada NO SERVIDOR (antes era no navegador: a tela abria a lista padrão e
+// depois recarregava com os filtros guardados = carregava duas vezes). Agora já abre filtrada.
+$cpaFilterKeys = ['status','q','person_id','issue_ini','issue_fim','due_ini','due_fim','settle_ini','settle_fim'];
+$cpaFilterRestored = false;
+if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET') {
+  if (!isset($_SESSION['nexa_cpa_filtros']) || !is_array($_SESSION['nexa_cpa_filtros'])) $_SESSION['nexa_cpa_filtros'] = [];
+  $cpaFilterSlot = (string)$cid;
+  if (isset($_GET['limpar_filtros'])) {
+    unset($_SESSION['nexa_cpa_filtros'][$cpaFilterSlot]);
+  } elseif (!isset($_GET['edit']) && !isset($_GET['new']) && !isset($_GET['settle']) && !isset($_GET['fixed_expense_id'])) {
+    $cpaHasFilter = false;
+    foreach ($cpaFilterKeys as $k) if (array_key_exists($k, $_GET)) { $cpaHasFilter = true; break; }
+    if ($cpaHasFilter) {
+      $keep = [];
+      foreach ($cpaFilterKeys as $k) if (isset($_GET[$k]) && is_scalar($_GET[$k])) $keep[$k] = mb_substr(trim((string)$_GET[$k]), 0, 120);
+      $_SESSION['nexa_cpa_filtros'][$cpaFilterSlot] = $keep;
+    } elseif (!empty($_SESSION['nexa_cpa_filtros'][$cpaFilterSlot]) && is_array($_SESSION['nexa_cpa_filtros'][$cpaFilterSlot])) {
+      foreach ($_SESSION['nexa_cpa_filtros'][$cpaFilterSlot] as $k => $v) if (in_array($k, $cpaFilterKeys, true)) $_GET[$k] = (string)$v;
+      $cpaFilterRestored = true;
+    }
+  }
+}
 $status = trim((string)($_GET['status'] ?? 'ABERTO'));
 $q = trim((string)($_GET['q'] ?? ''));
 $personFilter = (int)($_GET['person_id'] ?? 0);
@@ -297,7 +319,7 @@ finance_page_header('Contas a Pagar', '', [
 finance_flash(); if ($err): ?><div class="msg err"><?= finance_h($err) ?></div><?php endif; ?>
 
 <div class="finance-card finance-filter-card">
-  <form method="get" class="payable-filter-form" data-lembrar-filtros="contas_pagar" data-lembrar-ignorar="edit,new,settle,fixed_expense_id">
+  <form method="get" class="payable-filter-form" data-cpa-filtros>
     <?php if ($fixedExpenseId > 0): ?><input type="hidden" name="fixed_expense_id" value="<?= $fixedExpenseId ?>"><?php endif; ?>
     <div class="payable-filter-grid">
       <div><label>Emissão inicial</label><input type="date" name="issue_ini" value="<?= finance_h($issueIni ?? '') ?>"></div>
@@ -327,7 +349,22 @@ finance_flash(); if ($err): ?><div class="msg err"><?= finance_h($err) ?></div><
       <div class="payable-history payable-history-second"><label>Histórico</label><input name="q" value="<?= finance_h($q) ?>" placeholder="Histórico, documento ou fornecedor"></div>
       <div class="payable-filter-actions"><button class="btn btn-primary" type="submit">Filtrar</button><a class="btn" href="financeiro_contas_pagar.php?limpar_filtros=1">Limpar filtros</a></div>
     </div>
-  </form><script src="/assets/nexa-lembrar-filtros.js?v=1"></script>
+  </form><?php if ($cpaFilterRestored):
+    $cpaQs = []; foreach ($cpaFilterKeys as $k) if (isset($_GET[$k])) $cpaQs[$k] = (string)$_GET[$k];
+    foreach (['mc_ctx','ok'] as $k) if (isset($_GET[$k]) && is_scalar($_GET[$k])) $cpaQs[$k] = (string)$_GET[$k];
+    $cpaClear = ['limpar_filtros' => 1]; if (isset($_GET['mc_ctx']) && is_scalar($_GET['mc_ctx'])) $cpaClear['mc_ctx'] = (string)$_GET['mc_ctx'];
+  ?><script>
+  // Endereço com os filtros (atualizar a página mantém a mesma pesquisa) + aviso discreto.
+  try { history.replaceState(null, '', <?= json_encode('financeiro_contas_pagar.php?' . http_build_query($cpaQs), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) ?>); } catch (e) {}
+  document.addEventListener('DOMContentLoaded', function () {
+    var box = document.createElement('div');
+    box.setAttribute('role', 'status');
+    box.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:9998;max-width:calc(100vw - 32px);display:flex;gap:12px;align-items:center;background:#0b1f5b;color:#fff;border-radius:14px;padding:11px 14px;font:600 13px/1.4 Arial,Helvetica,sans-serif;box-shadow:0 14px 34px rgba(11,31,91,.28);transition:opacity .4s';
+    box.innerHTML = '<span>&#8634; Sua pesquisa anterior foi mantida.</span><a href="<?= finance_h('financeiro_contas_pagar.php?' . http_build_query($cpaClear)) ?>" style="color:#7dd3fc;font-weight:800;text-decoration:underline;white-space:nowrap">Limpar</a>';
+    document.body.appendChild(box);
+    setTimeout(function () { box.style.opacity = '0'; setTimeout(function () { box.remove(); }, 450); }, 6000);
+  });
+  </script><?php endif; ?>
 </div>
 
 <?php if ($fixedExpenseId > 0): ?>
