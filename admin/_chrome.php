@@ -807,7 +807,7 @@ function admin_topbar(string $title, string $active=''): void {
   $adminCompactMobileShowMenu = $adminCompactMobile && !empty($GLOBALS['admin_compact_mobile_show_menu']);
   $adminCompactSideMenu = $adminCompactMobileShowMenu;
   $adminSideMenuLayout = $adminSideMenu && !$adminCompactSideMenu;
-  $bodyClassValue = trim(($adminSideMenuLayout ? 'admin-side-menu-enabled' : '') . ($adminCompactMobile ? ' admin-compact-mobile' : '') . ($adminCompactMobileShowMenu ? ' admin-compact-mobile-menu' : '') . ($adminCompactSideMenu ? ' admin-compact-side-menu' : ''));
+  $bodyClassValue = trim(($adminSideMenuLayout ? 'admin-side-menu-enabled' : '') . ($adminCompactMobile ? ' admin-compact-mobile' : '') . ($adminCompactMobileShowMenu ? ' admin-compact-mobile-menu' : '') . ($adminCompactSideMenu ? ' admin-compact-side-menu' : '') . (!empty($GLOBALS['ADMIN_LAYOUT_WIDE']) && !$adminCompactMobile ? ' admin-wide' : ''));
   $bodyClass = $bodyClassValue !== '' ? ' class="' . htmlspecialchars($bodyClassValue, ENT_QUOTES, 'UTF-8') . '"' : '';
   ?>
 <!doctype html><html lang="pt-br"><head>
@@ -1092,6 +1092,14 @@ body.admin-side-menu-enabled .admin-sidebar{
   body.admin-side-menu-enabled.admin-sidebar-collapsed .container{max-width:1240px;width:100%;margin-left:auto;margin-right:auto;padding:18px;}
   body.admin-side-menu-enabled.admin-sidebar-collapsed .admin-footer{max-width:1240px;margin-left:auto;margin-right:auto;}
   body.admin-side-menu-enabled.admin-sidebar-collapsed .admin-brand-logo{display:grid;}
+}
+/* Telas largas (listas e painéis): a página põe $GLOBALS['ADMIN_LAYOUT_WIDE'] = true antes do
+   admin_topbar e usa toda a largura da janela, com margens pequenas. */
+@media(min-width:921px){
+  body.admin-wide .container{max-width:none!important;padding:10px 16px 18px!important;}
+  body.admin-wide:not(.admin-side-menu-enabled) .container,
+  body.admin-side-menu-enabled.admin-sidebar-collapsed.admin-wide:not(.nexa-nav-icons) .container{width:auto!important;margin-left:0!important;margin-right:0!important;}
+  body.admin-wide .admin-footer{max-width:none;}
 }
 
 @media(max-width:920px){

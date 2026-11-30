@@ -117,6 +117,7 @@ $gridColumnLabels=['numero'=>'Nº','data'=>'Data','hora'=>'Hora','cliente'=>'Cli
 if($showMargins){$gridColumnLabels['margem_custo']='Margem s/ custo';$gridColumnLabels['margem_venda']='Margem s/ venda';}
 $gridColumnLabels['acoes']='Ações';
 
+$GLOBALS['ADMIN_LAYOUT_WIDE'] = true;
 orc_page_start('Orçamento','orcamentos');
 echo nexa_ml_redirect_script();
 if ($orcMobile) echo nexa_ml_assets();

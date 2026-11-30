@@ -21,3 +21,6 @@
 /* Nexa Brain v2.3.2 - atualização segura em celular */
 .brain-realtime-status[data-state="updated"]{cursor:pointer;user-select:none;touch-action:manipulation}
 .brain-realtime-status[data-state="updated"]:focus-visible{outline:3px solid rgba(37,99,235,.30);outline-offset:2px}
+
+/* Tela larga (admin-wide): sem largura máxima e sem margem extra. */
+@media(min-width:921px){body.admin-wide .brain-shell{max-width:none;padding:0}}

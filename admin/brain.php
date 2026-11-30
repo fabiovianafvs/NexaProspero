@@ -30,9 +30,10 @@ if (!empty($_SESSION['brain_flash'])) { $brainFlash = $_SESSION['brain_flash']; 
 $brainCsrf = brain_actions_csrf_token('brain_actions');
 $severityLabels = ['critical'=>'Crítico','high'=>'Alta prioridade','warning'=>'Atenção','opportunity'=>'Oportunidade','info'=>'Informativo'];
 $moduleLabels = ['rentabilidade'=>'Rentabilidade','estoque'=>'Estoque','financeiro'=>'Financeiro','vendas'=>'Vendas','delivery'=>'Delivery','fiscal'=>'Fiscal','ponto'=>'Ponto','brain'=>'Brain'];
+$GLOBALS['ADMIN_LAYOUT_WIDE'] = true;
 admin_topbar('Nexa Brain', 'brain');
 ?>
-<link rel="stylesheet" href="/assets/brain.css?v=2.3.2">
+<link rel="stylesheet" href="/assets/brain.css?v=2.3.3">
 <main class="brain-shell">
   <section class="brain-hero">
     <div>
