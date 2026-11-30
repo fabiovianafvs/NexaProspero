@@ -19,14 +19,12 @@ foreach (['aberto' => '#2563eb', 'confirmado' => '#4f46e5', 'em_producao' => '#d
 .kb-head h2{margin:0;font-size:18px;color:var(--admin-primary,#0b1f5b);letter-spacing:-.02em;white-space:nowrap}
 .kb-head .kb-sp{flex:1}
 .kb-head input,.kb-head select{height:34px!important;min-height:34px!important;margin:0!important;border:1px solid #cbd5e1;border-radius:10px;padding:0 10px;font-size:13px;width:auto}
-.kb-head input[type=search]{width:150px}
-.kb-right{display:flex;flex-direction:column;align-items:flex-end;gap:4px}
-.kb-right-row{display:flex;align-items:center;gap:8px}
-.kb-logo{height:42px;width:auto;display:block;margin:-4px 0 -2px}
+.kb-head input[type=search]{width:120px}
+.kb-logo{height:38px;width:auto;display:block;margin:-6px 4px}
 .kb-period{display:flex;align-items:center;gap:5px;padding:3px 5px;border:1px solid #e2e8f0;border-radius:12px;background:#f8fafc}
 .kb-period.on{border-color:#93c5fd;background:#eff6ff}
 .kb-period span{font-size:12px;color:#64748b;font-weight:700}
-.kb-period input[type=date]{width:132px}
+.kb-period input[type=date]{width:126px}
 .kb-period button{height:30px;min-height:30px;padding:0 9px;font-size:12px}
 .kb-doneopt{margin:0;font-size:12px;font-weight:800;color:#475569;display:flex;align-items:center;gap:6px}
 .kb-doneopt.off{display:none}
@@ -69,14 +67,14 @@ foreach (['aberto' => '#2563eb', 'confirmado' => '#4f46e5', 'em_producao' => '#d
 .kb-toast{position:fixed;z-index:2200;left:50%;bottom:22px;transform:translateX(-50%);max-width:min(560px,92vw);background:#0f172a;color:#fff;border-radius:12px;padding:10px 14px;font-size:13px;font-weight:700;box-shadow:0 14px 34px rgba(2,6,23,.35);display:none}
 .kb-toast.err{background:#b91c1c}
 .kb-msg{grid-column:1/-1;background:#fff;border-radius:14px;padding:30px;text-align:center;color:#64748b}
-@media(max-width:1200px){.kb-head input[type=search]{width:120px}.kb-period input[type=date]{width:120px}}
+@media(max-width:1200px){.kb-head input[type=search]{width:100px}.kb-period input[type=date]{width:118px}.kb-logo{height:30px}}
 </style>
 
 <div class="kb-modal" id="kbModal" role="dialog" aria-modal="true" aria-labelledby="kbTitle">
   <div class="kb-box">
     <div class="kb-head">
       <h2 id="kbTitle">🗂️ Kanban Delivery</h2>
-      <input type="search" id="kbSearch" placeholder="🔍 Nº ou cliente" autocomplete="off">
+      <input type="search" id="kbSearch" placeholder="🔍 Pesquisar" autocomplete="off">
       <div class="kb-period" title="Com um período escolhido, todas as colunas mostram só os pedidos desse período">
         <select id="kbTipo" aria-label="Tipo de data"><option value="pedido">Data do pedido</option><option value="entrega">Data de entrega</option></select>
         <input type="date" id="kbDe" aria-label="De"><span>até</span><input type="date" id="kbAte" aria-label="Até">
@@ -87,14 +85,10 @@ foreach (['aberto' => '#2563eb', 'confirmado' => '#4f46e5', 'em_producao' => '#d
         <select id="kbDias"><option value="1">Hoje</option><option value="3">3 dias</option><option value="7">7 dias</option></select>
       </label>
       <span class="kb-sp"></span>
-      <div class="kb-right">
-        <img class="kb-logo" src="/assets/logo-nexa-v6-1.png" alt="Nexa Próspero">
-        <div class="kb-right-row">
-          <span class="kb-upd" id="kbUpd"></span>
-          <button type="button" id="kbRefresh" title="Atualizar agora">↻ Atualizar</button>
-          <button type="button" class="kb-close" id="kbClose" aria-label="Fechar">×</button>
-        </div>
-      </div>
+      <img class="kb-logo" src="/assets/logo-nexa-v6-1.png" alt="Nexa Próspero">
+      <span class="kb-upd" id="kbUpd"></span>
+      <button type="button" id="kbRefresh" title="Atualizar agora">↻ Atualizar</button>
+      <button type="button" class="kb-close" id="kbClose" aria-label="Fechar">×</button>
     </div>
     <div class="kb-board" id="kbBoard"></div>
   </div>
