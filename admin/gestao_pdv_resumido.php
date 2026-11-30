@@ -50,6 +50,11 @@ $pdvContextUrl = static function(string $url) use ($pdvCrossContext): string {
   return $pdvCrossContext && function_exists('multi_company_context_url') ? multi_company_context_url($url) : $url;
 };
 $pdvMcCsrf = $pdvCrossContext && function_exists('multi_company_context_csrf_token') ? multi_company_context_csrf_token() : '';
+// Kanban Delivery (mesmo da Consulta de Pedidos): só na empresa de login e para quem pode consultar pedidos.
+$pdvKanbanEnabled = !$pdvCrossContext && function_exists('access_has_permission')
+  && (access_has_permission($pdo, (int)$companyId, 'gestao_pedidos') || access_has_permission($pdo, (int)$companyId, 'pedidos'));
+$pdvKanbanKitchen = false;
+try { $pdvKanbanKitchen = function_exists('saas_company_has_module') && saas_company_has_module($pdo, (int)$companyId, 'comandas'); } catch (Throwable $e) { $pdvKanbanKitchen = false; }
 $pdvMcCtx = $pdvCrossContext && is_array($GLOBALS['MULTI_COMPANY_CONTEXT'] ?? null) ? (string)($GLOBALS['MULTI_COMPANY_CONTEXT']['token'] ?? '') : '';
 $pixSalesReady = pix_sales_flow_ready($pdo, !$pdvCrossContext);
 pix_sales_flow_handle_ajax($pdo, $companyId, $userId, $pdvCrossContext, $pixSalesReady);
@@ -683,6 +688,7 @@ gestao_flash();
     <div class="pdv-summary-header-right">
       <div class="pdv-summary-header-actions">
         <?php if ($orcamentoReadEnabled): ?><button type="button" class="btn" onclick="openOrcamentoReader()">Ler Orçamento</button><?php endif; ?>
+        <?php if ($pdvKanbanEnabled): ?><button type="button" class="btn" id="kbOpen" title="Pedidos do Catálogo de Pedidos (Delivery) em colunas por status">🗂️ Kanban Delivery</button><?php endif; ?>
         <a class="btn" href="<?= gestao_h($pdvContextUrl('gestao.php')) ?>">Cancelar</a>
         <a class="btn" href="<?= gestao_h($pdvContextUrl('gestao_pdv.php')) ?>">Abrir Pedido PDV</a>
       </div>
@@ -2764,6 +2770,7 @@ gestao_flash();
 })();
 </script>
 <?php if ($orcamentoReadEnabled) require __DIR__ . '/_orcamento_pedido_reader.php'; ?>
+<?php if ($pdvKanbanEnabled) { $showKitchenButton = $pdvKanbanKitchen; require __DIR__ . '/_pedidos_kanban.php'; } ?>
 <?php
 $pixSalesWidget = [
   'form_id'=>'pdvForm',

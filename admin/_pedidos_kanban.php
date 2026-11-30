@@ -302,6 +302,14 @@ foreach (['aberto' => '#2563eb', 'confirmado' => '#4f46e5', 'em_producao' => '#d
   });
   document.getElementById('kbLimparDatas').addEventListener('click', function(){ deIn.value = ''; ateIn.value = ''; syncPeriodUi(); load(false); });
   modal.addEventListener('click', function(e){ if (e.target === modal) close(); });
-  document.addEventListener('keydown', function(e){ if (e.key === 'Escape' && modal.classList.contains('open')) close(); });
+  // Com o Kanban aberto, as teclas ficam só com ele: os atalhos da tela de trás
+  // (ex.: PDV Resumido: +, −, números, F2/F3/F5/F8) não agem na venda escondida,
+  // e as teclas F não recarregam a página (F5 perderia o carrinho do PDV).
+  window.addEventListener('keydown', function(e){
+    if (!modal.classList.contains('open')) return;
+    if (e.key === 'Escape') { e.preventDefault(); close(); }
+    else if (/^F([1-9]|1[01])$/.test(e.key)) e.preventDefault();
+    e.stopPropagation();
+  }, true);
 })();
 </script>
