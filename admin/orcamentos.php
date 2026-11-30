@@ -3,6 +3,8 @@ declare(strict_types=1);
 require_once __DIR__ . '/_bootstrap.php';
 require_once __DIR__ . '/../config/orcamento_module.php';
 require_once __DIR__ . '/_orcamento_ui.php';
+require_once __DIR__ . '/../config/mobile_list.php';
+$orcMobile = nexa_ml_is_mobile();
 
 $pdo=orc_db();
 $companyId=orc_company_id();
@@ -116,7 +118,124 @@ if($showMargins){$gridColumnLabels['margem_custo']='Margem s/ custo';$gridColumn
 $gridColumnLabels['acoes']='Ações';
 
 orc_page_start('Orçamento','orcamentos');
+echo nexa_ml_redirect_script();
+if ($orcMobile) echo nexa_ml_assets();
 ?>
+<?php if ($orcMobile):
+  $orcData = []; $orcSum = 0.0;
+  foreach ($rows as $r) {
+    $id = (int)$r['id'];
+    $st = (string)$r['status'];
+    $link = $osLinks[$id] ?? null;
+    $orcLk = $orcOrderLinks[(int)($r['converted_order_id'] ?? 0)] ?? null;
+    $orcSum += (float)$r['total_general'];
+    $osUrl = ''; $osLabel = '';
+    if ($osBridgeEnabled) {
+      if ($link) { $osUrl = 'os_editar.php?id=' . (int)$link['os_order_id']; $osLabel = 'O.S. #' . str_pad((string)(int)$link['os_number'], 6, '0', STR_PAD_LEFT); }
+      elseif (!in_array($st, ['RECUSADO', 'CANCELADO'], true)) { $osUrl = 'os_importar_orcamento.php?quote_id=' . $id; $osLabel = 'Criar O.S.'; }
+    }
+    $orcData[] = [
+      'i' => $id,
+      'no' => str_pad((string)$r['quote_number'], 6, '0', STR_PAD_LEFT),
+      'dt' => date('d/m/Y', strtotime((string)$r['quote_date'])),
+      'ds' => (string)$r['quote_date'] . ' ' . (string)($r['created_at'] ?? ''),
+      'hr' => !empty($r['created_at']) ? date('H:i', strtotime((string)$r['created_at'])) : '',
+      'cl' => (string)($r['person_name_snapshot'] ?: 'Não informado'),
+      'doc' => (string)($r['person_document_snapshot'] ?? ''),
+      'se' => (string)($r['seller_name_snapshot'] ?? ''),
+      'pf' => (string)($r['professional_name_snapshot'] ?? ''),
+      'us' => (string)($r['created_by_name'] ?? ''),
+      'st' => orc_status_label($st),
+      'co' => orc_status_color($st),
+      't' => (float)$r['total_general'],
+      'mc' => $showMargins && $r['margin_cost_percent'] !== null ? (float)$r['margin_cost_percent'] : null,
+      'mv' => $showMargins && $r['margin_sale_percent'] !== null ? (float)$r['margin_sale_percent'] : null,
+      'pe' => $orcLk ? 'Pedido nº ' . $orcLk['number'] : '',
+      'pu' => $orcLk && $orcLk['exists'] ? 'pedido_editar.php?id=' . (int)$r['converted_order_id'] : '',
+      'ab' => strtoupper($st) === 'FATURADO' ? 'Visualizar' : 'Abrir',
+      'ou' => $osUrl, 'ol' => $osLabel,
+    ];
+  }
+  $orcActive = ($status !== '' && isset(orc_statuses()[$status]) ? 1 : 0) + (($dateFrom !== date('Y-m-d') || $dateTo !== date('Y-m-d')) ? 1 : 0);
+?>
+<div class="rm-app is-results" id="rmApp">
+  <div class="rm-head"><div><h1>Orçamentos</h1></div><a class="rm-new" href="orcamento_editar.php">+ Novo</a></div>
+  <?php if (trim((string)($_GET['ok'] ?? '')) !== ''): ?><div class="rm-ok"><?= orc_e($_GET['ok']) ?></div><?php endif; ?>
+  <form method="get" autocomplete="off">
+    <input type="hidden" name="m" value="1">
+    <div class="rm-search">
+      <span aria-hidden="true">🔍</span>
+      <input type="search" name="q" value="<?= orc_e($q) ?>" placeholder="Nº, cliente, vendedor ou observação" enterkeyhint="search">
+      <button type="button" class="rm-x" aria-label="Limpar pesquisa"<?= $q === '' ? ' hidden' : '' ?>>×</button>
+      <button type="submit" class="rm-go">Buscar</button>
+    </div>
+    <div class="rm-sheet">
+      <div class="rm-sheet-top"><strong>Filtros</strong><button type="button" data-rm-close>Fechar</button></div>
+      <div class="rm-group"><b>Status</b><?= nexa_ml_chips('status', ['' => 'Todos'] + orc_statuses(), isset(orc_statuses()[$status]) ? $status : '') ?></div>
+      <div class="rm-group"><b>Período</b>
+        <?= nexa_ml_date_presets('date_from', 'date_to', true) ?>
+        <div class="rm-dates">
+          <label>De<input type="date" name="date_from" value="<?= orc_e($dateFrom) ?>"></label>
+          <label>Até<input type="date" name="date_to" value="<?= orc_e($dateTo) ?>"></label>
+        </div>
+      </div>
+      <div class="rm-actions">
+        <a class="rm-btn" href="orcamentos.php?m=1">Hoje</a>
+        <button class="rm-btn pri" type="submit">Filtrar</button>
+      </div>
+    </div>
+  </form>
+  <div class="rm-totals">
+    <div class="rm-kpis">
+      <div class="rm-kpi"><small>Orçamentos</small><strong><?= count($rows) ?></strong></div>
+      <div class="rm-kpi"><small>Total</small><strong><?= orc_money($orcSum) ?></strong></div>
+      <div class="rm-kpi"><small>Ticket médio</small><strong><?= orc_money($rows ? $orcSum / count($rows) : 0) ?></strong></div>
+    </div>
+  </div>
+  <?php if (count($rows) >= 500): ?><div class="rm-alert">Mostrando os primeiros 500 orçamentos. Use os filtros para reduzir a lista.</div><?php endif; ?>
+  <div class="rm-toolbar">
+    <span class="rm-tl"><button type="button" class="rm-totbtn" id="rmTotBtn" aria-expanded="false">📊 Ver totais</button><span><?= count($rows) ?> itens</span></span>
+    <select id="rmSort" aria-label="Ordenar">
+      <option value="">Mais recentes</option>
+      <option value="cliente">Cliente (A–Z)</option>
+      <option value="total_desc">Maior total</option>
+      <option value="numero">Número</option>
+    </select>
+  </div>
+  <div class="rm-list" id="rmList"></div>
+  <div id="rmMore" style="height:1px"></div>
+  <div class="rm-bar">
+    <button type="button" class="rm-btn pri" id="rmOpenFilters">Filtros<?= $orcActive ? '<i>' . $orcActive . '</i>' : '' ?></button>
+    <a class="rm-btn" href="orcamento_editar.php">+ Novo</a>
+  </div>
+  <div class="rm-backdrop" data-rm-close></div>
+  <?= nexa_ml_json($orcData) ?>
+</div>
+<script>
+NexaMobileList.list({
+  empty:'Nenhum orçamento neste período.<br>Toque em <b>Filtros</b> para mudar as datas.',
+  sorts:{
+    cliente:function(a,b,h){return h.cmp(a.cl,b.cl);},
+    total_desc:function(a,b){return b.t-a.t;},
+    numero:function(a,b,h){return h.cmp(b.no,a.no);}
+  },
+  card:function(r,h){
+    var det=h.item('Documento',r.doc)+h.item('Hora',r.hr)+h.item('Vendedor',r.se)+h.item('Profissional',r.pf)+h.item('Usuário',r.us);
+    if(r.mc!==null) det+='<div><dt>Margem s/ custo</dt><dd class="'+(r.mc<0?'neg':'')+'">'+h.pct(r.mc)+'</dd></div>';
+    if(r.mv!==null) det+='<div><dt>Margem s/ venda</dt><dd class="'+(r.mv<0?'neg':'')+'">'+h.pct(r.mv)+'</dd></div>';
+    var btns='<a class="pri" href="orcamento_editar.php?id='+(+r.i)+'">'+h.esc(r.ab)+'</a><a target="_blank" href="orcamento_imprimir.php?id='+(+r.i)+'">🖨️ Imprimir</a>';
+    if(r.pu) btns+='<a href="'+h.esc(r.pu)+'">'+h.esc(r.pe)+'</a>';
+    if(r.ou) btns+='<a href="'+h.esc(r.ou)+'">'+h.esc(r.ol)+'</a>';
+    return '<article class="rm-card" style="--c:'+h.esc(r.co)+'">'
+      +'<div class="rm-main"><div class="rm-info"><strong>'+h.esc(r.cl)+'</strong><small>#'+h.esc(r.no)+' · '+h.esc(r.dt)+(r.hr?' '+h.esc(r.hr):'')+'</small>'
+      +(r.pe?'<div class="rm-line">'+h.esc(r.pe)+'</div>':'')+'</div>'
+      +'<div class="rm-side"><b>'+h.money(r.t)+'</b><span class="rm-status">'+h.esc(r.st)+'</span></div></div>'
+      +'<div class="rm-more"><dl class="rm-dl">'+det+'</dl><div class="rm-cardbtns">'+btns+'</div></div>'
+      +'</article>';
+  }
+});
+</script>
+<?php else: ?>
 <style>
 .orc-grid-toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.orc-columns-picker{position:relative}.orc-columns-picker>summary{list-style:none}.orc-columns-picker>summary::-webkit-details-marker{display:none}.orc-columns-picker-menu{position:absolute;right:0;top:calc(100% + 7px);z-index:120;width:300px;background:#fff;border:1px solid #d9e3f2;border-radius:14px;box-shadow:0 18px 44px rgba(15,35,80,.22);padding:12px}.orc-columns-picker-menu label{display:flex;gap:8px;align-items:center;padding:6px 4px;font-size:12px}.orc-columns-picker-menu input{width:auto;min-height:auto}.orc-columns-note{border-top:1px solid #eef4ff;margin-top:8px;padding-top:8px;font-size:11px;color:#64748b}.orc-grid-pref-status{font-weight:800}.orc-grid-pref-status.saving{color:#2563eb}.orc-grid-pref-status.saved{color:#047857}.orc-grid-pref-status.error{color:#b91c1c}
 .orc-advanced-wrap{overflow-x:auto;border-top:1px solid #e5edf8}.orc-advanced-grid{width:100%;border-collapse:separate;border-spacing:0;min-width:1450px;font-size:12px;table-layout:fixed}.orc-advanced-grid th,.orc-advanced-grid td{padding:9px 10px;border-bottom:1px solid #e9eff8;border-right:1px solid #f1f5f9;vertical-align:middle;text-align:left}.orc-advanced-grid th:last-child,.orc-advanced-grid td:last-child{border-right:0}.orc-advanced-grid thead th{position:sticky;top:0;z-index:15;background:#f7faff;color:#243b70;font-size:10px;text-transform:uppercase;letter-spacing:.025em;font-weight:900}.orc-advanced-grid tbody tr:nth-child(odd) td{background:#fff}.orc-advanced-grid tbody tr:nth-child(even) td{background:#dfe8f4}.orc-advanced-grid tbody tr:hover td{background:#cbdaf0}
@@ -198,4 +317,5 @@ orc_page_start('Orçamento','orcamentos');
  const printFocus=document.getElementById('orcPrintFocus');if(printFocus){setTimeout(()=>{try{printFocus.scrollIntoView({block:'center',behavior:'smooth'});}catch(e){}printFocus.focus();},120);}
 })();
 </script>
+<?php endif; ?>
 <?php orc_page_end(); ?>

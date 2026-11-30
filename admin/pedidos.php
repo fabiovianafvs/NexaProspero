@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 require __DIR__ . '/_bootstrap.php';
+require_once __DIR__ . '/../config/mobile_list.php';
+$ordersMobile = nexa_ml_is_mobile();
 require __DIR__ . '/_chrome.php';
 require_once __DIR__ . '/../config/company_sequences.php';
 require_once __DIR__ . '/../config/saas_modules.php';
@@ -565,6 +567,170 @@ $reportsUrl = 'pedido_relatorio_produtos.php?' . http_build_query($reportParams)
 if ($ordersCrossContext && function_exists('multi_company_context_url')) $reportsUrl = multi_company_context_url($reportsUrl);
 ?>
 <?php admin_topbar('Central - Pedidos','pedidos'); ?>
+<?php
+echo nexa_ml_redirect_script();
+if ($ordersMobile):
+  echo nexa_ml_assets();
+  $pmU = static function (string $url) use ($ordersCrossContext): string {
+    return $ordersCrossContext && function_exists('multi_company_context_url') ? multi_company_context_url($url) : $url;
+  };
+  $pmStatusColors = ['aberto' => '#2563eb', 'confirmado' => '#4f46e5', 'em_producao' => '#d97706', 'saiu_entrega' => '#0891b2', 'finalizado' => '#16a34a', 'cancelado' => '#dc2626'];
+  $pmFiscalTag = static function (?array $doc, string $label, bool $nfse = false): ?array {
+    if (!$doc) return null;
+    $st = strtoupper(trim((string)($nfse ? ($doc['nfse_status'] ?? $doc['status'] ?? '') : ($doc['status'] ?? ''))));
+    $kind = $st === 'AUTORIZADA' ? 'ok' : (in_array($st, ['REJEITADA', 'ERRO_AUTORIZACAO', 'DUPLICIDADE', 'ERRO_COMUNICACAO', 'DENEGADA'], true) ? 'warn' : 'wait');
+    return [$label . ': ' . ($nfse ? ucfirst(strtolower(str_replace('_', ' ', $st))) : pedidos_nfce_status_label($st)), $kind];
+  };
+  $pmData = []; $pmSum = 0.0;
+  foreach ($rows as $r) {
+    $id = (int)$r['id'];
+    $st = (string)($r['status'] ?? 'aberto');
+    $pmSum += (float)($r['total'] ?? 0);
+    $nfceDoc = $showFiscalNfceButton ? ($fiscalNfceDocs[$id] ?? null) : null;
+    $nfeDoc = $showFiscalNfceButton ? ($fiscalNfeDocs[$id] ?? null) : null;
+    $nfseDoc = $showFiscalNfceButton ? ($fiscalNfseDocs[$id] ?? null) : null;
+    $tags = array_values(array_filter([$pmFiscalTag($nfceDoc, 'NFC-e'), $pmFiscalTag($nfeDoc, 'NF-e'), $pmFiscalTag($nfseDoc, 'NFS-e', true)]));
+    $contract = $contractOrderMap[$id] ?? null;
+    if ($contract) $tags[] = ['Contrato #' . $contract['contract_number'], 'info'];
+    $prints = [];
+    foreach ([['NFC-e', $nfceDoc, 'fiscal_nfce_imprimir.php', false], ['NF-e', $nfeDoc, 'fiscal_nfce_imprimir.php', false], ['NFS-e', $nfseDoc, 'fiscal_nfse_imprimir.php', true]] as [$lb, $doc, $page, $isNfse]) {
+      if (!$doc || (int)($doc['id'] ?? 0) <= 0) continue;
+      $dst = strtoupper(trim((string)($isNfse ? ($doc['nfse_status'] ?? $doc['status'] ?? '') : ($doc['status'] ?? ''))));
+      if ($dst === 'AUTORIZADA') $prints[] = ['🖨️ ' . $lb, $pmU($page . '?doc_id=' . (int)$doc['id'] . '&return_to=' . rawurlencode($returnTo))];
+    }
+    $prevista = '';
+    if ($hasScheduledDate && !empty($r['scheduled_delivery_date'])) {
+      $prevista = date('d/m/Y', strtotime((string)$r['scheduled_delivery_date']));
+      if ($hasScheduledTime && !empty($r['scheduled_delivery_time'])) $prevista .= ' ' . substr((string)$r['scheduled_delivery_time'], 0, 5);
+    }
+    $printUrl = $pmU('pedido_print.php?id=' . $id . '&autoprint=0&return_to=' . rawurlencode($returnTo));
+    $pmData[] = [
+      'i' => $id,
+      'no' => (string)company_sequence_display($r, 'pedidos'),
+      'cl' => (string)($r['nome_cliente'] ?? '') ?: 'Sem cliente',
+      'fa' => (string)($orderFantasyMap[(int)($r['finance_person_id'] ?? 0) ?: (int)($r['customer_id'] ?? 0)] ?? ''),
+      'wa' => (string)($r['whatsapp'] ?? ''),
+      't' => (float)($r['total'] ?? 0),
+      'en' => (string)($r['tipo_entrega'] ?? ''),
+      'pg' => (string)($r['forma_pagamento'] ?? ''),
+      'st' => fmt_status($st),
+      'co' => $pmStatusColors[$st] ?? '#64748b',
+      'dt' => fmt_dt_br((string)($r['created_at'] ?? '')),
+      'ds' => (string)($r['created_at'] ?? ''),
+      'pv' => $prevista,
+      'nf' => order_fiscal_numbers_text($orderFiscalNumbersMap[$id] ?? []),
+      'tg' => $tags,
+      'ou' => $ordersCrossContext ? $printUrl : 'pedido_editar.php?id=' . $id,
+      'pu' => $printUrl,
+      'pr' => $pmU('pedido_print_producao.php?id=' . $id . '&auto=1'),
+      'kz' => $showKitchenButton ? $pmU('pedido_print_cozinha.php?id=' . $id . '&auto=1') : '',
+      'fp' => $prints,
+    ];
+  }
+  $pmActive = ($fStatus !== '' ? 1 : 0) + ($fFiscal !== '' ? 1 : 0) + ($ordersHasDateRequest ? 1 : 0) + ($fPrevIni !== '' || $fPrevFim !== '' ? 1 : 0);
+  $pmTotalCount = $ordersNewGrid ? (int)$ordersGridTotalMatches : count($rows);
+  $pmStatusOptions = ['' => 'Todos'];
+  foreach ($allowedStatus as $opt) $pmStatusOptions[$opt] = fmt_status($opt);
+?>
+<div class="rm-app is-results" id="rmApp">
+  <div class="rm-head"><div><h1>Pedidos</h1></div></div>
+  <?php if ($ordersCrossContext): ?><div class="rm-alert">Empresa selecionada pelo F11.</div><?php endif; ?>
+  <?php if ($nfceOk !== ''): ?><div class="rm-ok"><?= pedidos_h($nfceOk) ?></div><?php endif; ?>
+  <?php if ($nfceErr !== ''): ?><div class="rm-alert"><?= pedidos_h($nfceErr) ?></div><?php endif; ?>
+  <form method="get" autocomplete="off">
+    <input type="hidden" name="m" value="1">
+    <?php if ($ordersCrossContext && $ordersMcCtx !== ''): ?><input type="hidden" name="mc_ctx" value="<?= pedidos_h($ordersMcCtx) ?>"><?php endif; ?>
+    <div class="rm-search">
+      <span aria-hidden="true">🔍</span>
+      <input type="search" name="q" value="<?= pedidos_h($fQ) ?>" placeholder="Cliente, WhatsApp, nº do pedido ou da nota" enterkeyhint="search">
+      <button type="button" class="rm-x" aria-label="Limpar pesquisa"<?= $fQ === '' ? ' hidden' : '' ?>>×</button>
+      <button type="submit" class="rm-go">Buscar</button>
+    </div>
+    <div class="rm-sheet">
+      <div class="rm-sheet-top"><strong>Filtros</strong><button type="button" data-rm-close>Fechar</button></div>
+      <div class="rm-group"><b>Status</b><?= nexa_ml_chips('status', $pmStatusOptions, $fStatus) ?></div>
+      <?php if ($showFiscalNfceButton): ?><div class="rm-group"><b>Situação fiscal</b><?= nexa_ml_chips('fiscal', ['' => 'Todas', 'sem' => 'Sem documento', 'autorizada' => 'Autorizada', 'processando' => 'Em andamento', 'rejeitada' => 'Rejeitada / erro', 'cancelada' => 'Cancelada'], $fFiscal) ?></div><?php endif; ?>
+      <div class="rm-group"><b>Data do pedido</b>
+        <?= nexa_ml_date_presets('dt_ini', 'dt_fim') ?>
+        <div class="rm-dates">
+          <label>De<input type="date" name="dt_ini" value="<?= pedidos_h($fIni) ?>"></label>
+          <label>Até<input type="date" name="dt_fim" value="<?= pedidos_h($fFim) ?>"></label>
+        </div>
+      </div>
+      <?php if ($hasScheduledDate): ?>
+      <div class="rm-group"><b>Data prevista de entrega</b>
+        <div class="rm-dates">
+          <label>De<input type="date" name="prev_ini" value="<?= pedidos_h($fPrevIni) ?>"></label>
+          <label>Até<input type="date" name="prev_fim" value="<?= pedidos_h($fPrevFim) ?>"></label>
+        </div>
+      </div>
+      <?php endif; ?>
+      <div class="rm-actions">
+        <a class="rm-btn" href="<?= pedidos_h($pmU('pedidos.php?m=1')) ?>">Limpar</a>
+        <button class="rm-btn pri" type="submit">Filtrar</button>
+      </div>
+    </div>
+  </form>
+  <div class="rm-totals">
+    <div class="rm-kpis">
+      <div class="rm-kpi"><small>Pedidos</small><strong><?= number_format($pmTotalCount, 0, ',', '.') ?></strong></div>
+      <div class="rm-kpi"><small><?= $ordersNewGrid && $ordersGridPageCount > 1 ? 'Total (nesta página)' : 'Total' ?></small><strong><?= pedidos_money_br($pmSum) ?></strong></div>
+      <div class="rm-kpi"><small>Ticket médio</small><strong><?= pedidos_money_br($rows ? $pmSum / count($rows) : 0) ?></strong></div>
+    </div>
+  </div>
+  <div class="rm-toolbar">
+    <span class="rm-tl"><button type="button" class="rm-totbtn" id="rmTotBtn" aria-expanded="false">📊 Ver totais</button><span><?= number_format($pmTotalCount, 0, ',', '.') ?> pedidos</span></span>
+    <select id="rmSort" aria-label="Ordenar">
+      <option value="">Mais recentes</option>
+      <option value="antigos">Mais antigos</option>
+      <option value="cliente">Cliente (A–Z)</option>
+      <option value="total_desc">Maior total</option>
+    </select>
+  </div>
+  <?php if ($ordersNewGrid && $ordersGridPageCount > 1): ?><div class="rm-note">Página <?= (int)$ordersGridPage ?> de <?= (int)$ordersGridPageCount ?> (<?= (int)$ordersGridPerPage ?> por página).</div><?php endif; ?>
+  <div class="rm-list" id="rmList"></div>
+  <div id="rmMore" style="height:1px"></div>
+  <?php if ($ordersNewGrid && $ordersGridPageCount > 1): ?>
+    <div class="rm-pager">
+      <?php if ($ordersGridPage > 1): ?><a href="<?= pedidos_h($ordersGridPageUrl($ordersGridPage - 1, $ordersGridPerPage) . '&m=1') ?>">‹ Anteriores</a><?php endif; ?>
+      <?php if ($ordersGridPage < $ordersGridPageCount): ?><a href="<?= pedidos_h($ordersGridPageUrl($ordersGridPage + 1, $ordersGridPerPage) . '&m=1') ?>">Próximos ›</a><?php endif; ?>
+    </div>
+  <?php endif; ?>
+  <div class="rm-bar">
+    <button type="button" class="rm-btn pri" id="rmOpenFilters">Filtros<?= $pmActive ? '<i>' . $pmActive . '</i>' : '' ?></button>
+  </div>
+  <div class="rm-backdrop" data-rm-close></div>
+  <?= nexa_ml_json($pmData) ?>
+</div>
+<script>
+NexaMobileList.list({
+  empty:'Nenhum pedido neste período.<br>Toque em <b>Filtros</b> para mudar a pesquisa.',
+  sorts:{
+    antigos:function(a,b){return a.ds<b.ds?-1:(a.ds>b.ds?1:0);},
+    cliente:function(a,b,h){return h.cmp(a.cl,b.cl);},
+    total_desc:function(a,b){return b.t-a.t;}
+  },
+  card:function(r,h){
+    var tags=(r.tg||[]).map(function(t){return '<span class="'+h.esc(t[1])+'">'+h.esc(t[0])+'</span>';}).join('');
+    var det=h.item('Nome fantasia',r.fa,'full')+h.item('WhatsApp',r.wa)+h.item('Entrega',r.en)+h.item('Pagamento',r.pg)+h.item('Prevista',r.pv)+h.item('Doc. fiscal',r.nf,'full');
+    var btns='<a class="pri" href="'+h.esc(r.ou)+'">Abrir pedido</a><a href="'+h.esc(r.pu)+'">Visualizar / Imprimir</a><a target="_blank" rel="noopener" href="'+h.esc(r.pr)+'">Produção</a>';
+    if(r.kz) btns+='<a target="_blank" rel="noopener" href="'+h.esc(r.kz)+'">Cozinha</a>';
+    (r.fp||[]).forEach(function(p){btns+='<a href="'+h.esc(p[1])+'">'+h.esc(p[0])+'</a>';});
+    return '<article class="rm-card" style="--c:'+h.esc(r.co)+'">'
+      +'<div class="rm-main"><div class="rm-info"><strong>'+h.esc(r.cl)+'</strong><small>#'+h.esc(r.no)+' · '+h.esc(r.dt)+'</small>'
+      +((r.pg||r.en)?'<div class="rm-line">'+h.esc([r.pg,r.en].filter(Boolean).join(' · '))+'</div>':'')+'</div>'
+      +'<div class="rm-side"><b>'+h.money(r.t)+'</b><span class="rm-status">'+h.esc(r.st)+'</span></div></div>'
+      +(tags?'<div class="rm-tags">'+tags+'</div>':'')
+      +'<div class="rm-more"><dl class="rm-dl">'+det+'</dl><div class="rm-cardbtns">'+btns+'</div></div>'
+      +'</article>';
+  }
+});
+</script>
+<?php
+  admin_footer();
+  exit;
+endif;
+?>
 <?= order_fiscal_numbers_css() ?>
 <?php if ($ordersNewGrid): ?>
 <style id="ordersGridFirstPaint">

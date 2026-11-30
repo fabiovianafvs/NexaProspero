@@ -7,6 +7,8 @@ require_once __DIR__ . '/../config/gestao_module.php';
 require_once __DIR__ . '/../config/company_sequences.php';
 require_once __DIR__ . '/../config/commercial_rules.php';
 require_once __DIR__ . '/../config/person_attachments.php';
+require_once __DIR__ . '/../config/mobile_list.php';
+$fpMobile = nexa_ml_is_mobile();
 
 // V7 permanece intacta para Clientes. A V11.4 adiciona, somente quando solicitado
 // explicitamente pela tela financeira (mc_finance=1&role=supplier), o cadastro
@@ -568,7 +570,10 @@ if ($didSearchPeople) {
 $peopleListParams=['searched'=>1];if($q!=='')$peopleListParams['q']=$q;if($role!=='')$peopleListParams['role']=$role;if($birthdayFrom!=='')$peopleListParams['birthday_from']=$birthdayFrom;if($birthdayTo!=='')$peopleListParams['birthday_to']=$birthdayTo;if($financePersonCrossContext)$peopleListParams['mc_finance']=1;$peopleReturnUrl='financeiro_pessoas.php?'.http_build_query($peopleListParams);
 
 finance_admin_start($customerCrossContext ? ($financePersonCrossContext ? 'Fornecedores - Multiempresa V11.4' : 'Clientes - Multiempresa V7') : 'Financeiro - Pessoas', $customerCrossContext ? ($financePersonCrossContext ? 'fin_pessoas' : 'gestao_clientes') : 'fin_pessoas');
-if ($customerCrossContext) {
+echo nexa_ml_redirect_script($showForm);
+if ($fpMobile) {
+  echo nexa_ml_assets();
+} elseif ($customerCrossContext) {
   if ($financePersonCrossContext) {
     finance_page_header('Fornecedores · ' . $customerCompanyName, 'V11.4: inclusão e edição protegidas na empresa selecionada pelo F11.', [
       ['href' => 'financeiro_pessoas.php?new=1&role=supplier&mc_finance=1', 'label' => '+ Novo fornecedor', 'class' => 'btn btn-primary'],
@@ -589,6 +594,126 @@ if ($customerCrossContext) {
 finance_flash();
 if ($err): ?><div class="msg err"><?= finance_h($err) ?></div><?php endif; ?>
 
+<?php if ($fpMobile):
+  $fpRoleLabels = ['customer' => 'Clientes', 'supplier' => 'Fornecedores', 'seller' => 'Vendedores', 'employee' => 'Colaboradores', 'professional' => 'Profissionais', 'carrier' => 'Transportadoras'];
+  $fpRoleFlags = ['is_customer' => 'Cliente', 'is_supplier' => 'Fornecedor', 'is_seller' => 'Vendedor', 'is_employee' => 'Colaborador', 'is_professional' => 'Profissional', 'is_carrier' => 'Transportadora'];
+  $fpActive = ($role !== '' && !$customerCrossContext ? 1 : 0) + ($birthdayFrom !== '' || $birthdayTo !== '' ? 1 : 0);
+  $fpBackParams = $peopleListParams + ['m' => 1];
+  $fpData = [];
+  foreach ($rows as $r) {
+    $phone = trim((string)($r['whatsapp'] ?? '')) ?: trim((string)($r['phone'] ?? ''));
+    $digits = preg_replace('/\D+/', '', $phone);
+    $waDigits = $digits !== '' && strlen($digits) <= 11 ? '55' . $digits : $digits;
+    $isPf = ($r['person_type'] ?? '') === 'FISICA';
+    $birthRaw = trim((string)($r['birth_opening_date'] ?? ''));
+    $canBirthday = $isPf && $birthRaw !== '' && $phone !== '' && !$customerCrossContext;
+    $roles = [];
+    foreach ($fpRoleFlags as $flag => $label) if (!empty($r[$flag])) $roles[] = $label;
+    $editUrl = 'financeiro_pessoas.php?edit=' . (int)$r['id'] . ($customerCrossContext ? ($financePersonCrossContext ? '&role=supplier&mc_finance=1' : '&role=customer&mc_customer=1') : '') . '&' . http_build_query($fpBackParams);
+    $fpData[] = [
+      'i' => (int)$r['id'],
+      'c' => (string)company_sequence_display($r, 'pessoas'),
+      'n' => (string)($r['name'] ?? ''),
+      'f' => trim((string)($r['fantasy_name'] ?? '')),
+      'd' => trim((string)($r['document'] ?? '')),
+      'ie' => trim((string)($r['state_registration'] ?? '')),
+      'ph' => $phone,
+      'tel' => $digits,
+      'wa' => $waDigits,
+      'em' => trim((string)($r['email'] ?? '')),
+      'ad' => fp_address_full($r),
+      'bd' => $isPf && $birthRaw !== '' ? fp_date_br($birthRaw) : '',
+      'bmd' => $isPf && $birthRaw !== '' ? substr($birthRaw, 5, 5) : '',
+      'ro' => $roles,
+      'ic' => trim((string)($r['integration_code'] ?? '')),
+      'eu' => $editUrl,
+      'bu' => $canBirthday ? 'pessoa_aniversario_whatsapp.php?id=' . (int)$r['id'] . '&return_to=' . rawurlencode($peopleReturnUrl . '&m=1') : '',
+    ];
+  }
+  $fpNewUrl = $customerCrossContext ? ($financePersonCrossContext ? 'financeiro_pessoas.php?new=1&role=supplier&mc_finance=1' : 'financeiro_pessoas.php?new=1&role=customer&mc_customer=1') : 'financeiro_pessoas.php?new=1';
+  $fpTitle = $customerCrossContext ? ($financePersonCrossContext ? 'Fornecedores' : 'Clientes') : 'Pessoas';
+?>
+<div class="rm-app <?= $didSearchPeople ? 'is-results' : 'is-home' ?>" id="rmApp">
+  <div class="rm-head"><div><h1><?= finance_h($fpTitle) ?></h1><p>Pesquise por nome, nº, CPF/CNPJ, telefone ou endereço.</p></div><a class="rm-new" href="<?= finance_h($fpNewUrl . '&' . http_build_query($fpBackParams)) ?>">+ Nova</a></div>
+  <?php if ($customerCrossContext): ?><div class="rm-alert">Empresa selecionada pelo F11: <strong><?= finance_h($customerCompanyName) ?></strong></div><?php endif; ?>
+  <form method="get" autocomplete="off">
+    <input type="hidden" name="searched" value="1">
+    <input type="hidden" name="m" value="1">
+    <?php if ($customerCrossContext): ?><input type="hidden" name="role" value="<?= $financePersonCrossContext ? 'supplier' : 'customer' ?>"><?php if ($financePersonCrossContext): ?><input type="hidden" name="mc_finance" value="1"><?php endif; ?><?php endif; ?>
+    <div class="rm-search">
+      <span aria-hidden="true">🔍</span>
+      <input type="search" name="q" value="<?= finance_h($q) ?>" placeholder="Nome, nº, CPF/CNPJ ou telefone" enterkeyhint="search">
+      <button type="button" class="rm-x" aria-label="Limpar pesquisa"<?= $q === '' ? ' hidden' : '' ?>>×</button>
+      <button type="submit" class="rm-go">Buscar</button>
+    </div>
+    <div class="rm-sheet">
+      <div class="rm-sheet-top"><strong>Filtros</strong><button type="button" data-rm-close>Fechar</button></div>
+      <?php if (!$customerCrossContext): ?><div class="rm-group"><b>Papel</b><?= nexa_ml_chips('role', ['' => 'Todos'] + $fpRoleLabels, $role) ?></div><?php endif; ?>
+      <div class="rm-group"><b>Aniversariantes</b>
+        <div class="rm-dates">
+          <label>De (dd/mm)<input name="birthday_from" inputmode="numeric" maxlength="5" value="<?= finance_h($birthdayFrom) ?>" placeholder="dd/mm" data-birthday-mask></label>
+          <label>Até (dd/mm)<input name="birthday_to" inputmode="numeric" maxlength="5" value="<?= finance_h($birthdayTo) ?>" placeholder="dd/mm" data-birthday-mask></label>
+        </div>
+      </div>
+      <div class="rm-actions">
+        <a class="rm-btn" href="financeiro_pessoas.php?m=1<?= $financePersonCrossContext ? '&role=supplier&mc_finance=1' : '' ?>">Limpar</a>
+        <button class="rm-btn pri" type="submit">Filtrar</button>
+      </div>
+    </div>
+  </form>
+
+  <?php if ($didSearchPeople): ?>
+    <?php if (count($rows) >= 700): ?><div class="rm-alert">Mostrando as primeiras 700 pessoas. Use a pesquisa para reduzir a lista.</div><?php endif; ?>
+    <div class="rm-toolbar">
+      <span><?= number_format(count($rows), 0, ',', '.') ?> pessoa(s)</span>
+      <select id="rmSort" aria-label="Ordenar">
+        <option value="">Ordem do código</option>
+        <option value="nome">Nome (A–Z)</option>
+        <option value="aniversario">Aniversário (jan→dez)</option>
+      </select>
+    </div>
+    <div class="rm-list" id="rmList"></div>
+    <div id="rmMore" style="height:1px"></div>
+    <div class="rm-bar">
+      <button type="button" class="rm-btn pri" id="rmOpenFilters">Filtros<?= $fpActive ? '<i>' . $fpActive . '</i>' : '' ?></button>
+      <a class="rm-btn" href="<?= finance_h($fpNewUrl . '&' . http_build_query($fpBackParams)) ?>">+ Nova</a>
+    </div>
+    <div class="rm-backdrop" data-rm-close></div>
+    <?= nexa_ml_json($fpData) ?>
+  <?php endif; ?>
+</div>
+<script>
+(function(){
+  document.querySelectorAll('#rmApp [data-birthday-mask]').forEach(function(el){el.addEventListener('input',function(){var v=el.value.replace(/\D/g,'').slice(0,4);if(v.length>2)v=v.slice(0,2)+'/'+v.slice(2);el.value=v;});});
+  var canInactivate=<?= $customerCrossContext ? 'false' : 'true' ?>;
+  NexaMobileList.list({
+    empty:'Nenhuma pessoa encontrada.<br>Toque em <b>Filtros</b> para mudar a pesquisa.',
+    sorts:{
+      nome:function(a,b,h){return h.cmp(a.n,b.n);},
+      aniversario:function(a,b){return (a.bmd||'99')<(b.bmd||'99')?-1:((a.bmd||'99')>(b.bmd||'99')?1:0);}
+    },
+    card:function(r,h){
+      var sub='#'+h.esc(r.c)+(r.d?' · '+h.esc(r.d):'');
+      var tags=(r.ro||[]).map(function(x){return '<span class="info">'+h.esc(x)+'</span>';}).join('');
+      var det=h.item('Nome fantasia',r.f,'full')+h.item('Telefone',r.ph)+h.item('E-mail',r.em)+h.item('Nascimento',r.bd)+h.item('Inscrição estadual',r.ie)+h.item('Código integração',r.ic)+h.item('Endereço',r.ad,'full');
+      var btns='<a class="pri" href="'+h.esc(r.eu)+'">Editar</a>';
+      if(r.tel) btns+='<a href="tel:'+h.esc(r.tel)+'">📞 Ligar</a>';
+      if(r.wa) btns+='<a class="wa" target="_blank" rel="noopener" href="https://wa.me/'+h.esc(r.wa)+'">💬 WhatsApp</a>';
+      if(r.bu) btns+='<a href="'+h.esc(r.bu)+'">🎂 Parabéns</a>';
+      if(canInactivate) btns+='<form method="post" action="financeiro_pessoas.php" onsubmit="return confirm(\'Inativar esta pessoa?\')"><input type="hidden" name="action" value="delete"><input type="hidden" name="id" value="'+(+r.i)+'"><button type="submit" class="danger">Inativar</button></form>';
+      return '<article class="rm-card">'
+        +'<div class="rm-main"><div class="rm-avatar">'+h.initials(r.n)+'</div>'
+        +'<div class="rm-info"><strong>'+h.esc(r.n)+'</strong><small>'+sub+'</small>'
+        +(r.ph?'<div class="rm-line">☎ '+h.esc(r.ph)+'</div>':'')
+        +(r.ad?'<div class="rm-line">⌖ '+h.esc(r.ad)+'</div>':'')+'</div></div>'
+        +(tags?'<div class="rm-tags">'+tags+'</div>':'')
+        +'<div class="rm-more"><dl class="rm-dl">'+det+'</dl><div class="rm-cardbtns">'+btns+'</div></div>'
+        +'</article>';
+    }
+  });
+})();
+</script>
+<?php else: ?>
 <style>
 .fp-filter-line{display:grid;grid-template-columns:minmax(260px,1.8fr) minmax(150px,.75fr) minmax(120px,.55fr) minmax(120px,.55fr) auto;gap:10px;align-items:end}.fp-filter-line label{display:block;font-weight:800;font-size:12px;margin-bottom:5px;color:#334155}.fp-filter-line input,.fp-filter-line select{width:100%;min-height:42px}.fp-filter-actions{display:flex;gap:8px;align-items:center}.fp-grid-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.fp-grid-tools{margin-left:auto;display:flex;align-items:center;gap:8px}.fp-grid-status{font-size:11px;font-weight:800;color:#64748b}.fp-grid-status.saved{color:#047857}.fp-grid-status.saving{color:#a16207}.fp-grid-status.error{color:#b91c1c}.fp-col-picker{position:relative}.fp-col-picker>summary{list-style:none;cursor:pointer}.fp-col-picker>summary::-webkit-details-marker{display:none}.fp-col-menu{position:absolute;right:0;top:calc(100% + 7px);z-index:120;min-width:230px;max-height:390px;overflow:auto;background:#fff;border:1px solid #dbe4f0;border-radius:14px;padding:12px;box-shadow:0 16px 38px rgba(15,35,80,.2)}.fp-col-menu strong{display:block;margin-bottom:8px}.fp-col-menu label{display:flex;align-items:center;gap:8px;padding:6px 2px;font-size:12px}.fp-col-menu input{width:16px;height:16px}.fp-grid-wrap{overflow-x:auto;overflow-y:visible;border:1px solid #e2e8f0;border-radius:12px}.fp-grid{width:100%;border-collapse:separate;border-spacing:0;table-layout:fixed;font-size:12px}.fp-grid th,.fp-grid td{padding:8px 9px;border-bottom:1px solid #e9eff8;border-right:1px solid #f1f5f9;vertical-align:middle;overflow:visible;text-overflow:ellipsis}.fp-grid td{overflow:hidden}.fp-grid thead th{position:relative;background:#f7faff;color:#243b70;font-size:10px;text-transform:uppercase;font-weight:900}.fp-grid thead th.fp-filter-open{z-index:95}.fp-grid thead tr:first-child th{position:sticky;top:0;z-index:12}.fp-grid tbody tr:nth-child(even) td{background:#f8fafc}.fp-grid tbody tr:hover td{background:#eef5ff}.fp-th{display:flex;align-items:center;gap:5px;min-height:22px;cursor:pointer}.fp-th-label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.fp-drag{width:14px;color:#94a3b8;cursor:grab;letter-spacing:-2px}.fp-resizer{position:absolute;right:-3px;top:0;width:7px;height:100%;cursor:col-resize}.fp-resizer:after{content:"";position:absolute;left:3px;top:20%;bottom:20%;width:1px;background:#c8d4e8}.fp-sort-asc .fp-th-label:after{content:' ▲';font-size:8px}.fp-sort-desc .fp-th-label:after{content:' ▼';font-size:8px}.fp-filter-menu{position:relative;flex:0 0 auto;text-transform:none;letter-spacing:normal}.fp-filter-menu>summary{list-style:none}.fp-filter-menu>summary::-webkit-details-marker{display:none}.fp-filter-trigger{width:22px;height:22px;display:inline-flex;align-items:center;justify-content:center;border:1px solid transparent;border-radius:6px;color:#71809c;cursor:pointer;background:transparent}.fp-filter-trigger:hover{background:#eaf1ff;color:#2448b8;border-color:#cfdbf5}.fp-filter-trigger svg{width:14px;height:14px}.fp-filter-menu.has-filter .fp-filter-trigger,.fp-filter-menu[open] .fp-filter-trigger{background:#e8efff;color:#163da8;border-color:#b9c9f3;box-shadow:inset 0 -2px 0 #3558c9}.fp-filter-popover{position:absolute;top:calc(100% + 7px);right:0;z-index:120;width:240px;padding:12px;background:#fff;border:1px solid #d9e3f2;border-radius:12px;box-shadow:0 16px 38px rgba(15,35,80,.22);text-transform:none;letter-spacing:normal;font-weight:600}.fp-filter-title{font-size:12px;font-weight:900;color:#18336f;margin-bottom:8px}.fp-filter-input{width:100%;height:36px;border:1px solid #ccd8ea;border-radius:8px;padding:6px 9px;background:#fff;color:#0f172a;font-size:12px;outline:none;text-transform:none}.fp-filter-input:focus{border-color:#4c6fff;box-shadow:0 0 0 2px rgba(76,111,255,.10)}.fp-filter-actions-menu{display:flex;gap:7px;margin-top:9px}.fp-filter-actions-menu .btn{min-height:32px;padding:6px 10px;font-size:11px;flex:1;justify-content:center}.fp-hidden{display:none!important}.fp-actions-col{position:sticky!important;right:0;z-index:10;background:#fff!important;box-shadow:-5px 0 10px rgba(15,35,80,.05)}.fp-actions{display:flex;gap:5px;align-items:center;flex-wrap:wrap}.fp-actions .btn{padding:6px 8px;font-size:11px}.fp-wa-action{position:relative;flex:0 0 auto;width:58px;min-width:58px;height:48px;padding:4px 3px;display:inline-flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;border:1px solid #1ebe57;border-radius:10px;background:#25D366;color:#fff!important;text-decoration:none;text-align:center;font-weight:800;line-height:1;box-shadow:0 5px 12px rgba(37,211,102,.18);transition:background .14s ease,border-color .14s ease,transform .14s ease}.fp-wa-action:hover{background:#1fbd5a;border-color:#18a94c;color:#fff!important;transform:translateY(-1px)}.fp-wa-icon{display:block;font-size:17px;line-height:18px;font-weight:900}.fp-wa-label{display:block;max-width:100%;font-size:8.5px;line-height:1.05;font-weight:850}.fp-disabled{opacity:.45;pointer-events:none;filter:grayscale(.25)}.fp-mobile{display:none}.fp-mobile-card{display:block;text-decoration:none;color:inherit;background:#fff;border:1px solid #dbe4f0;border-radius:13px;padding:11px 12px;box-shadow:0 3px 10px rgba(15,23,42,.04)}.fp-mobile-top{display:flex;align-items:center;gap:8px}.fp-mobile-code{font-size:11px;font-weight:900;color:#3558c9}.fp-mobile-name{font-size:14px;font-weight:900;color:#0f172a;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.fp-mobile-line{font-size:11px;color:#64748b;margin-top:5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.fp-no-results{display:none;padding:20px;text-align:center;color:#64748b}.fp-drop-before{box-shadow:inset 3px 0 0 #3558c9}.fp-drop-after{box-shadow:inset -3px 0 0 #3558c9}.fp-dragging{opacity:.55}
 @media(max-width:980px){.fp-filter-line{grid-template-columns:1fr 1fr}.fp-filter-line .fp-search{grid-column:1/-1}.fp-filter-actions{grid-column:1/-1}.fp-grid-tools{width:100%;margin-left:0;justify-content:flex-end}}
@@ -659,6 +784,7 @@ if ($err): ?><div class="msg err"><?= finance_h($err) ?></div><?php endif; ?>
  apply();applyFilters();
 })();
 </script>
+<?php endif; ?>
 <?php if ($showForm): ?>
 <div class="finance-modal" role="dialog" aria-modal="true">
   <div class="finance-modal-dialog finance-modal-wide">

@@ -3,6 +3,8 @@ require_once __DIR__ . '/_bootstrap.php';
 require_once __DIR__ . '/../config/os_module.php';
 require_once __DIR__ . '/_os_ui.php';
 require_once __DIR__ . '/../config/grid_preferences.php';
+require_once __DIR__ . '/../config/mobile_list.php';
+$osMobile = nexa_ml_is_mobile();
 
 $pdo=os_db(); $companyId=os_company_id(); os_require_enabled($pdo,$companyId); os_ensure_defaults($pdo,$companyId);
 $photoCleanupCount=0;
@@ -34,6 +36,125 @@ $stmt=$pdo->prepare("SELECT id,name,color FROM os_statuses WHERE company_id=? AN
 
 $sumP=0;$sumS=0;$sumG=0;foreach($rows as $r){$sumP+=(float)$r['total_products'];$sumS+=(float)$r['total_services'];$sumG+=(float)$r['total_general'];}
 os_page_start('Monitor de O.S.','monitor');
+echo nexa_ml_redirect_script();
+if ($osMobile) {
+  echo nexa_ml_assets();
+  $billingLabels = ['PENDENTE' => 'Pendente', 'ENVIADA_PDV' => 'Fluxo anterior / PDV', 'FATURADA' => 'Faturada', 'CANCELADA' => 'Cancelada'];
+  $osData = [];
+  foreach ($rows as $r) {
+    $b = (string)$r['billing_status'];
+    $act = [];
+    if ($b === 'PENDENTE' && (float)$r['total_general'] > 0) $act = ['Faturar', 'os_faturar.php?id=' . (int)$r['id']];
+    elseif ($b === 'FATURADA') $act = ['Fiscal', 'os_faturar.php?id=' . (int)$r['id']];
+    elseif ($b === 'ENVIADA_PDV') $act = ['Regularizar', 'os_faturar.php?id=' . (int)$r['id']];
+    $osData[] = [
+      'i' => (int)$r['id'],
+      'no' => str_pad((string)$r['os_number'], 6, '0', STR_PAD_LEFT),
+      'dt' => date('d/m/Y H:i', strtotime((string)$r['opened_at'])),
+      'ds' => (string)$r['opened_at'],
+      'cl' => (string)($r['person_name_snapshot'] ?: 'Sem cliente'),
+      'doc' => (string)($r['person_document_snapshot'] ?? ''),
+      'ct' => trim((string)($r['contact_name'] ?? '')),
+      'tel' => trim((string)($r['contact_phone'] ?? '')),
+      'pb' => trim((string)($r['reported_problem'] ?? '')),
+      'st' => (string)($r['status_name'] ?: 'Sem status'),
+      'co' => os_ui_hex_color($r['status_color'] ?? null, '#64748B'),
+      'bi' => $billingLabels[$b] ?? $b,
+      'bk' => $b === 'FATURADA' ? 'ok' : ($b === 'CANCELADA' ? 'warn' : ($b === 'ENVIADA_PDV' ? 'warn' : 'wait')),
+      'it' => (int)$r['item_count'],
+      'tp' => (float)$r['total_products'],
+      'ts' => (float)$r['total_services'],
+      't' => (float)$r['total_general'],
+      'al' => $act[0] ?? '', 'au' => $act[1] ?? '',
+    ];
+  }
+  $osActive = ($statusId > 0 ? 1 : 0) + ($billing !== '' ? 1 : 0) + ($type !== '' ? 1 : 0) + ($dateFrom !== '' || $dateTo !== '' ? 1 : 0);
+  $statusOptions = ['0' => 'Todos'];
+  foreach ($statuses as $s) $statusOptions[(string)(int)$s['id']] = (string)$s['name'];
+  ?>
+  <div class="rm-app is-results" id="rmApp">
+    <div class="rm-head"><div><h1>Monitor de O.S.</h1></div><a class="rm-new" href="os_editar.php">+ Nova</a></div>
+    <?php if (isset($_GET['ok'])): ?><div class="rm-ok"><?= os_e($_GET['ok']) ?></div><?php endif; ?>
+    <form method="get" autocomplete="off">
+      <input type="hidden" name="m" value="1">
+      <div class="rm-search">
+        <span aria-hidden="true">🔍</span>
+        <input type="search" name="q" value="<?= os_e($q) ?>" placeholder="Nº O.S., cliente, documento ou problema" enterkeyhint="search">
+        <button type="button" class="rm-x" aria-label="Limpar pesquisa"<?= $q === '' ? ' hidden' : '' ?>>×</button>
+        <button type="submit" class="rm-go">Buscar</button>
+      </div>
+      <div class="rm-sheet">
+        <div class="rm-sheet-top"><strong>Filtros</strong><button type="button" data-rm-close>Fechar</button></div>
+        <div class="rm-group"><b>Status</b><?= nexa_ml_chips('status_id', $statusOptions, (string)$statusId) ?></div>
+        <div class="rm-group"><b>Faturamento</b><?= nexa_ml_chips('billing_status', ['' => 'Todos'] + $billingLabels, $billing) ?></div>
+        <div class="rm-group"><b>Contém</b><?= nexa_ml_chips('item_type', ['' => 'Produtos/serviços', 'PRODUTO' => 'Produto', 'SERVICO' => 'Serviço'], $type) ?></div>
+        <div class="rm-group"><b>Abertura</b>
+          <?= nexa_ml_date_presets('date_from', 'date_to', true) ?>
+          <div class="rm-dates">
+            <label>De<input type="date" name="date_from" value="<?= os_e($dateFrom) ?>"></label>
+            <label>Até<input type="date" name="date_to" value="<?= os_e($dateTo) ?>"></label>
+          </div>
+        </div>
+        <div class="rm-actions">
+          <a class="rm-btn" href="os_monitor.php?m=1">Limpar</a>
+          <button class="rm-btn pri" type="submit">Filtrar</button>
+        </div>
+      </div>
+    </form>
+    <div class="rm-totals">
+      <div class="rm-kpis">
+        <div class="rm-kpi"><small>O.S.</small><strong><?= count($rows) ?></strong></div>
+        <div class="rm-kpi"><small>Produtos</small><strong><?= os_money($sumP) ?></strong></div>
+        <div class="rm-kpi"><small>Serviços</small><strong><?= os_money($sumS) ?></strong></div>
+        <div class="rm-kpi"><small>Total geral</small><strong><?= os_money($sumG) ?></strong></div>
+      </div>
+    </div>
+    <?php if (count($rows) >= 500): ?><div class="rm-alert">Mostrando as 500 O.S. mais recentes. Use os filtros para reduzir a lista.</div><?php endif; ?>
+    <div class="rm-toolbar">
+      <span class="rm-tl"><button type="button" class="rm-totbtn" id="rmTotBtn" aria-expanded="false">📊 Ver totais</button><span><?= count($rows) ?> O.S.</span></span>
+      <select id="rmSort" aria-label="Ordenar">
+        <option value="">Mais recentes</option>
+        <option value="antigas">Mais antigas</option>
+        <option value="cliente">Cliente (A–Z)</option>
+        <option value="total_desc">Maior total</option>
+      </select>
+    </div>
+    <div class="rm-list" id="rmList"></div>
+    <div id="rmMore" style="height:1px"></div>
+    <div class="rm-bar">
+      <button type="button" class="rm-btn pri" id="rmOpenFilters">Filtros<?= $osActive ? '<i>' . $osActive . '</i>' : '' ?></button>
+      <a class="rm-btn" href="os_editar.php">+ Nova O.S.</a>
+    </div>
+    <div class="rm-backdrop" data-rm-close></div>
+    <?= nexa_ml_json($osData) ?>
+  </div>
+  <script>
+  NexaMobileList.list({
+    empty:'Nenhuma O.S. encontrada.<br>Toque em <b>Filtros</b> para mudar a pesquisa.',
+    sorts:{
+      antigas:function(a,b){return a.ds<b.ds?-1:(a.ds>b.ds?1:0);},
+      cliente:function(a,b,h){return h.cmp(a.cl,b.cl);},
+      total_desc:function(a,b){return b.t-a.t;}
+    },
+    card:function(r,h){
+      var det=h.item('Documento',r.doc)+h.item('Contato',r.ct)+h.item('Telefone',r.tel)+h.item('Itens',String(r.it))
+        +h.item('Produtos',h.money(r.tp))+h.item('Serviços',h.money(r.ts))+h.item('Problema relatado',r.pb,'full');
+      var btns='<a class="pri" href="os_editar.php?id='+(+r.i)+'">Abrir</a><a href="os_imprimir.php?id='+(+r.i)+'">🖨️ Imprimir</a>';
+      if(r.au) btns+='<a href="'+h.esc(r.au)+'">'+h.esc(r.al)+'</a>';
+      return '<article class="rm-card" style="--c:'+h.esc(r.co)+'">'
+        +'<div class="rm-main"><div class="rm-info"><strong>'+h.esc(r.cl)+'</strong><small>#'+h.esc(r.no)+' · '+h.esc(r.dt)+'</small>'
+        +(r.pb?'<div class="rm-line">'+h.esc(r.pb)+'</div>':'')+'</div>'
+        +'<div class="rm-side"><b>'+h.money(r.t)+'</b><span class="rm-status">'+h.esc(r.st)+'</span></div></div>'
+        +'<div class="rm-tags"><span class="'+h.esc(r.bk)+'">'+h.esc(r.bi)+'</span><span>'+(+r.it)+' item(ns)</span></div>'
+        +'<div class="rm-more"><dl class="rm-dl">'+det+'</dl><div class="rm-cardbtns">'+btns+'</div></div>'
+        +'</article>';
+    }
+  });
+  </script>
+  <?php
+  os_page_end();
+  exit;
+}
 echo '<div class="os-title-row"><h1>Monitor de O.S.</h1><div class="spacer"></div><a class="btn btn-primary" href="os_editar.php">+ Nova O.S.</a></div>';
 if(isset($_GET['ok']))echo '<div class="alert alert-ok">'.os_e($_GET['ok']).'</div>';
 if($photoCleanupCount>0)echo '<div class="alert alert-ok">'.(int)$photoCleanupCount.' foto(s) de avaria de O.S. concluída(s) há mais de 48 horas foram removidas automaticamente. As marcações e observações foram preservadas.</div>';
