@@ -253,16 +253,23 @@ finance_admin_start('Relatório de estoque', 'relatorio_estoque');
 .rm-app.sheet-open .rm-backdrop{display:block}
 .rm-kpis{display:flex;gap:8px;overflow-x:auto;margin:12px -2px 4px;padding:2px 2px 6px;scrollbar-width:none}
 .rm-kpis::-webkit-scrollbar{display:none}
-.rm-kpi{flex:0 0 auto;background:#fff;border:1px solid var(--rm-line);border-radius:14px;padding:8px 12px;min-width:104px}
-.rm-kpi small{display:block;font-size:11px;font-weight:800;color:var(--rm-mut);text-transform:uppercase;letter-spacing:.03em}
-.rm-kpi strong{font-size:16px;white-space:nowrap}
+.rm-kpi{flex:0 0 auto;background:#fff;border:1px solid var(--rm-line);border-radius:12px;padding:6px 10px;min-width:96px}
+.rm-kpi small{display:block;font-size:10px;font-weight:800;color:var(--rm-mut);text-transform:uppercase;letter-spacing:.03em}
+.rm-kpi strong{font-size:14px;white-space:nowrap}
 .rm-kpis-buy{margin-top:0}
+.rm-totals{display:none}
+.rm-app.totals-open .rm-totals{display:block}
+.rm-totbtn{border:1px solid #cbd5e1;background:#fff;border-radius:10px;height:36px;padding:0 10px;font-weight:800;font-size:13px;color:var(--rm-pri);cursor:pointer;white-space:nowrap}
+.rm-app.totals-open .rm-totbtn{background:var(--rm-pri);border-color:var(--rm-pri);color:#fff}
+.rm-toolbar .rm-tl{display:flex;align-items:center;gap:8px;min-width:0}
+.rm-toolbar #rmCount{white-space:nowrap}
+.rm-toolbar select{flex:0 1 auto;min-width:0;max-width:44vw}
 .rm-kpi.buy{border-color:#fdba74;background:#fff7ed}.rm-kpi.buy strong{color:#c2410c}
 .rm-card.low .rm-stock{background:#fff7ed;color:#c2410c}
 .rm-buy{display:flex;flex-wrap:wrap;gap:6px;margin-top:7px}
 .rm-buy span{font-size:12px;font-weight:700;color:#475569;background:#f1f5f9;border-radius:8px;padding:3px 8px}
 .rm-buy span.go{background:#c2410c;color:#fff}
-.rm-toolbar{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:6px 2px 8px;font-size:13px;color:var(--rm-mut);font-weight:700}
+.rm-toolbar{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:12px 2px 8px;font-size:13px;color:var(--rm-mut);font-weight:700}
 .rm-toolbar select{width:auto;height:36px!important;min-height:36px!important;border-radius:10px!important;font-size:13px!important;padding:0 8px!important;margin:0!important}
 .rm-list{display:grid;gap:8px}
 .rm-card{background:#fff;border:1px solid var(--rm-line);border-radius:16px;padding:10px;box-shadow:0 4px 12px rgba(2,6,23,.04);cursor:pointer;-webkit-tap-highlight-color:transparent}
@@ -329,6 +336,7 @@ finance_admin_start('Relatório de estoque', 'relatorio_estoque');
   </form>
 
   <?php if ($requested && $err === ''): ?>
+    <div class="rm-totals" id="rmTotals">
     <div class="rm-kpis">
       <div class="rm-kpi"><small>Produtos</small><strong><?= number_format($summary['itens'], 0, ',', '.') ?></strong></div>
       <div class="rm-kpi"><small>Quantidade</small><strong><?= rest_qty($summary['qtd']) ?></strong></div>
@@ -344,9 +352,10 @@ finance_admin_start('Relatório de estoque', 'relatorio_estoque');
       <?php if ($hasMax): ?><div class="rm-kpi buy"><small>Qtd. a comprar</small><strong><?= rest_qty($summary['compra_qtd']) ?></strong></div>
       <?php if (!$hideCost): ?><div class="rm-kpi buy"><small>Custo da compra</small><strong><?= rest_money($summary['compra_custo']) ?></strong></div><?php endif; ?><?php endif; ?>
     </div><?php endif; ?>
+    </div>
     <?php if ($truncated): ?><div class="rm-alert">Mostrando os primeiros <?= $limit ?> produtos. Os totais consideram todos. Use os filtros para reduzir a lista.</div><?php endif; ?>
     <div class="rm-toolbar">
-      <span id="rmCount"><?= count($rows) ?> produto(s)</span>
+      <span class="rm-tl"><button type="button" class="rm-totbtn" id="rmTotBtn" aria-expanded="false">📊 Ver totais</button><span id="rmCount"><?= number_format(count($rows), 0, ',', '.') ?> itens</span></span>
       <select id="rmSort" aria-label="Ordenar">
         <option value="nome">Nome (A–Z)</option>
         <option value="qtd_desc">Maior estoque</option>
@@ -387,6 +396,8 @@ finance_admin_start('Relatório de estoque', 'relatorio_estoque');
   if(openBtn) openBtn.addEventListener('click',function(){ app.classList.add('sheet-open'); });
   app.querySelectorAll('[data-rm-close]').forEach(function(b){ b.addEventListener('click',function(){ app.classList.remove('sheet-open'); }); });
 
+  var tb=document.getElementById('rmTotBtn');
+  if(tb) tb.addEventListener('click',function(){ var o=app.classList.toggle('totals-open'); tb.textContent=o?'📊 Ocultar':'📊 Ver totais'; tb.setAttribute('aria-expanded',o?'true':'false'); });
   var dataEl=document.getElementById('rmData'); if(!dataEl) return;
   var rows=[]; try{ rows=JSON.parse(dataEl.textContent)||[]; }catch(e){}
   var list=document.getElementById('rmList'), more=document.getElementById('rmMore'), sortSel=document.getElementById('rmSort');
@@ -475,13 +486,13 @@ finance_admin_start('Relatório de estoque', 'relatorio_estoque');
 .rest-cats-panel input{width:auto;margin:0}
 .rest-cats-tools{display:flex;gap:6px;justify-content:space-between;border-bottom:1px solid #e2e8f0;padding-bottom:6px;margin-bottom:6px}
 .rest-cats-tools input{flex:1;height:30px;min-height:30px;padding:2px 8px;font-size:12px}
-.rest-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px;margin-bottom:10px}
+.rest-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(118px,1fr));gap:8px;margin-bottom:10px}
 .rest-kpi.buy{border-color:#fdba74;background:#fff7ed}.rest-kpi.buy strong{color:#c2410c}
 .rest-table td.rest-buy{color:#c2410c;font-weight:900}
 .rest-table td.rest-low{color:#c2410c;font-weight:800}
-.rest-kpi{background:#fff;border:1px solid #dbe4f0;border-radius:14px;padding:8px 14px;display:flex;align-items:baseline;justify-content:space-between;gap:10px;flex-wrap:wrap;min-width:0}
-.rest-kpi small{color:#64748b;font-weight:800;font-size:12px}
-.rest-kpi strong{font-size:clamp(16px,1.5vw,20px);color:#0f172a;white-space:nowrap}
+.rest-kpi{background:#fff;border:1px solid #dbe4f0;border-radius:12px;padding:6px 10px;display:flex;flex-direction:column;gap:2px;min-width:0}
+.rest-kpi small{color:#64748b;font-weight:800;font-size:10.5px;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rest-kpi strong{font-size:15px;line-height:1.25;color:#0f172a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .rest-table td.rest-neg{color:#b91c1c;font-weight:800}
 .rest-table td.rest-zero{color:#94a3b8}
 .rest-note{font-size:11.5px;color:#64748b;margin:6px 0 0}
