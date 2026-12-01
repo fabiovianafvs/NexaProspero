@@ -51,7 +51,7 @@ foreach($items as &$i){
     else $i['situacao']='Parcial conciliado';
 }
 unset($i);
-require __DIR__.'/_chrome.php';admin_topbar('Conciliação de Compras','produtos');
+require __DIR__.'/_chrome.php';require_once __DIR__.'/_compras_ui.php';compras_ui_topbar('Conciliação de Compras','produtos');
 ?>
 <style>
 .c32-wrap{margin:16px auto;width:calc(100% - 32px);font:13px system-ui,sans-serif;color:#18365b}
@@ -64,7 +64,7 @@ require __DIR__.'/_chrome.php';admin_topbar('Conciliação de Compras','produtos
 .c32-links{display:flex;gap:14px;flex-wrap:wrap}.c32-links a{color:#1759b5}.c32-warning{color:#985600;font-weight:600}.c32-ok{color:#16713a;font-weight:600}.c32-muted{color:#62768c}
 @media print{nav,header,aside,.sidebar,.topbar,.c32-links{display:none!important}.c32-wrap{width:100%}.c32-table-wrap{max-height:none;overflow:visible}.c32-table{min-width:0;font-size:10px}}
 </style>
-<main class="c32-wrap">
+<main class="c32-wrap cmp">
 <h1>Conciliação do Pedido de Compra #<?=(int)$pedidoId?></h1>
 <p class="c32-links"><a href="compras_pedidos.php?pedido=<?=(int)$pedidoId?>">← Voltar ao pedido</a><a href="compras_pedido_receber.php?pedido=<?=(int)$pedidoId?>">Recebimentos administrativos</a><a href="compras_pedido_conciliar_xml.php?pedido=<?=(int)$pedidoId?>">Conferência e vínculo de NF-e</a><a href="#" onclick="window.print();return false">Imprimir conferência</a></p>
 <div class="c32-card"><strong>Fornecedor:</strong> <?=c32_h($pedido['fornecedor_nome'])?> · <strong>Situação:</strong> <?=c32_h($pedido['status'])?><p class="c32-muted">Conferência informativa: compara a quantidade solicitada, os recebimentos administrativos e as quantidades documentadas nas NF-e vinculadas. Não comprova entrada fiscal nem movimentação de estoque. Diferenças de unidades/embalagens exigem verificação manual.</p></div>

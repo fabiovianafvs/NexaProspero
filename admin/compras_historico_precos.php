@@ -42,12 +42,12 @@ try {
  $summary=array_values($summary);
  usort($summary,static fn($a,$b)=>strcmp($a['produto'],$b['produto']) ?: ($a['ultimo']<=>$b['ultimo']) ?: strcmp($a['fornecedor'],$b['fornecedor']));
 }catch(Throwable $e){error_log('[compras_historico_precos_3_8] '.$e->getMessage());$error='Não foi possível consultar o histórico. Verifique o log PHP e as permissões do módulo.';}
-require __DIR__.'/_chrome.php';admin_topbar('Histórico de Preços','compras');
+require __DIR__.'/_chrome.php';require_once __DIR__.'/_compras_ui.php';compras_ui_topbar('Histórico de Preços','compras');
 ?>
 <style>
 .ch38{width:calc(100% - 26px);margin:14px auto;color:#193b68;font:13px system-ui,sans-serif}.ch38 h1{font-size:23px;color:#10336d}.ch38 h2{font-size:17px}.ch38-card{background:white;border:1px solid #dbe5f3;border-radius:9px;padding:14px;margin:12px 0}.ch38-filter{display:flex;align-items:end;gap:12px;flex-wrap:wrap}.ch38 label{display:flex;flex-direction:column;gap:5px}.ch38 input{padding:8px;border:1px solid #bfcede;border-radius:6px;max-width:100%}.ch38 button{background:#1759b5;border:0;border-radius:6px;color:white;padding:9px 15px;cursor:pointer}.ch38 a{color:#1759b5}.ch38-scroll{max-height:60vh;overflow:auto;border:1px solid #dce6f2;border-radius:7px}.ch38 table{border-collapse:separate;border-spacing:0;width:100%;min-width:900px}.ch38 th,.ch38 td{border-bottom:1px solid #e5edf6;padding:9px 10px;white-space:nowrap}.ch38 th{position:sticky;top:0;background:#eaf2fc;color:#173d75;z-index:2;text-align:left}.ch38 .num{text-align:right;font-variant-numeric:tabular-nums}.ch38 .muted{color:#667b92}.ch38 .bad{color:#a3382c}.ch38 .good{color:#1b8150}.ch38 .note{padding:9px;background:#f3f7ff;border-radius:7px}@media print{.ch38-no-print,nav,aside,header,.sidebar,.topbar{display:none!important}.ch38-scroll{max-height:none;overflow:visible}.ch38{width:100%}}
 </style>
-<main class="ch38">
+<main class="ch38 cmp">
 <h1>Histórico e Comparativo de Preços</h1>
 
 <form class="ch38-card ch38-filter ch38-no-print" method="get">

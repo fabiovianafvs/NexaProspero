@@ -134,7 +134,7 @@ if ($ready) {
           ORDER BY l.id DESC LIMIT 200';
     $stmt=$pdo->prepare($sql);$stmt->execute($args);$lists=$stmt->fetchAll(PDO::FETCH_ASSOC);
 }
-admin_topbar('Listas de Compras','produtos');
+require_once __DIR__.'/_compras_ui.php';compras_ui_topbar('Listas de Compras','produtos');
 ?>
 <style>
 .cl-wrap{font-family:inherit;font-size:inherit;margin:18px auto;width:calc(100% - 32px);max-width:none;color:#1d355b}
@@ -147,9 +147,9 @@ admin_topbar('Listas de Compras','produtos');
 .cl-wrap td,.cl-wrap th{padding:10px;border-bottom:1px solid #e2e8f0}.cl-wrap a{color:#1254b5}
 .cl-actions{white-space:nowrap}
 </style>
-<div class="cl-wrap">
+<div class="cl-wrap cmp">
 <h1>Listas de Compras</h1>
-<p><a href="compras_assistente.php">← Assistente de Compras / Nova lista</a></p>
+<p><a href="compras_assistente.php">← Assistente de Compras / Nova lista</a><a href="#" onclick="window.print();return false">🖨 Imprimir</a></p>
 <?php if(!$ready):?>
 <div class="cl-box" role="alert">A estrutura do banco ainda não foi atualizada. Aplique a migration Compras 1.8 no Atualizador do Banco.</div>
 <?php else: ?>

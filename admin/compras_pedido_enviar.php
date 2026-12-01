@@ -89,10 +89,10 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
     }
 }
 require __DIR__.'/_chrome.php';
-admin_topbar('Enviar Pedido de Compra','produtos');
+require_once __DIR__.'/_compras_ui.php';compras_ui_topbar('Enviar Pedido de Compra','produtos');
 ?>
 <style>.cpe-wrap{width:min(680px,calc(100% - 32px));margin:20px auto;font-family:inherit;color:#19365a;font-size:13px}.cpe-card{background:#fff;border:1px solid #d8e3f1;border-radius:10px;padding:22px}.cpe-label{display:block;margin:14px 0 5px;font-weight:600}.cpe-input{padding:10px;border:1px solid #bfcfe3;border-radius:6px;width:100%;box-sizing:border-box}.cpe-btn{display:inline-block;background:#1758b6;border:0;color:#fff;border-radius:6px;padding:10px 15px;margin-top:16px;cursor:pointer;font:inherit}.cpe-alert{background:#eff5fc;border:1px solid #c1d7ef;padding:12px;border-radius:6px;margin-top:12px}.cpe-choices{display:flex;gap:14px;margin-top:8px}</style>
-<main class="cpe-wrap"><div class="cpe-card"><h1>Enviar Pedido de Compra #<?= $pedidoId ?></h1><p><b>Fornecedor:</b> <?=cpe_h($data['pedido']['fornecedor_nome'])?> · <b>Total:</b> R$ <?=number_format(compras_doc_total($data['itens']),2,',','.')?></p><p>O destino deve ser conferido antes do envio.</p>
+<main class="cpe-wrap cmp"><div class="cpe-card"><h1>Enviar Pedido de Compra #<?= $pedidoId ?></h1><p><b>Fornecedor:</b> <?=cpe_h($data['pedido']['fornecedor_nome'])?> · <b>Total:</b> R$ <?=number_format(compras_doc_total($data['itens']),2,',','.')?></p><p>O destino deve ser conferido antes do envio.</p>
 <?php if($msg!==''):?><div class="cpe-alert" role="status"><?=cpe_h($msg)?></div><?php endif;?>
 <form method="post"><input type="hidden" name="pedido" value="<?=$pedidoId?>"><input type="hidden" name="canal" value="<?=cpe_h($canal)?>"><input type="hidden" name="csrf" value="<?=cpe_h($csrf)?>">
 <label class="cpe-label" for="cpe-to"><?= $canal==='email'?'E-mail do fornecedor':'WhatsApp do fornecedor (DDD + número)' ?></label>

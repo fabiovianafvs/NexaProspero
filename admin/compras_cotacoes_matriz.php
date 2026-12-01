@@ -159,7 +159,8 @@ if($quote && $items){
 }
 $embedded=($_GET['embed']??'')==='1';
 require __DIR__.'/_chrome.php';
-if (!$embedded) admin_topbar('Comparativo de Cotações','produtos');
+require_once __DIR__.'/_compras_ui.php';
+if (!$embedded) compras_ui_topbar('Comparativo de Cotações','produtos'); else echo compras_ui_css();
 ?>
 <style>
 .cm-page{width:calc(100% - 24px);max-width:none;margin:12px auto;color:#18365b;font-size:13px}.cm-card{background:white;border:1px solid #dbe6f5;border-radius:9px;padding:14px;margin:12px 0}.cm-page h1{font-size:23px;color:#102f69}.cm-page h2{font-size:17px;color:#14366d}.cm-tabs{display:flex;gap:7px;flex-wrap:wrap}.cm-tab{border:1px solid #c4d4e8;background:#f2f6fc;padding:10px 14px;border-radius:7px;cursor:pointer;color:#153a77}.cm-tab[aria-selected=true]{background:#1557ba;color:white}.cm-pane[hidden]{display:none}.cm-grid{overflow:auto;max-height:68vh;border:1px solid #dce6f3;border-radius:8px;isolation:isolate}.cm-page table{width:100%;border-collapse:separate;border-spacing:0;font-size:12px}.cm-page th{position:sticky;top:0;background:#eaf2fc;color:#183f7b;z-index:3;white-space:nowrap}.cm-page th,.cm-page td{padding:8px 9px;border-bottom:1px solid #e2e8f0;vertical-align:middle}.cm-page input,.cm-page select{border:1px solid #bfcfe3;padding:7px;border-radius:5px;max-width:100%;box-sizing:border-box}.cm-page input[type=number]{width:110px}.cm-page button.cm-action{background:#1759b5;color:white;border:0;border-radius:6px;padding:9px 13px;cursor:pointer}.cm-page button:disabled{opacity:.5}.cm-row{display:flex;gap:12px;align-items:center;flex-wrap:wrap}.cm-muted{color:#667992}.cm-best{background:#e8f6ed}.cm-chosen{outline:2px solid #2b6cd2;outline-offset:-2px}.cm-price{white-space:nowrap;text-align:right}.cm-supplier{min-width:145px}.cm-page a{color:#1759b5}.cm-error{color:#a52c2c}
@@ -169,7 +170,7 @@ if (!$embedded) admin_topbar('Comparativo de Cotações','produtos');
 
 </style>
 <?php if($embedded):?><style>html,body{font-family:system-ui,-apple-system,Segoe UI,Roboto,Ubuntu,Cantarell,Noto Sans,sans-serif;margin:0}.cm-page{margin:0;width:100%}.cm-page>h1,.cm-page>p,.cm-tabs,.cm-page>div.cm-card:first-of-type{display:none!important}.cm-pane{margin-top:0!important}</style><?php endif;?>
-<div class="cm-page"><h1>Cotação de Compras — Comparativo</h1><p><a href="compras_cotacoes.php">← Cotações</a> · <a href="compras_listas.php">Listas de Compras</a></p>
+<div class="cm-page cmp"><h1>Cotação de Compras — Comparativo</h1><p><a href="compras_cotacoes.php">← Cotações</a> · <a href="compras_listas.php">Listas de Compras</a></p>
 <?php if(!$ready):?><div class="cm-card cm-error">Aplique a migration Compras 2.0 pelo Atualizador do Banco.</div>
 <?php elseif($error):?><div class="cm-card cm-error"><?=cm_h($error)?></div>
 <?php elseif(!$quote):?><div class="cm-card">Selecione uma cotação em <a href="compras_cotacoes.php">Cotações de Compras</a>.</div>

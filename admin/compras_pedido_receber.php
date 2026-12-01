@@ -70,11 +70,11 @@ try {
     $st->execute([$companyId,$pedidoId]);$history=$st->fetchAll(PDO::FETCH_ASSOC);
 } catch(Throwable $e) { error_log('[compras_recebimento][view] '.$e->getMessage()); http_response_code(500); exit('Não foi possível consultar os recebimentos. Confira se a migration 2.8 foi aplicada e consulte o log PHP.'); }
 require __DIR__.'/_chrome.php';
-admin_topbar('Recebimento de Compras','produtos');
+require_once __DIR__.'/_compras_ui.php';compras_ui_topbar('Recebimento de Compras','produtos');
 ?>
 <style>.cr-wrap{margin:16px auto;width:calc(100% - 32px);font:13px system-ui,sans-serif;color:#18365b}.cr-card{background:white;border:1px solid #dbe6f5;border-radius:9px;padding:16px;margin:12px 0}.cr-table-wrap{max-height:65vh;overflow:auto;border:1px solid #dbe6f5;border-radius:7px}.cr-table{border-collapse:separate;border-spacing:0;width:100%}.cr-table th,.cr-table td{padding:10px;border-bottom:1px solid #e0e8f2;text-align:left}.cr-table th{position:sticky;top:0;background:#eaf2fc;z-index:2}.cr-btn{background:#1759b5;color:white;border:0;border-radius:6px;padding:9px 12px;cursor:pointer}.cr-btn:disabled{opacity:.4;cursor:not-allowed}.cr-input{padding:8px;border:1px solid #c4d4e8;border-radius:6px;max-width:110px}.cr-link{color:#1759b5}.cr-alert{border-left:4px solid #b45309;padding:10px;background:#fffbeb}.cr-number{text-align:right!important;font-variant-numeric:tabular-nums}@media print{nav,aside,header,.sidebar,.topbar,.cr-no-print{display:none!important}.cr-wrap{width:100%}.cr-table-wrap{max-height:none;overflow:visible}}</style>
-<main class="cr-wrap"><h1>Recebimentos — Pedido de Compra #<?=(int)$pedidoId?></h1>
-<p class="cr-no-print"><a class="cr-link" href="compras_pedidos.php?pedido=<?=(int)$pedidoId?>">← Voltar ao Pedido de Compra</a></p>
+<main class="cr-wrap cmp"><h1>Recebimentos — Pedido de Compra #<?=(int)$pedidoId?></h1>
+<p class="cr-no-print"><a class="cr-link" href="compras_pedidos.php?pedido=<?=(int)$pedidoId?>">← Voltar ao Pedido de Compra</a> <a class="cr-link" href="#" onclick="window.print();return false">🖨 Imprimir</a></p>
 <p class="cr-no-print"><a class="cr-link" href="compras_pedido_conciliacao.php?pedido=<?=(int)$pedidoId?>">Conciliação: recebimentos × NF-e vinculadas →</a></p>
 <div class="cr-card"><strong>Fornecedor:</strong> <?=cr_h($pedido['fornecedor_nome'])?> · <strong>Situação do pedido:</strong> <?=cr_h($pedido['status'])?><p>Registro de recebimento <strong>administrativo</strong>. Não gera entrada de estoque, títulos financeiros ou documentos fiscais.</p></div>
 <?php if(isset($_GET['salvo'])): ?><div class="cr-card" role="status">Recebimento registrado com sucesso.</div><?php endif; ?>

@@ -106,14 +106,14 @@ try {
     }
 } catch (Throwable $e) { error_log('[compras_pedidos] '.$e->getMessage());$erro='Não foi possível consultar os pedidos. Verifique o log PHP.'; }
 require __DIR__.'/_chrome.php';
-admin_topbar('Pedidos de Compra','produtos');
+require_once __DIR__.'/_compras_ui.php';compras_ui_topbar('Pedidos de Compra','produtos');
 ?>
 <style>
 .cp-wrap{width:calc(100% - 32px);margin:16px auto;color:#19365a;font-size:13px;font-family:inherit}.cp-card{border:1px solid #d8e3f1;background:#fff;border-radius:9px;padding:16px;margin:12px 0}.cp-row{display:flex;flex-wrap:wrap;gap:10px;align-items:end}.cp-field{display:flex;flex-direction:column;gap:4px}.cp-field input,.cp-field select{padding:7px 9px;border:1px solid #becde1;border-radius:6px}.cp-send{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.cp-btn{display:inline-block;background:#1758b6;border:0;color:#fff;padding:9px 12px;border-radius:6px;text-decoration:none;cursor:pointer;font:inherit}.cp-link{color:#1758b6}.cp-scroll{max-height:68vh;overflow:auto;border:1px solid #dae4f0;border-radius:8px}.cp-table{width:100%;border-collapse:separate;border-spacing:0;font-size:12px}.cp-table th,.cp-table td{padding:9px;border-bottom:1px solid #e7edf5;text-align:left}.cp-table th{position:sticky;top:0;background:#ebf2fc;z-index:2}.cp-num{text-align:right!important;font-variant-numeric:tabular-nums}.cp-total{font-size:17px;text-align:right;font-weight:700}.cp-muted{color:#64748b}.cp-title{font-size:20px;margin:0 0 8px;color:#12376e}@media print{.cp-no-print,nav,aside,header,.sidebar,.topbar{display:none!important}.cp-wrap{width:100%;margin:0}.cp-card{border:0;padding:0}.cp-scroll{max-height:none;overflow:visible;border:0}.cp-table th{position:static}body{background:#fff!important}}
 </style>
-<main class="cp-wrap">
+<main class="cp-wrap cmp">
 <h1 class="cp-title">Pedidos de Compra<?= $pedido ? ' #'.(int)$pedido['id'] : '' ?></h1>
-<p class="cp-no-print"><a class="cp-link" href="compras_listas.php">← Listas de Compras</a> · <a class="cp-link" href="compras_pedidos.php">Consultar pedidos</a></p>
+<p class="cp-no-print"><a class="cp-link" href="compras_listas.php">← Listas de Compras</a> · <a class="cp-link" href="compras_pedidos.php">Consultar pedidos</a> <a class="cp-link" href="#" onclick="window.print();return false">🖨 Imprimir</a></p>
 <?php if($erro): ?><div class="cp-card" role="alert"><?=cp_h($erro)?></div><?php endif; ?>
 <?php if($approvalMessage): ?><div class="cp-card" role="alert"><?=cp_h($approvalMessage)?></div><?php endif; ?>
 <?php if(isset($_GET['aprovado']) && $_GET['aprovado']==='1'): ?><div class="cp-card" role="status">Pedido aprovado e registrado no histórico.</div><?php endif; ?>

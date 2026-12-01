@@ -214,7 +214,7 @@ try {
         } unset($r);
     }
 } catch(Throwable $e) { $error='Não foi possível concluir a consulta. Confirme a estrutura e permissões da base antes de utilizar este relatório.'; error_log('[compras_assistente] '.$e->getMessage()); }
-admin_topbar('Assistente de Compras', 'produtos');
+require_once __DIR__.'/_compras_ui.php';compras_ui_topbar('Assistente de Compras', 'produtos');
 ?>
 <style>
 .compras-wrap{margin:16px auto;width:calc(100% - 32px);max-width:none;min-width:0;box-sizing:border-box}.compras-wrap h1{color:#09245d;margin:0 0 5px;font-size:29px}.compras-wrap .muted{color:#60718c}.compras-filter{display:grid;grid-template-columns:repeat(2,minmax(145px,1fr)) 1.5fr 1.5fr minmax(100px,1fr) auto;gap:10px;align-items:end}.compras-filter label{font-size:12px;font-weight:700;color:#273d61}.compras-filter input,.compras-filter select{display:block;box-sizing:border-box;width:100%;border:1px solid #b8cbe6;border-radius:7px;padding:10px;background:white}.compras-filter button{background:#1557ba;color:#fff;border:0;border-radius:7px;padding:11px 18px;font-weight:800;cursor:pointer}.compras-note{margin:13px 0;padding:12px;border:1px solid #d9e3f4;background:#f3f7fd;border-radius:8px}.compras-data{overflow:auto;max-height:65vh}.compras-data table{border-collapse:collapse;width:100%;min-width:1050px;font-size:13px}.compras-data th{position:sticky;top:0;background:#e1edfd;color:#102f6f;white-space:nowrap;padding:11px 9px;text-align:left}.compras-data td{border-bottom:1px solid #e5edf7;padding:9px}.compras-data tbody tr:hover{background:#f6faff}.compras-data td.num{text-align:right;font-variant-numeric:tabular-nums}.compras-data .low{color:#ba1c1c;font-weight:700}.compras-wrap .metric{display:flex;gap:12px;margin:14px 0;flex-wrap:wrap}.compras-wrap .metric>div{background:white;border:1px solid #d9e3f4;border-radius:10px;padding:13px 18px;min-width:160px}.compras-wrap .metric strong{display:block;font-size:23px;color:#092b65}@media(max-width:1050px){.compras-filter{grid-template-columns:repeat(2,minmax(130px,1fr))}}
@@ -260,7 +260,7 @@ admin_topbar('Assistente de Compras', 'produtos');
 /* A largura cresce junto com o viewport CSS quando o zoom do navegador diminui. */
 @media(max-width:760px){.compras-wrap{margin:10px auto;width:calc(100% - 16px)}.compras-filter{grid-template-columns:repeat(2,minmax(0,1fr))}.compras-filter button{grid-column:1/-1}}
 </style>
-<div class="compras-wrap">
+<div class="compras-wrap cmp">
   <h1>Assistente de Compras</h1>
   <div class="card">
     <form class="compras-filter" method="get">

@@ -81,12 +81,12 @@ try {
  unset($r);$data=array_values($map);
  usort($data,static fn($a,$b)=>($b['score']??-1)<=>($a['score']??-1) ?: $b['avaliados']<=>$a['avaliados'] ?: strcmp($a['nome'],$b['nome']));
 }catch(Throwable $e){error_log('[compras_ranking_3_7] '.$e->getMessage());$error=$e->getMessage()==='Sessão expirada. Atualize a página.'||str_starts_with($e->getMessage(),'Pesos devem')||str_starts_with($e->getMessage(),'A soma')||str_starts_with($e->getMessage(),'Sem permissão')?$e->getMessage():'Não foi possível carregar o ranking. Confira a migration 3.7 e as fases anteriores.';}
-require __DIR__.'/_chrome.php';admin_topbar('Ranking de Fornecedores','compras');
+require __DIR__.'/_chrome.php';require_once __DIR__.'/_compras_ui.php';compras_ui_topbar('Ranking de Fornecedores','compras');
 ?>
 <style>
 .cr37{width:calc(100% - 26px);margin:15px auto;font:13px system-ui,sans-serif;color:#1a3a68}.cr37 h1{font-size:22px}.cr37-card{background:#fff;border:1px solid #dbe6f4;border-radius:9px;padding:15px;margin:10px 0}.cr37-fields{display:flex;align-items:end;flex-wrap:wrap;gap:12px}.cr37 label{display:grid;gap:4px}.cr37 input{border:1px solid #bfcee2;border-radius:6px;padding:9px}.cr37 input[type=number]{width:100px}.cr37 button{background:#1558b4;color:white;border:0;border-radius:7px;padding:10px 15px;cursor:pointer}.cr37 a{color:#1558b4}.cr37-scroll{overflow:auto;max-height:67vh}.cr37 table{border-collapse:separate;border-spacing:0;width:100%;min-width:1000px}.cr37 td,.cr37 th{padding:10px;border-bottom:1px solid #e3eaf3;text-align:left}.cr37 th{position:sticky;top:0;background:#e9f1fc;z-index:2}.cr37 td.num,.cr37 th.num{text-align:right;font-variant-numeric:tabular-nums}.cr37-muted{color:#64748b}.cr37-ok{color:#166534}.cr37-warn{color:#995d07}@media print{.cr37-no-print,nav,aside,header,.sidebar,.topbar{display:none!important}.cr37-scroll{max-height:none;overflow:visible}}
 </style>
-<main class="cr37">
+<main class="cr37 cmp">
 <h1>Ranking de Fornecedores</h1>
 <?php if($error):?><div class="cr37-card" role="alert"><?=cr37h($error)?></div><?php endif;?>
 <?php if($notice):?><div class="cr37-card cr37-ok"><?=cr37h($notice)?></div><?php endif;?>

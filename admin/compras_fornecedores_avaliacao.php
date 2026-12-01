@@ -73,12 +73,12 @@ try{
  usort($rows,static fn($a,$b)=>$b['pedidos']<=>$a['pedidos'] ?: strcmp($a['nome'],$b['nome']));
  foreach($rows as $r){$totals['pedidos']+=$r['pedidos'];$totals['valor']+=$r['valor'];$totals['atrasados']+=$r['atrasados'];$totals['divergentes']+=$r['divergentes'];}
 }catch(Throwable $e){error_log('[compras_fornecedores_avaliacao_3_6] '.$e->getMessage());$error='Não foi possível gerar a avaliação. Confira as migrations de recebimentos, NF-e e previsão de entrega e consulte o log PHP.';}
-require __DIR__.'/_chrome.php';admin_topbar('Avaliação de Fornecedores','compras');
+require __DIR__.'/_chrome.php';require_once __DIR__.'/_compras_ui.php';compras_ui_topbar('Avaliação de Fornecedores','compras');
 ?>
 <style>
 .c36{width:calc(100% - 28px);margin:14px auto;font:13px system-ui,sans-serif;color:#1b3c69}.c36 h1{font-size:22px;color:#10346d}.c36-card,.c36-kpi{background:white;border:1px solid #dce7f6;border-radius:9px;padding:15px;margin:10px 0}.c36-form{display:flex;align-items:end;gap:10px;flex-wrap:wrap}.c36-form label{display:flex;flex-direction:column;gap:4px}.c36 input{border:1px solid #c2d0e4;border-radius:6px;padding:8px;max-width:100%}.c36 button{border:0;background:#1759b5;color:white;padding:9px 14px;border-radius:6px;cursor:pointer}.c36-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px}.c36-kpi strong{display:block;font-size:23px;padding-top:5px}.c36-grid{overflow:auto;max-height:67vh;border:1px solid #dce7f6;border-radius:7px}.c36 table{width:100%;border-collapse:separate;border-spacing:0;min-width:1130px}.c36 th,.c36 td{padding:10px 9px;border-bottom:1px solid #e5ecf6;white-space:nowrap}.c36 th{background:#eaf2fb;color:#183b70;text-align:left;position:sticky;top:0;z-index:2}.c36 .right{text-align:right;font-variant-numeric:tabular-nums}.c36 .muted{color:#62738b}.c36 a{color:#1759b5}@media print{.c36-no-print,nav,aside,header,.sidebar,.topbar{display:none!important}.c36-grid{max-height:none;overflow:visible}.c36{width:100%}}
 </style>
-<main class="c36">
+<main class="c36 cmp">
 <h1>Avaliação de Fornecedores</h1>
 <form class="c36-card c36-form c36-no-print" method="get"><label>De<input type="date" name="de" value="<?=c36h($start)?>"></label><label>Até<input type="date" name="ate" value="<?=c36h($end)?>"></label><label>Fornecedor<input name="fornecedor" value="<?=c36h($q)?>" placeholder="Nome do fornecedor"></label><button type="submit">Pesquisar</button><a href="compras_fornecedores_avaliacao.php">Limpar</a><a href="compras_painel.php">Painel de Compras</a><a href="#" onclick="window.print();return false">Imprimir</a></form>
 <?php if($error):?><div class="c36-card" role="alert"><?=c36h($error)?></div><?php else:?>
