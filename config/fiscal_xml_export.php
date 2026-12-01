@@ -13,7 +13,33 @@ if (!function_exists('fiscal_xml_export_category_catalog')) {
       'nfe_cancelada' => ['label' => 'NF-e Canceladas', 'model' => '55', 'status' => 'CANCELADA'],
       'nfce_inutilizada' => ['label' => 'NFC-e Inutilizadas', 'model' => '65', 'status' => 'INUTILIZADA'],
       'nfe_inutilizada' => ['label' => 'NF-e Inutilizadas', 'model' => '55', 'status' => 'INUTILIZADA'],
+      'nfse' => ['label' => 'NFS-e', 'model' => 'NFSE', 'status' => 'AUTORIZADA'],
+      'nfse_cancelada' => ['label' => 'NFS-e Canceladas', 'model' => 'NFSE', 'status' => 'CANCELADA'],
     ];
+  }
+}
+
+if (!function_exists('fiscal_xml_export_doc_type')) {
+  /** Tipo do catálogo para um documento (modelo + situação). */
+  function fiscal_xml_export_doc_type(string $model, string $status): string {
+    if ($model === 'NFSE') return $status === 'CANCELADA' ? 'nfse_cancelada' : ($status === 'AUTORIZADA' ? 'nfse' : '');
+    if ($status === 'AUTORIZADA') return $model === '65' ? 'nfce' : 'nfe';
+    if ($status === 'CANCELADA') return $model === '65' ? 'nfce_cancelada' : 'nfe_cancelada';
+    return $model === '65' ? 'nfce_inutilizada' : 'nfe_inutilizada';
+  }
+}
+
+if (!function_exists('fiscal_xml_export_doc_names')) {
+  /** Pasta e nome-base do arquivo no ZIP: [pasta do modelo, nome-base]. NFS-e usa a chave de 50 dígitos. */
+  function fiscal_xml_export_doc_names(array $doc): array {
+    $model = (string)($doc['model'] ?? '');
+    $key = preg_replace('/\D+/', '', (string)($doc['access_key'] ?? '')) ?? '';
+    if ($model === 'NFSE') {
+      $base = in_array(strlen($key), [44, 50], true) ? $key : ('NFSe_dps_serie_' . fiscal_xml_export_safe_part((string)($doc['series'] ?? ''), '0') . '_numero_' . fiscal_xml_export_safe_part((string)($doc['number'] ?? ''), (string)($doc['id'] ?? '0')));
+      return ['NFSe', $base];
+    }
+    $base = strlen($key) === 44 ? $key : ('modelo_' . $model . '_serie_' . fiscal_xml_export_safe_part((string)($doc['series'] ?? ''), '0') . '_numero_' . fiscal_xml_export_safe_part((string)($doc['number'] ?? ''), (string)($doc['id'] ?? '0')));
+    return [$model === '65' ? 'NFCe' : 'NFe', $base];
   }
 }
 
@@ -41,7 +67,7 @@ if (!function_exists('fiscal_xml_export_series')) {
     fiscal_nfce_ensure_schema($pdo);
     $series = [];
     try {
-      $st = $pdo->prepare("SELECT series FROM fiscal_document_series WHERE company_id=? AND model IN ('55','65') AND COALESCE(series,'')<>'' UNION SELECT series FROM fiscal_documents WHERE company_id=? AND model IN ('55','65') AND COALESCE(series,'')<>'' ORDER BY series");
+      $st = $pdo->prepare("SELECT series FROM fiscal_document_series WHERE company_id=? AND model IN ('55','65') AND COALESCE(series,'')<>'' UNION SELECT series FROM fiscal_documents WHERE company_id=? AND model IN ('55','65','NFSE') AND COALESCE(series,'')<>'' ORDER BY series");
       $st->execute([$companyId, $companyId]);
       foreach (($st->fetchAll(PDO::FETCH_COLUMN) ?: []) as $value) {
         $value = trim((string)$value);
@@ -251,28 +277,27 @@ if (!function_exists('fiscal_xml_export_collect')) {
     foreach ($documents as $doc) {
       $model = (string)($doc['model'] ?? '');
       $status = strtoupper((string)($doc['status'] ?? ''));
-      $type = $status === 'AUTORIZADA' ? ($model === '65' ? 'nfce' : 'nfe') : ($status === 'CANCELADA' ? ($model === '65' ? 'nfce_cancelada' : 'nfe_cancelada') : ($model === '65' ? 'nfce_inutilizada' : 'nfe_inutilizada'));
+      $type = fiscal_xml_export_doc_type($model, $status);
       if (!in_array($type, $types, true)) continue;
 
-      $labelDir = $model === '65' ? 'NFCe' : 'NFe';
+      [$labelDir, $base] = fiscal_xml_export_doc_names($doc);
       $statusDir = $status === 'AUTORIZADA' ? 'Autorizadas' : ($status === 'CANCELADA' ? 'Canceladas' : 'Inutilizadas');
-      $key = preg_replace('/\D+/', '', (string)($doc['access_key'] ?? '')) ?? '';
-      $base = strlen($key) === 44 ? $key : ('modelo_' . $model . '_serie_' . fiscal_xml_export_safe_part((string)($doc['series'] ?? ''), '0') . '_numero_' . fiscal_xml_export_safe_part((string)($doc['number'] ?? ''), (string)$doc['id']));
+      $docSuffix = $model === 'NFSE' ? '-NFSe.xml' : '-procNFe.xml';
       $documentXml = fiscal_xml_export_document_xml($doc);
       $added = false;
 
       if ($status === 'CANCELADA') {
         $event = $cancelEvents[(int)$doc['id']] ?? [];
         $eventXml = trim((string)($event['response_xml'] ?? '')) ?: trim((string)($event['request_xml'] ?? ''));
-        $cancelledXml = fiscal_xml_export_try_cancelled_xml($documentXml, $eventXml);
+        $cancelledXml = $model === 'NFSE' ? '' : fiscal_xml_export_try_cancelled_xml($documentXml, $eventXml);
         if ($cancelledXml !== '') {
           $added = fiscal_xml_export_add_entry($entries, $labelDir . '/' . $statusDir . '/' . $base . '-procNFe-cancelada.xml', $cancelledXml) || $added;
         } else {
-          $added = fiscal_xml_export_add_entry($entries, $labelDir . '/' . $statusDir . '/' . $base . '-procNFe.xml', $documentXml) || $added;
+          $added = fiscal_xml_export_add_entry($entries, $labelDir . '/' . $statusDir . '/' . $base . $docSuffix, $documentXml) || $added;
           if ($eventXml !== '') $added = fiscal_xml_export_add_entry($entries, $labelDir . '/' . $statusDir . '/' . $base . '-evento-cancelamento.xml', $eventXml) || $added;
         }
       } else {
-        $suffix = $status === 'AUTORIZADA' ? '-procNFe.xml' : '-inutilizacao.xml';
+        $suffix = $status === 'AUTORIZADA' ? $docSuffix : '-inutilizacao.xml';
         $added = fiscal_xml_export_add_entry($entries, $labelDir . '/' . $statusDir . '/' . $base . $suffix, $documentXml) || $added;
       }
 
@@ -537,28 +562,27 @@ if (!function_exists('fiscal_xml_export_stream_to_zip')) {
       foreach ($documents as $doc) {
         $model = (string)($doc['model'] ?? '');
         $status = strtoupper((string)($doc['status'] ?? ''));
-        $type = $status === 'AUTORIZADA' ? ($model === '65' ? 'nfce' : 'nfe') : ($status === 'CANCELADA' ? ($model === '65' ? 'nfce_cancelada' : 'nfe_cancelada') : ($model === '65' ? 'nfce_inutilizada' : 'nfe_inutilizada'));
+        $type = fiscal_xml_export_doc_type($model,$status);
         if (!in_array($type,$types,true)) continue;
 
-        $labelDir = $model === '65' ? 'NFCe' : 'NFe';
+        [$labelDir, $base] = fiscal_xml_export_doc_names($doc);
         $statusDir = $status === 'AUTORIZADA' ? 'Autorizadas' : ($status === 'CANCELADA' ? 'Canceladas' : 'Inutilizadas');
-        $key = preg_replace('/\D+/', '', (string)($doc['access_key'] ?? '')) ?? '';
-        $base = strlen($key) === 44 ? $key : ('modelo_' . $model . '_serie_' . fiscal_xml_export_safe_part((string)($doc['series'] ?? ''), '0') . '_numero_' . fiscal_xml_export_safe_part((string)($doc['number'] ?? ''), (string)$doc['id']));
+        $docSuffix = $model === 'NFSE' ? '-NFSe.xml' : '-procNFe.xml';
         $documentXml = $readDocumentXml($doc);
         $added = false;
 
         if ($status === 'CANCELADA') {
           $event = $cancelEvents[(int)$doc['id']] ?? [];
           $eventXml = trim((string)($event['response_xml'] ?? '')) ?: trim((string)($event['request_xml'] ?? ''));
-          $cancelledXml = fiscal_xml_export_try_cancelled_xml($documentXml,$eventXml);
+          $cancelledXml = $model === 'NFSE' ? '' : fiscal_xml_export_try_cancelled_xml($documentXml,$eventXml);
           if ($cancelledXml !== '') {
             $added = $addXml($labelDir . '/' . $statusDir . '/' . $base . '-procNFe-cancelada.xml',$cancelledXml) || $added;
           } else {
-            $added = $addXml($labelDir . '/' . $statusDir . '/' . $base . '-procNFe.xml',$documentXml) || $added;
+            $added = $addXml($labelDir . '/' . $statusDir . '/' . $base . $docSuffix,$documentXml) || $added;
             if ($eventXml !== '') $added = $addXml($labelDir . '/' . $statusDir . '/' . $base . '-evento-cancelamento.xml',$eventXml) || $added;
           }
         } else {
-          $suffix = $status === 'AUTORIZADA' ? '-procNFe.xml' : '-inutilizacao.xml';
+          $suffix = $status === 'AUTORIZADA' ? $docSuffix : '-inutilizacao.xml';
           $added = $addXml($labelDir . '/' . $statusDir . '/' . $base . $suffix,$documentXml) || $added;
         }
 

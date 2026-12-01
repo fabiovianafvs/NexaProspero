@@ -56,7 +56,7 @@ if ($err !== '') echo '<div class="msg err">' . fiscal_h($err) . '</div>';
             <input type="checkbox" name="types[]" value="<?= fiscal_h($key) ?>" <?= in_array($key, (array)$options['types'], true) ? 'checked' : '' ?>>
             <span>
               <strong><?= fiscal_h($cfg['label']) ?></strong>
-              <small>Modelo <?= fiscal_h($cfg['model']) ?> • <?= fiscal_h($cfg['status'] === 'AUTORIZADA' ? 'Autorizadas' : ($cfg['status'] === 'CANCELADA' ? 'Canceladas' : 'Inutilizadas')) ?></small>
+              <small><?= $cfg['model'] === 'NFSE' ? 'Notas de serviço' : 'Modelo ' . fiscal_h($cfg['model']) ?> • <?= fiscal_h($cfg['status'] === 'AUTORIZADA' ? 'Autorizadas' : ($cfg['status'] === 'CANCELADA' ? 'Canceladas' : 'Inutilizadas')) ?></small>
             </span>
           </label>
         <?php endforeach; ?>
@@ -81,7 +81,7 @@ if ($err !== '') echo '<div class="msg err">' . fiscal_h($err) . '</div>';
 <div class="fiscal-grid">
   <div class="fiscal-card">
     <h2>Organização do ZIP</h2>
-    <p class="fiscal-muted">Os arquivos são separados em pastas de NF-e e NFC-e, divididas entre autorizadas, canceladas e inutilizadas.</p>
+    <p class="fiscal-muted">Os arquivos são separados em pastas de NF-e, NFC-e e NFS-e, divididas entre autorizadas, canceladas e inutilizadas.</p>
   </div>
   <div class="fiscal-card">
     <h2>Documentos cancelados</h2>
@@ -99,7 +99,7 @@ if ($err !== '') echo '<div class="msg err">' . fiscal_h($err) . '</div>';
 <style>
 .fiscal-export-options{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
 .fiscal-export-option{display:flex;gap:9px;align-items:center;border:1px solid #dbe4f0;border-radius:12px;background:#fff;padding:7px 10px;cursor:pointer;min-height:0}
-@media(min-width:1300px){.fiscal-export-options{grid-template-columns:repeat(6,minmax(0,1fr))}}
+@media(min-width:1100px){.fiscal-export-options{grid-template-columns:repeat(4,minmax(0,1fr))}}@media(min-width:1500px){.fiscal-export-options{grid-template-columns:repeat(8,minmax(0,1fr))}}
 .fiscal-export-option:hover{border-color:#60a5fa;background:#f8fbff}
 .fiscal-export-option input{width:19px!important;min-height:19px!important;margin-top:2px}
 .fiscal-export-option span{display:grid;gap:2px}.fiscal-export-option strong{color:var(--admin-primary);font-size:13px}.fiscal-export-option small{color:#64748b;line-height:1.3}

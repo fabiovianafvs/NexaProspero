@@ -64,7 +64,7 @@ if (!function_exists('nexa_pdf_qty')) {
   function nexa_pdf_qty($value): string { return rtrim(rtrim(number_format((float)$value, 4, ',', '.'), '0'), ','); }
 }
 if (!function_exists('nexa_pdf_doc_label')) {
-  function nexa_pdf_doc_label(string $model): string { return $model === '55' ? 'NF-e' : ($model === '65' ? 'NFC-e' : 'Documento'); }
+  function nexa_pdf_doc_label(string $model): string { return $model === '55' ? 'NF-e' : ($model === '65' ? 'NFC-e' : ($model === 'NFSE' ? 'NFS-e' : 'Documento')); }
 }
 if (!function_exists('nexa_pdf_company_line')) {
   function nexa_pdf_company_line(array $identity): string {
@@ -87,7 +87,7 @@ if (!function_exists('nexa_pdf_base')) {
     $pdf->companyLine = nexa_pdf_company_line((array)($data['identity'] ?? []));
     $pdf->periodLine = 'Período: ' . date('d/m/Y', strtotime((string)$data['ini'])) . ' a ' . date('d/m/Y', strtotime((string)$data['fim']));
     $model = (string)($data['model'] ?? '');
-    $pdf->seriesLine = 'Documento: ' . ($model === '55' ? 'NF-e' : ($model === '65' ? 'NFC-e' : 'NF-e e NFC-e')) . ' - Série: ' . ((string)($data['series'] ?? '') !== '' ? (string)$data['series'] : 'Todas');
+    $pdf->seriesLine = 'Documento: ' . ($model === '55' ? 'NF-e' : ($model === '65' ? 'NFC-e' : ($model === 'NFSE' ? 'NFS-e (notas de serviço)' : 'NF-e e NFC-e'))) . ' - Série: ' . ((string)($data['series'] ?? '') !== '' ? (string)$data['series'] : 'Todas');
     $pdf->setTitle(NexaFiscalPdf::enc($title));
     $pdf->setAuthor(NexaFiscalPdf::enc((string)(($data['identity']['name'] ?? 'Nexa Próspero'))));
     return $pdf;
@@ -157,6 +157,54 @@ if (!function_exists('fiscal_pdf_documents')) {
     $pdf->ln(2);
     $pdf->setFont('Helvetica', 'B', 8);
     $pdf->cell(0, 5, NexaFiscalPdf::enc('Autorizadas: R$ ' . nexa_pdf_money($authorizedTotal) . ' | Canceladas: R$ ' . nexa_pdf_money($cancelledTotal) . ' | Documentos: ' . count((array)($data['documents'] ?? []))), 0, 1, 'R');
+    return (string)$pdf->output('', 'S');
+  }
+}
+
+if (!function_exists('fiscal_pdf_nfse')) {
+  /** Relação de NFS-e do período (A4 deitado): tomador, cidade, situação, serviços, ISS e total. */
+  function fiscal_pdf_nfse(array $data): string {
+    $pdf = nexa_pdf_base($data, 'Relação de NFS-e (notas fiscais de serviço)', 'L');
+    $pdf->addPage();
+    $columns = [
+      ['label'=>'Data','w'=>18,'chars'=>10,'align'=>'C'],
+      ['label'=>'Nº NFS-e','w'=>20,'chars'=>15,'align'=>'R'],
+      ['label'=>'DPS série/nº','w'=>24,'chars'=>18,'align'=>'C'],
+      ['label'=>'Tomador','w'=>68,'chars'=>50],
+      ['label'=>'CPF/CNPJ','w'=>28,'chars'=>18],
+      ['label'=>'Cidade/UF','w'=>36,'chars'=>26],
+      ['label'=>'Situação','w'=>21,'chars'=>12,'align'=>'C'],
+      ['label'=>'Serviços','w'=>20,'chars'=>14,'align'=>'R'],
+      ['label'=>'ISS','w'=>17,'chars'=>12,'align'=>'R'],
+      ['label'=>'Retido','w'=>12,'chars'=>4,'align'=>'C'],
+      ['label'=>'Total','w'=>17,'chars'=>14,'align'=>'R'],
+    ];
+    nexa_pdf_table_header($pdf, $columns);
+    foreach ((array)($data['documents'] ?? []) as $doc) {
+      nexa_pdf_need_page($pdf, 5, $columns, 'L');
+      $date = (string)($doc['issue_datetime'] ?? $doc['created_at'] ?? '');
+      $city = trim((string)($doc['recipient_city'] ?? ''));
+      $uf = strtoupper(trim((string)($doc['recipient_uf'] ?? '')));
+      nexa_pdf_table_row($pdf, $columns, [
+        $date !== '' ? date('d/m/Y', strtotime($date)) : '',
+        ltrim((string)($doc['nfse_number'] ?? ''), '0'),
+        ltrim((string)($doc['series'] ?? ''), '0') . '/' . (string)($doc['number'] ?? ''),
+        (string)($doc['recipient_name'] ?? '') !== '' ? (string)$doc['recipient_name'] : 'TOMADOR NÃO IDENTIFICADO',
+        (string)($doc['recipient_document'] ?? ''),
+        trim($city . ($uf !== '' ? ($city !== '' ? '/' : '') . $uf : '')),
+        strtoupper((string)($doc['status'] ?? '')),
+        nexa_pdf_money($doc['total_products'] ?? 0),
+        nexa_pdf_money($doc['iss_value'] ?? 0),
+        !empty($doc['iss_withheld']) ? 'Sim' : 'Não',
+        nexa_pdf_money($doc['total_document'] ?? 0),
+      ]);
+    }
+    $t = (array)($data['totals'] ?? []);
+    $pdf->ln(2);
+    $pdf->setFont('Helvetica', 'B', 8);
+    $pdf->cell(0, 5, NexaFiscalPdf::enc('Autorizadas: ' . (int)($t['authorized'] ?? 0) . ' | Serviços: R$ ' . nexa_pdf_money($t['services'] ?? 0) . ' | ISS: R$ ' . nexa_pdf_money($t['iss'] ?? 0) . ' (retido pelo tomador: R$ ' . nexa_pdf_money($t['iss_withheld'] ?? 0) . ') | Total: R$ ' . nexa_pdf_money($t['total'] ?? 0)), 0, 1, 'R');
+    $pdf->cell(0, 5, NexaFiscalPdf::enc('Canceladas: ' . (int)($t['cancelled'] ?? 0) . ' | R$ ' . nexa_pdf_money($t['cancelled_total'] ?? 0) . ' (informativo)'), 0, 1, 'R');
+    if (!(array)($data['documents'] ?? [])) { $pdf->ln(4); $pdf->setFont('Helvetica', '', 9); $pdf->cell(0, 6, NexaFiscalPdf::enc('Nenhuma NFS-e autorizada ou cancelada no período.'), 0, 1, 'C'); }
     return (string)$pdf->output('', 'S');
   }
 }

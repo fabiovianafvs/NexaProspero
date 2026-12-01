@@ -1198,7 +1198,7 @@ if (!function_exists('accounting_write_artifact')) {
 
 if (!function_exists('accounting_model_label')) {
   function accounting_model_label(string $model): string {
-    return $model === '55' ? 'Somente NF-e' : ($model === '65' ? 'Somente NFC-e' : 'NF-e e NFC-e');
+    return $model === '55' ? 'Somente NF-e' : ($model === '65' ? 'Somente NFC-e' : ($model === 'NFSE' ? 'Somente NFS-e' : 'NF-e e NFC-e'));
   }
 }
 
@@ -1347,7 +1347,7 @@ if (!function_exists('accounting_reserve_closure')) {
     $ini=accounting_validate_date($ini);
     $fim=accounting_validate_date($fim);
     if ($ini>$fim) throw new RuntimeException('A data inicial não pode ser maior que a final.');
-    if (!in_array($model,['','55','65'],true)) throw new RuntimeException('Modelo fiscal inválido.');
+    if (!in_array($model,['','55','65','NFSE'],true)) throw new RuntimeException('Modelo fiscal inválido.');
     $st=$pdo->prepare("INSERT INTO accounting_closures (company_id,period_start,period_end,document_model,series,include_inventory,status,notes,generated_by_user_id,created_at,updated_at)"
       . " VALUES (?,?,?,?,?,?,'AGUARDANDO',?,?,NOW(),NOW())");
     $st->execute([$companyId,$ini,$fim,$model,trim($series),$includeInventory?1:0,trim($notes),$userId]);
@@ -1532,9 +1532,13 @@ if (!function_exists('accounting_generate_closure')) {
     $ini = accounting_validate_date($ini);
     $fim = accounting_validate_date($fim);
     if ($ini > $fim) throw new RuntimeException('A data inicial não pode ser maior que a data final.');
-    if (!in_array($model, ['', '55', '65'], true)) $model = '';
+    if (!in_array($model, ['', '55', '65', 'NFSE'], true)) $model = '';
     $series = trim($series);
     $includeInventory = !empty($options['include_inventory']);
+    // NFS-e (notas de serviço): ligado por padrão; "Somente NFS-e" gera só a parte das NFS-e.
+    $onlyNfse = $model === 'NFSE';
+    // Com "Somente NF-e"/"Somente NFC-e" as NFS-e ficam de fora.
+    $includeNfse = $onlyNfse || ($model === '' && (!array_key_exists('include_nfse', $options) || !empty($options['include_nfse'])));
     // XMLs das notas de entrada: ligado por padrão (a tela envia a opção marcada/desmarcada).
     $includeEntryXml = !array_key_exists('include_entry_xml', $options) || !empty($options['include_entry_xml']);
 
@@ -1558,7 +1562,7 @@ if (!function_exists('accounting_generate_closure')) {
 
     try {
       $periodKey = str_replace('-', '', $ini) . '_' . str_replace('-', '', $fim);
-      $docs = accounting_collect_documents($pdo,$companyId,$ini,$fim,$model,$series);
+      $docs = $onlyNfse ? [] : accounting_collect_documents($pdo,$companyId,$ini,$fim,$model,$series);
       $documentsCount = count($docs);
       $docsTotal = 0.0;
       foreach ($docs as $doc) {
@@ -1570,7 +1574,7 @@ if (!function_exists('accounting_generate_closure')) {
       $artifacts = [];
       $xmlFilesTotal = 0;
       accounting_closure_stage($pdo,$companyId,$closureId,'Separando documentos por modelo e série...');
-      $seriesGroups = accounting_closure_series_groups($pdo,$companyId,$ini,$fim,$model,$series);
+      $seriesGroups = $onlyNfse ? [] : accounting_closure_series_groups($pdo,$companyId,$ini,$fim,$model,$series);
       foreach ($seriesGroups as $group) {
         $groupModel=(string)$group['model'];
         $groupSeries=(string)$group['series'];
@@ -1600,6 +1604,28 @@ if (!function_exists('accounting_generate_closure')) {
         unset($xmlStats);
       }
 
+      // NFS-e (notas de serviço): relação em PDF e ZIP dos XMLs (autorizadas e canceladas).
+      $nfseData = null;
+      $nfseXmlFiles = 0;
+      if ($includeNfse) {
+        accounting_closure_stage($pdo,$companyId,$closureId,'Gerando relação e XMLs das NFS-e...');
+        $nfseData = fiscal_nfse_report_build($pdo,$companyId,$ini,$fim,$onlyNfse ? $series : '');
+        $nfseCount = count((array)$nfseData['documents']);
+        $documentsCount += $nfseCount;
+        $docsTotal += (float)($nfseData['totals']['total'] ?? 0);
+        if ($nfseCount > 0 || $onlyNfse) {
+          $artifacts[] = accounting_write_artifact($pdo,$closureId,$companyId,'REL_NFSE','Relação de NFS-e',
+            'RELACAO_NFSE_' . $periodKey . '.pdf',fiscal_pdf_nfse($nfseData),'application/pdf');
+          $nfsePath = accounting_closure_dir($companyId,$closureId) . '/XML_NFSE_' . $periodKey . '.zip';
+          $nfseStats = fiscal_xml_export_stream_to_zip($pdo,$companyId,['types'=>['nfse','nfse_cancelada'],'ini'=>$ini,'fim'=>$fim,'series'=>$onlyNfse ? $series : ''],$nfsePath,[
+            'empty_message'=>"Nenhum XML de NFS-e foi localizado.\r\nPeríodo: {$ini} a {$fim}\r\n",
+          ]);
+          $artifacts[] = accounting_register_file($pdo,$closureId,$companyId,'XML_NFSE','XMLs das NFS-e',$nfsePath,'application/zip');
+          $nfseXmlFiles = (int)($nfseStats['files'] ?? 0);
+          $xmlFilesTotal += $nfseXmlFiles;
+        }
+      }
+
       // XMLs das notas de entrada (fornecedores e entradas emitidas pela empresa) em um ZIP próprio.
       $entryXmlStats = null;
       if ($includeEntryXml) {
@@ -1620,6 +1646,8 @@ if (!function_exists('accounting_generate_closure')) {
         'model' => $model,
         'series' => $series,
       ];
+      // O SINTEGRA não tem notas de serviço: no "Somente NFS-e" ele não é gerado.
+      if (!$onlyNfse) {
       accounting_closure_stage($pdo,$companyId,$closureId,'Gerando SINTEGRA...');
       $sintegra = fiscal_sintegra_generate_content($pdo,$companyId,$ini,$fim,$sintegraOptions);
       $artifacts[] = accounting_write_artifact(
@@ -1632,6 +1660,7 @@ if (!function_exists('accounting_generate_closure')) {
         $sintegra,
         'text/plain; charset=ISO-8859-1'
       );
+      }
 
       $inventoryCount = 0;
       if ($includeInventory) {
@@ -1660,11 +1689,19 @@ if (!function_exists('accounting_generate_closure')) {
       $summary .= "Período: " . date('d/m/Y',strtotime($ini)) . ' a ' . date('d/m/Y',strtotime($fim)) . "\r\n";
       $summary .= "Filtro: " . accounting_model_label($model) . ' / Série ' . ($series !== '' ? $series : 'todas') . "\r\n";
       $summary .= "Relatórios e XMLs separados por modelo/série: " . count($seriesGroups) . " grupo(s)\r\n";
-      $summary .= "SINTEGRA único do período: sim\r\n";
+      $summary .= "SINTEGRA único do período: " . ($onlyNfse ? "não (somente NFS-e)" : "sim") . "\r\n";
       foreach ($seriesGroups as $group) $summary .= " - " . accounting_model_label((string)$group['model']) . ' / Série ' . ((string)$group['series'] !== '' ? (string)$group['series'] : 'sem série') . "\r\n";
       $summary .= "Documentos localizados: " . $documentsCount . "\r\n";
       $summary .= "Total dos documentos: R$ " . number_format($docsTotal,2,',','.') . "\r\n";
       $summary .= "Arquivos XML: {$xmlFilesTotal}\r\n";
+      if ($nfseData !== null) {
+        $nt = (array)$nfseData['totals'];
+        $summary .= "NFS-e: " . (int)$nt['authorized'] . " autorizada(s) - serviços R$ " . number_format((float)$nt['services'],2,',','.')
+          . " - ISS R$ " . number_format((float)$nt['iss'],2,',','.') . " (retido R$ " . number_format((float)$nt['iss_withheld'],2,',','.') . ")"
+          . " - total R$ " . number_format((float)$nt['total'],2,',','.') . "; " . (int)$nt['cancelled'] . " cancelada(s); {$nfseXmlFiles} XML(s)\r\n";
+      } else {
+        $summary .= "NFS-e: não incluídas\r\n";
+      }
       if ($entryXmlStats !== null) {
         $summary .= "XMLs das notas de entrada: " . (int)$entryXmlStats['files'] . " arquivo(s) de " . (int)$entryXmlStats['documents'] . " nota(s)";
         if ((int)$entryXmlStats['without_xml'] > 0) $summary .= " - " . (int)$entryXmlStats['without_xml'] . " lançada(s) sem XML (ver LEIA-ME.txt no ZIP)";

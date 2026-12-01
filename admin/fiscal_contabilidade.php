@@ -46,6 +46,7 @@ if ($_SERVER['REQUEST_METHOD']==='POST' && $err==='') {
       $options=[
         'include_inventory'=>isset($_POST['include_inventory']),
         'include_entry_xml'=>isset($_POST['include_entry_xml']),
+        'include_nfse'=>isset($_POST['include_nfse']),
         'inventory_date'=>(string)($_POST['inventory_date'] ?? inventory_month_end($fim)),
         'inventory_stock_filter'=>(string)($_POST['inventory_stock_filter'] ?? 'positivos'),
         'inventory_cost_method'=>(string)($_POST['inventory_cost_method'] ?? 'average'),
@@ -58,7 +59,7 @@ if ($_SERVER['REQUEST_METHOD']==='POST' && $err==='') {
       if (session_status() !== PHP_SESSION_ACTIVE) throw new RuntimeException('Sessão de usuário indisponível para gerar o fechamento.');
       if (!isset($_SESSION['nexa_accounting_queue']) || !is_array($_SESSION['nexa_accounting_queue'])) $_SESSION['nexa_accounting_queue']=[];
       $_SESSION['nexa_accounting_queue'][$id]=['company_id'=>$cid,'user_id'=>$uid,'ini'=>$ini,'fim'=>$fim,
-        'model'=>in_array($model,['55','65'],true)?$model:'',
+        'model'=>in_array($model,['55','65','NFSE'],true)?$model:'',
         'series'=>$series,'notes'=>$notes,'options'=>$options];
       header('Location: fiscal_contabilidade.php?processing=' . $id);
       exit;
@@ -147,6 +148,7 @@ $modelDefault=(string)($_POST['model'] ?? '');
 $seriesDefault=(string)($_POST['series'] ?? '');
 $includeInventoryDefault=isset($_POST['include_inventory']);
 $includeEntryXmlDefault=($_SERVER['REQUEST_METHOD'] ?? 'GET')==='POST' ? isset($_POST['include_entry_xml']) : true;
+$includeNfseDefault=($_SERVER['REQUEST_METHOD'] ?? 'GET')==='POST' ? isset($_POST['include_nfse']) : true;
 $inventoryDateDefault=(string)($_POST['inventory_date'] ?? inventory_month_end($fimDefault));
 $inventoryStockDefault=(string)($_POST['inventory_stock_filter'] ?? 'positivos');
 $inventoryCostDefault=(string)($_POST['inventory_cost_method'] ?? 'average');
@@ -194,11 +196,17 @@ if ($err!=='') echo '<div class="msg err">' . fiscal_h($err) . '</div>';
           <option value="" <?= $modelDefault===''?'selected':'' ?>>NF-e e NFC-e</option>
           <option value="65" <?= $modelDefault==='65'?'selected':'' ?>>Somente NFC-e</option>
           <option value="55" <?= $modelDefault==='55'?'selected':'' ?>>Somente NF-e</option>
+          <option value="NFSE" <?= $modelDefault==='NFSE'?'selected':'' ?>>Somente NFS-e</option>
         </select></div>
         <div><label>Série</label><select name="series"><option value="">Todas as séries</option>
           <?php foreach ($seriesRows as $serie): $serie=(string)$serie; ?><option value="<?= fiscal_h($serie) ?>" <?= $seriesDefault===$serie?'selected':'' ?>>Série <?= fiscal_h($serie) ?></option><?php endforeach; ?>
         </select></div>
         <div class="span-2"><label>Observações para o contador</label><textarea name="notes" placeholder="Ex.: fechamento mensal, documentos complementares, orientações..."><?= fiscal_h((string)($_POST['notes'] ?? '')) ?></textarea></div>
+
+        <div class="span-3 accounting-inventory-toggle">
+          <label class="accounting-checkline"><input type="checkbox" name="include_nfse" value="1" <?= $includeNfseDefault?'checked':'' ?>><span>Incluir as NFS-e (notas fiscais de serviço)</span></label>
+          <small>Marcado por padrão. Gera a "Relação de NFS-e" em PDF (tomador, cidade, ISS e totais) e um ZIP com os XMLs das NFS-e autorizadas e canceladas. Vale com "NF-e e NFC-e"; com "Somente NF-e" ou "Somente NFC-e" as NFS-e ficam de fora.</small>
+        </div>
 
         <div class="span-3 accounting-inventory-toggle">
           <label class="accounting-checkline"><input type="checkbox" name="include_entry_xml" value="1" <?= $includeEntryXmlDefault?'checked':'' ?>><span>Incluir os XMLs das notas de entrada</span></label>
@@ -249,6 +257,7 @@ if ($err!=='') echo '<div class="msg err">' . fiscal_h($err) . '</div>';
       <div><strong>CFOP por forma de pagamento</strong><span>PDF separado por modelo e série.</span></div>
       <div><strong>SINTEGRA</strong><span>Um único arquivo texto consolidando todos os documentos fiscais do período conforme os filtros do fechamento.</span></div>
       <div><strong>XMLs fiscais</strong><span>ZIP separado por modelo e série, incluindo os XMLs encontrados.</span></div>
+      <div><strong>Relação e XMLs das NFS-e</strong><span>PDF com as notas de serviço do período (tomador, cidade/UF, ISS e retenção) e ZIP com os XMLs das NFS-e.</span></div>
       <div><strong>XMLs das notas de entrada</strong><span>ZIP único do período: notas de fornecedores (pela data de entrada) e notas de entrada emitidas pela empresa. As lançadas sem XML aparecem no LEIA-ME.</span></div>
       <div><strong>Inventário opcional</strong><span>PDF e fotografia permanente do estoque somente quando marcado.</span></div>
     </div>

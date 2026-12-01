@@ -41,7 +41,16 @@ function frd_city_label(array $doc): string {
 }
 function frd_money($value): string { return number_format((float)$value, 2, ',', '.'); }
 function frd_qty($value): string { return rtrim(rtrim(number_format((float)$value, 4, ',', '.'), '0'), ','); }
-function frd_doc_label(string $model): string { return $model === '55' ? 'NF-e' : ($model === '65' ? 'NFC-e' : 'Documento'); }
+function frd_doc_label(string $model): string { return $model === '55' ? 'NF-e' : ($model === '65' ? 'NFC-e' : ($model === 'NFSE' ? 'NFS-e' : 'Documento')); }
+/** Nº mostrado: NFS-e usa o número da nota (sem zeros à esquerda) e, sem ele, o da DPS. */
+function frd_doc_number(array $doc): string {
+  if ((string)($doc['model'] ?? '') === 'NFSE') {
+    $n = ltrim(trim((string)($doc['nfse_number'] ?? '')), '0');
+    return $n !== '' ? $n : 'DPS ' . (string)($doc['number'] ?? '');
+  }
+  return (string)($doc['number'] ?? '');
+}
+function frd_doc_model_code(string $model): string { return $model === 'NFSE' ? 'Serviço' : $model; }
 function frd_status_message(array $doc): string {
   $status = strtoupper(trim((string)($doc['status'] ?? '')));
   $message = trim((string)($doc['sefaz_status_message'] ?? ''));
@@ -95,7 +104,8 @@ if ($ini > $fim) { $tmp = $ini; $ini = $fim; $fim = $tmp; }
 $report = strtolower((string)($_GET['relatorio'] ?? 'documentos'));
 if (!in_array($report, ['documentos','cfop','cfop_pagamento'], true)) $report = 'documentos';
 $model = (string)($_GET['tipo'] ?? '');
-if (!in_array($model, ['', '55', '65'], true)) $model = '';
+// '' = NF-e e NFC-e (padrão); NFSE = só NFS-e; TODOS = NF-e, NFC-e e NFS-e.
+if (!in_array($model, ['', '55', '65', 'NFSE', 'TODOS'], true)) $model = '';
 $series = trim((string)($_GET['serie'] ?? ''));
 $statusFilter = strtoupper(trim((string)($_GET['situacao'] ?? '')));
 if (!in_array($statusFilter, ['', 'AUTORIZADA', 'CANCELADA'], true)) $statusFilter = '';
@@ -108,12 +118,12 @@ if (!preg_match('/^[A-Z]{2}$/', $ufFilter)) $ufFilter = '';
 
 $seriesRows = [];
 try {
-  $stSeries = $pdo->prepare("SELECT DISTINCT series, model FROM fiscal_documents WHERE company_id=? AND direction='SAIDA' AND model IN ('55','65') AND COALESCE(series,'')<>'' ORDER BY CAST(series AS UNSIGNED), series, model");
+  $stSeries = $pdo->prepare("SELECT DISTINCT series, model FROM fiscal_documents WHERE company_id=? AND direction='SAIDA' AND model IN ('55','65','NFSE') AND COALESCE(series,'')<>'' ORDER BY CAST(series AS UNSIGNED), series, model");
   $stSeries->execute([$cid]);
   $seriesRows = $stSeries->fetchAll(PDO::FETCH_ASSOC) ?: [];
 } catch (Throwable $e) {}
 
-$where = ["fd.company_id=?", "fd.direction='SAIDA'", "fd.model IN ('55','65')", "COALESCE(fd.issue_datetime,fd.created_at)>=?", "COALESCE(fd.issue_datetime,fd.created_at)<?"];
+$where = ["fd.company_id=?", "fd.direction='SAIDA'", $model === 'TODOS' ? "fd.model IN ('55','65','NFSE')" : "fd.model IN ('55','65')", "COALESCE(fd.issue_datetime,fd.created_at)>=?", "COALESCE(fd.issue_datetime,fd.created_at)<?"];
 $params = [$cid, $ini . ' 00:00:00', date('Y-m-d 00:00:00', strtotime($fim . ' +1 day'))];
 if ($report === 'documentos') {
   if ($statusFilter !== '') { $where[] = "UPPER(COALESCE(fd.status,''))=?"; $params[] = $statusFilter; }
@@ -121,16 +131,19 @@ if ($report === 'documentos') {
 } else {
   $where[] = "UPPER(COALESCE(fd.status,''))='AUTORIZADA'";
 }
-if ($model !== '') { $where[] = 'fd.model=?'; $params[] = $model; }
+if ($model === 'NFSE') { $where[2] = "fd.model='NFSE'"; }
+elseif ($model === '55' || $model === '65') { $where[] = 'fd.model=?'; $params[] = $model; }
 if ($series !== '') { $where[] = 'COALESCE(fd.series,\'\')=?'; $params[] = $series; }
 
 $docs = [];
 $loadError = '';
 try {
+  $withNfse = in_array($model, ['NFSE','TODOS'], true) && (!function_exists('fiscal_table_exists') || fiscal_table_exists($pdo, 'fiscal_nfse_details'));
   $sql = "SELECT fd.*, dp.name AS recipient_name, dp.document AS recipient_document,
-    dp.city AS recipient_city, dp.city_ibge AS recipient_city_ibge, dp.state AS recipient_uf
+    dp.city AS recipient_city, dp.city_ibge AS recipient_city_ibge, dp.state AS recipient_uf" . ($withNfse ? ", nd.nfse_number" : "") . "
     FROM fiscal_documents fd
-    LEFT JOIN fiscal_document_participants dp ON dp.company_id=fd.company_id AND dp.id=(SELECT fp.id FROM fiscal_document_participants fp WHERE fp.company_id=fd.company_id AND fp.fiscal_document_id=fd.id AND UPPER(fp.role)='DESTINATARIO' ORDER BY fp.id DESC LIMIT 1)
+    LEFT JOIN fiscal_document_participants dp ON dp.company_id=fd.company_id AND dp.id=(SELECT fp.id FROM fiscal_document_participants fp WHERE fp.company_id=fd.company_id AND fp.fiscal_document_id=fd.id AND UPPER(fp.role) IN ('DESTINATARIO','TOMADOR') ORDER BY fp.id DESC LIMIT 1)"
+    . ($withNfse ? " LEFT JOIN fiscal_nfse_details nd ON nd.company_id=fd.company_id AND nd.fiscal_document_id=fd.id" : "") . "
     WHERE " . implode(' AND ', $where) . " ORDER BY COALESCE(fd.issue_datetime,fd.created_at), fd.model, CAST(fd.series AS UNSIGNED), fd.number, fd.id";
   $st = $pdo->prepare($sql); $st->execute($params);
   $docs = $st->fetchAll(PDO::FETCH_ASSOC) ?: [];
@@ -168,7 +181,7 @@ if ($destFilter !== '' || $ufFilter !== '') {
 }
 $ufRows = [];
 try {
-  $stUf = $pdo->prepare("SELECT DISTINCT UPPER(state) uf FROM fiscal_document_participants WHERE company_id=? AND UPPER(role)='DESTINATARIO' AND COALESCE(state,'')<>'' ORDER BY 1");
+  $stUf = $pdo->prepare("SELECT DISTINCT UPPER(state) uf FROM fiscal_document_participants WHERE company_id=? AND UPPER(role) IN ('DESTINATARIO','TOMADOR') AND COALESCE(state,'')<>'' ORDER BY 1");
   $stUf->execute([$cid]);
   $ufRows = array_values(array_filter(array_map(static fn($r) => (string)$r['uf'], $stUf->fetchAll(PDO::FETCH_ASSOC) ?: []), static fn($v) => preg_match('/^[A-Z]{2}$/', $v)));
 } catch (Throwable $e) {}
@@ -208,7 +221,7 @@ foreach ($docs as $doc) {
   $groups = [];
   $simple = [];
   foreach (($itemsByDoc[$docId] ?? []) as $item) {
-    $cfop = preg_replace('/\D+/', '', (string)($item['cfop'] ?? '')) ?: 'SEM CFOP';
+    $cfop = (string)($doc['model'] ?? '') === 'NFSE' ? 'SERVIÇO (NFS-e)' : (preg_replace('/\D+/', '', (string)($item['cfop'] ?? '')) ?: 'SEM CFOP');
     $lineTotal = max(0.0, round((float)($item['total_value'] ?? 0) + (float)($item['freight_value'] ?? 0) + (float)($item['insurance_value'] ?? 0) + (float)($item['other_value'] ?? 0) - (float)($item['discount_value'] ?? 0), 2));
     $icms = null; $stTax = null; $stRate = 0.0; $stAmount = 0.0; $stBase = 0.0;
     foreach (($taxesByItem[(int)$item['id']] ?? []) as $tx) {
@@ -312,7 +325,7 @@ if ($companyName === '') {
 $cnpj = fiscal_digits((string)($cfg['company_cnpj'] ?? $cfg['cnpj'] ?? ''));
 $ie = (string)($cfg['state_registration'] ?? $cfg['ie'] ?? '');
 $periodLabel = date('d/m/Y', strtotime($ini)) . ' - ' . date('d/m/Y', strtotime($fim));
-$typeLabel = $model === '55' ? 'NF-e' : ($model === '65' ? 'NFC-e' : 'NF-e e NFC-e');
+$typeLabel = $model === '55' ? 'NF-e' : ($model === '65' ? 'NFC-e' : ($model === 'NFSE' ? 'NFS-e' : ($model === 'TODOS' ? 'NF-e, NFC-e e NFS-e' : 'NF-e e NFC-e')));
 
 $GLOBALS['ADMIN_LAYOUT_WIDE'] = true; // tela larga: filtros numa linha e mais documentos visíveis
 fiscal_admin_start('Relatórios de Documentos Fiscais', 'fiscal_relatorios_documentos');
@@ -338,10 +351,12 @@ if ($loadError !== '') echo '<div class="msg err">' . fiscal_h($loadError) . '</
       <option value="" <?= $model===''?'selected':'' ?>>NF-e e NFC-e</option>
       <option value="65" <?= $model==='65'?'selected':'' ?>>NFC-e</option>
       <option value="55" <?= $model==='55'?'selected':'' ?>>NF-e</option>
+      <option value="NFSE" <?= $model==='NFSE'?'selected':'' ?>>NFS-e (serviços)</option>
+      <option value="TODOS" <?= $model==='TODOS'?'selected':'' ?>>NF-e, NFC-e e NFS-e</option>
     </select></div>
     <div><label>Série</label><select name="serie"><option value="">Todas as séries</option>
       <?php $seenSeries=[]; foreach ($seriesRows as $sr): $sv=(string)($sr['series'] ?? ''); if ($sv==='' || isset($seenSeries[$sv])) continue; $seenSeries[$sv]=true; ?>
-        <option value="<?= fiscal_h($sv) ?>" <?= $series===$sv?'selected':'' ?>>Série <?= fiscal_h($sv) ?></option>
+        <option value="<?= fiscal_h($sv) ?>" <?= $series===$sv?'selected':'' ?>>Série <?= fiscal_h($sv) ?><?= (string)($sr['model'] ?? '')==='NFSE' ? ' (NFS-e)' : '' ?></option>
       <?php endforeach; ?>
     </select></div>
     <div><label>Situação</label><select name="situacao">
@@ -377,7 +392,7 @@ if ($loadError !== '') echo '<div class="msg err">' . fiscal_h($loadError) . '</
       <?php foreach ($docs as $doc): $isCanceled=strtoupper((string)($doc['status'] ?? ''))==='CANCELADA'; ?><tr class="<?= $isCanceled?'frd-canceled-row':'' ?>">
         <td><?= date('d/m/Y H:i:s', strtotime((string)($doc['issue_datetime'] ?? $doc['created_at']))) ?></td>
         <td><strong><?= fiscal_h(frd_doc_label((string)$doc['model'])) ?></strong></td>
-        <td><?= fiscal_h((string)($doc['number'] ?? '')) ?></td><td><?= fiscal_h((string)$doc['model']) ?></td><td><?= fiscal_h((string)($doc['series'] ?? '')) ?></td>
+        <td><?= fiscal_h(frd_doc_number($doc)) ?></td><td><?= fiscal_h(frd_doc_model_code((string)$doc['model'])) ?></td><td><?= fiscal_h((string)($doc['series'] ?? '')) ?></td>
         <td><?= fiscal_h(trim((string)($doc['recipient_name'] ?? '')) ?: 'CONSUMIDOR FINAL') ?></td>
         <td class="frd-city<?= in_array($doc['destino'], ['FORA_MUNICIPIO','FORA_ESTADO'], true) ? ' out' : '' ?>"><?= fiscal_h(frd_city_label($doc)) ?></td>
         <td><?= fiscal_h(frd_status_message($doc)) ?></td><td class="num">R$ <?= frd_money($doc['total_document'] ?? 0) ?></td>
@@ -392,7 +407,7 @@ if ($loadError !== '') echo '<div class="msg err">' . fiscal_h($loadError) . '</
       <?php if (!$docs): ?><tr><td colspan="9" class="empty">Nenhum documento autorizado encontrado.</td></tr><?php endif; ?>
       <?php foreach ($docs as $doc): ?><tr class="doc-row">
         <td><?= date('d/m/Y H:i:s', strtotime((string)($doc['issue_datetime'] ?? $doc['created_at']))) ?></td><td><strong><?= fiscal_h(frd_doc_label((string)$doc['model'])) ?></strong></td>
-        <td><?= fiscal_h((string)($doc['number'] ?? '')) ?></td><td><?= fiscal_h((string)$doc['model']) ?></td><td><?= fiscal_h((string)($doc['series'] ?? '')) ?></td>
+        <td><?= fiscal_h(frd_doc_number($doc)) ?></td><td><?= fiscal_h(frd_doc_model_code((string)$doc['model'])) ?></td><td><?= fiscal_h((string)($doc['series'] ?? '')) ?></td>
         <td><?= fiscal_h(trim((string)($doc['recipient_name'] ?? '')) ?: 'CONSUMIDOR FINAL') ?></td><td class="frd-city<?= in_array($doc['destino'], ['FORA_MUNICIPIO','FORA_ESTADO'], true) ? ' out' : '' ?>"><?= fiscal_h(frd_city_label($doc)) ?></td><td><?= fiscal_h(frd_status_message($doc)) ?></td><td class="num"><?= frd_money($doc['total_document'] ?? 0) ?></td>
       </tr>
       <?php foreach (($docCfopSimple[(int)$doc['id']] ?? []) as $cfop => $value): ?><tr class="cfop-row"><td></td><td colspan="2"><strong>CFOP: <?= fiscal_h($cfop) ?></strong></td><td colspan="5">TOTAL:</td><td class="num"><strong><?= frd_money($value) ?></strong></td></tr><?php endforeach; ?>

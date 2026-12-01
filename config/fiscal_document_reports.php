@@ -249,3 +249,60 @@ if (!function_exists('fiscal_doc_report_build')) {
     ];
   }
 }
+
+if (!function_exists('fiscal_nfse_report_build')) {
+  /**
+   * NFS-e (modelo NFSE em fiscal_documents) autorizadas e canceladas no período, com o tomador,
+   * o número da NFS-e e o ISS. Usado no fechamento contábil (PDF "Relação de NFS-e").
+   */
+  function fiscal_nfse_report_build(PDO $pdo, int $companyId, string $ini, string $fim, string $series = ''): array {
+    fiscal_nfce_ensure_schema($pdo);
+    $series = trim($series);
+    $hasDetails = function_exists('fiscal_table_exists') ? fiscal_table_exists($pdo, 'fiscal_nfse_details') : true;
+    $where = [
+      'fd.company_id=?',
+      "fd.direction='SAIDA'",
+      "fd.model='NFSE'",
+      "COALESCE(fd.issue_datetime,fd.created_at)>=?",
+      "COALESCE(fd.issue_datetime,fd.created_at)<?",
+      "UPPER(COALESCE(fd.status,'')) IN ('AUTORIZADA','CANCELADA')",
+    ];
+    $params = [$companyId, $ini . ' 00:00:00', date('Y-m-d 00:00:00', strtotime($fim . ' +1 day'))];
+    if ($series !== '') { $where[] = "COALESCE(fd.series,'')=?"; $params[] = $series; }
+    $sql = "SELECT fd.id,fd.issue_datetime,fd.created_at,fd.model,fd.series,fd.number,fd.status,fd.total_products,fd.total_discount,fd.total_iss,fd.total_document,
+      tp.name AS recipient_name, tp.document AS recipient_document, tp.city AS recipient_city, tp.state AS recipient_uf"
+      . ($hasDetails ? ", nd.nfse_number, nd.iss_amount, nd.iss_withheld" : ", NULL AS nfse_number, NULL AS iss_amount, 0 AS iss_withheld") . "
+      FROM fiscal_documents fd
+      LEFT JOIN fiscal_document_participants tp ON tp.company_id=fd.company_id AND tp.id=(SELECT fp.id FROM fiscal_document_participants fp WHERE fp.company_id=fd.company_id AND fp.fiscal_document_id=fd.id AND UPPER(fp.role) IN ('TOMADOR','DESTINATARIO') ORDER BY fp.id DESC LIMIT 1)"
+      . ($hasDetails ? " LEFT JOIN fiscal_nfse_details nd ON nd.company_id=fd.company_id AND nd.fiscal_document_id=fd.id" : '') . "
+      WHERE " . implode(' AND ', $where) . " ORDER BY COALESCE(fd.issue_datetime,fd.created_at),fd.series,fd.number,fd.id";
+    $st = $pdo->prepare($sql);
+    $st->execute($params);
+    $docs = $st->fetchAll(PDO::FETCH_ASSOC) ?: [];
+    $totals = ['count' => count($docs), 'authorized' => 0, 'services' => 0.0, 'iss' => 0.0, 'iss_withheld' => 0.0, 'total' => 0.0, 'cancelled' => 0, 'cancelled_total' => 0.0];
+    foreach ($docs as &$d) {
+      $iss = $d['iss_amount'] !== null && $d['iss_amount'] !== '' ? (float)$d['iss_amount'] : (float)($d['total_iss'] ?? 0);
+      $d['iss_value'] = $iss;
+      if (strtoupper((string)$d['status']) === 'CANCELADA') {
+        $totals['cancelled']++;
+        $totals['cancelled_total'] += (float)$d['total_document'];
+        continue;
+      }
+      $totals['authorized']++;
+      $totals['services'] += (float)($d['total_products'] ?? 0);
+      $totals['iss'] += $iss;
+      if (!empty($d['iss_withheld'])) $totals['iss_withheld'] += $iss;
+      $totals['total'] += (float)($d['total_document'] ?? 0);
+    }
+    unset($d);
+    return [
+      'identity' => fiscal_doc_report_identity($pdo, $companyId),
+      'ini' => $ini,
+      'fim' => $fim,
+      'model' => 'NFSE',
+      'series' => $series,
+      'documents' => $docs,
+      'totals' => $totals,
+    ];
+  }
+}
