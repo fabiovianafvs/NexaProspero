@@ -196,7 +196,7 @@ if (!function_exists('nexa_customer_pdf_header_modern')) {
 }
 if (!function_exists('nexa_customer_pdf_section_title')) {
   function nexa_customer_pdf_section_title($pdf,string $title,float $font,float $margin,float $contentWidth,string $model): void {
-    $blue=[11,31,91];$line=[203,213,225];$pdf->SetTextColor(...$blue);$pdf->SetFont('Arial','B',$model==='72mm'?8:$font);$pdf->Cell($contentWidth,$model==='72mm'?4:5,nexa_customer_pdf_text(strtoupper($title)),0,1,'L');$y=$pdf->GetY();$pdf->SetDrawColor(...$line);$pdf->Line($margin,$y,$margin+$contentWidth,$y);$pdf->Ln($model==='72mm'?1.0:1.3);
+    $blue=[11,31,91];$line=[203,213,225];$pdf->SetTextColor(...$blue);$pdf->SetFont('Arial','B',$model==='72mm'?8:$font);$pdf->Cell($contentWidth,$model==='72mm'?4:5,nexa_customer_pdf_text(mb_strtoupper($title,'UTF-8')),0,1,'L');$y=$pdf->GetY();$pdf->SetDrawColor(...$line);$pdf->Line($margin,$y,$margin+$contentWidth,$y);$pdf->Ln($model==='72mm'?1.0:1.3);
   }
 }
 if (!function_exists('nexa_customer_pdf_fields_grid')) {
@@ -327,6 +327,31 @@ if (!function_exists('nexa_customer_pdf_os_damage_section')) {
     $pdf->SetTextColor(100,116,139);$pdf->SetFont('Arial','',$model==='72mm'?6.0:$font-1.1);$pdf->MultiCell($cw,$model==='72mm'?2.8:3.4,nexa_customer_pdf_text('Fotos de avarias são evidências temporárias e podem ser removidas automaticamente 48 horas após a conclusão da O.S.'),0,'L');
   }
 }
+if (!function_exists('nexa_customer_pdf_column_block')) {
+  /**
+   * Bloco com título e campos (dois por linha) dentro de uma coluna da folha (x, largura).
+   * Devolve a altura final (Y). Usado na O.S. A4 inteira: cliente à esquerda e dados da atividade à direita.
+   */
+  function nexa_customer_pdf_column_block($pdf,string $title,array $fields,float $font,float $x,float $w,float $top): float {
+    $blue=[11,31,91];$line=[203,213,225];$text=[17,24,39];$label=[82,97,115];
+    $pdf->SetXY($x,$top);$pdf->SetTextColor(...$blue);$pdf->SetFont('Arial','B',$font);$pdf->Cell($w,5,nexa_customer_pdf_text(mb_strtoupper($title,'UTF-8')),0,1,'L');
+    $y=$pdf->GetY();$pdf->SetDrawColor(...$line);$pdf->Line($x,$y,$x+$w,$y);$y+=1.3;
+    $clean=[];foreach($fields as $f){$lab=trim((string)($f[0]??''));$val=trim((string)($f[1]??''));if($val!=='')$clean[]=[$lab,$val,!empty($f[2])];}
+    $gap=4.0;$colW=($w-$gap)/2;$lineH=3.8;
+    $draw=static function(float $cx,float $cy,float $cw,string $lab,string $val) use($pdf,$font,$lineH,$text,$label): float {
+      $pdf->SetXY($cx,$cy);$pdf->SetTextColor(...$label);$pdf->SetFont('Arial','B',$font-.9);$pdf->Cell($cw,3,nexa_customer_pdf_text($lab),0,1,'L');
+      $pdf->SetX($cx);$pdf->SetTextColor(...$text);$pdf->SetFont('Arial','',$font-.3);$pdf->MultiCell($cw,$lineH,nexa_customer_pdf_text($val),0,'L');return $pdf->GetY();
+    };
+    $i=0;$n=count($clean);
+    while($i<$n){
+      if($clean[$i][2]){$y=$draw($x,$y,$w,$clean[$i][0],$clean[$i][1])+1.4;$i++;continue;} // campo de linha inteira (endereço)
+      $b1=$draw($x,$y,$colW,$clean[$i][0],$clean[$i][1]);$b2=$y;
+      if($i+1<$n&&!$clean[$i+1][2]){$b2=$draw($x+$colW+$gap,$y,$colW,$clean[$i+1][0],$clean[$i+1][1]);$i+=2;}else{$i++;}
+      $y=max($b1,$b2)+1.4;
+    }
+    return $y;
+  }
+}
 if (!function_exists('nexa_os_document_pdf_build')) {
   function nexa_os_document_pdf_build(array $data,string $model='a4_half',string $content='completa',string $paper='a4',string $profile='padrao'): array {
     $o=(array)$data['order'];$items=(array)$data['items'];$payments=(array)$data['payments'];$fields=(array)$data['fields'];$optionLabels=(array)($data['option_labels']??[]);$settings=(array)$data['settings'];$damages=(function_exists('os_vehicle_damage_enabled') && os_vehicle_damage_enabled($settings))?(array)$data['damages']:[];$company=(array)$data['company'];
@@ -341,9 +366,21 @@ if (!function_exists('nexa_os_document_pdf_build')) {
     $model=strtolower($model);if(!in_array($model,['72mm','a4_half','a4_full','a4_landscape_dual'],true))$model='a4_half';if($model==='a4_landscape_dual')return nexa_os_document_pdf_build_dual($data,$content,$paper,$profile);$estimated=260+count($items)*12+count($fields)*7+count($damages)*8+count($payments)*6;[$pdf,$font,$cw,$margin]=nexa_customer_pdf_new($model,$estimated);
     $number=str_pad((string)(int)($o['os_number']??0),6,'0',STR_PAD_LEFT);nexa_customer_pdf_header_modern($pdf,$company,'O.S. #'.$number,nexa_customer_pdf_date($o['opened_at']??'',true),trim((string)($o['status_name']??'')),$font,$cw,$margin,$model);
 
+    $isFull=$model==='a4_full';
+    $fieldRows=[];foreach($fields as $f){$value=nexa_customer_pdf_os_field_value($f,$optionLabels);if(trim($value)!=='')$fieldRows[]=[(string)($f['label']??''),$value];}
+    if($isFull){
+      // A4 inteira: do meio para a esquerda o cliente; do meio para a direita os dados específicos da atividade.
+      $person=(array)($data['person']??[]);
+      $addr=trim(implode(', ',array_filter([trim((string)($person['address']??'').' '.(string)($person['number']??'')),trim((string)($person['complement']??'')),trim((string)($person['district']??'')),trim((string)($person['city']??'')).(trim((string)($person['state']??''))!==''?'/'.trim((string)$person['state']):'')],static fn($v)=>trim((string)$v)!=='')));
+      $custRows=[['Cliente / cadastro',trim((string)($o['person_name_snapshot']??''))?:'Consumidor final'],['CPF/CNPJ',(string)($o['person_document_snapshot']??'')],['Contato',trim((string)($o['contact_name']??''))?:trim((string)($o['person_name_snapshot']??''))],['Telefone / WhatsApp',trim((string)($o['contact_phone']??''))?:trim((string)($o['person_phone_snapshot']??''))],['Endereço',$addr,true],['E-mail',trim((string)($person['email']??''))],['Previsão',!empty($o['expected_at'])?nexa_customer_pdf_date($o['expected_at'],true):'']];
+      $top=$pdf->GetY();
+      if($fieldRows){$gap=6.0;$half=($cw-$gap)/2;$b1=nexa_customer_pdf_column_block($pdf,'Cliente e contato',$custRows,$font,$margin,$half,$top);$b2=nexa_customer_pdf_column_block($pdf,'Dados específicos da atividade',$fieldRows,$font,$margin+$half+$gap,$half,$top);$pdf->SetY(max($b1,$b2));}
+      else{$pdf->SetY(nexa_customer_pdf_column_block($pdf,'Cliente e contato',$custRows,$font,$margin,$cw,$top));}
+    }else{
     nexa_customer_pdf_section_title($pdf,'Cliente e contato',$font,$margin,$cw,$model);nexa_customer_pdf_fields_grid($pdf,[['Cliente / cadastro',trim((string)($o['person_name_snapshot']??''))?:'Consumidor final'],['CPF/CNPJ',(string)($o['person_document_snapshot']??'')],['Contato',trim((string)($o['contact_name']??''))?:trim((string)($o['person_name_snapshot']??''))],['Telefone / WhatsApp',trim((string)($o['contact_phone']??''))?:trim((string)($o['person_phone_snapshot']??''))],['Previsão',!empty($o['expected_at'])?nexa_customer_pdf_date($o['expected_at'],true):'']],$font,$margin,$cw,$model);
+    }
     if(trim((string)($o['reported_problem']??''))!==''){$pdf->Ln($model==='72mm'?1:2);nexa_customer_pdf_section_title($pdf,'Solicitação',$font,$margin,$cw,$model);$pdf->SetTextColor(17,24,39);$pdf->SetFont('Arial','',$model==='72mm'?7:$font);$pdf->MultiCell($cw,$model==='72mm'?3.2:4.2,nexa_customer_pdf_text((string)$o['reported_problem']),0,'L');}
-    $fieldRows=[];foreach($fields as $f){$value=nexa_customer_pdf_os_field_value($f,$optionLabels);if(trim($value)!=='')$fieldRows[]=[(string)($f['label']??''),$value];}if($fieldRows){$pdf->Ln($model==='72mm'?1:2);nexa_customer_pdf_section_title($pdf,'Dados da O.S.',$font,$margin,$cw,$model);nexa_customer_pdf_fields_grid($pdf,$fieldRows,$font,$margin,$cw,$model);}
+    if($fieldRows&&!$isFull){$pdf->Ln($model==='72mm'?1:2);nexa_customer_pdf_section_title($pdf,'Dados da O.S.',$font,$margin,$cw,$model);nexa_customer_pdf_fields_grid($pdf,$fieldRows,$font,$margin,$cw,$model);}
     if($damages){$pdf->Ln($model==='72mm'?1:2);nexa_customer_pdf_section_title($pdf,function_exists('os_vehicle_damage_title')?os_vehicle_damage_title($settings):'Mapa de avarias / inspeção',$font,$margin,$cw,$model);nexa_customer_pdf_os_damage_section($pdf,$damages,$settings,$model,$font,$margin,$cw);}
 
     $products=[];$services=[];foreach($items as $it){if((string)($it['item_type']??'PRODUTO')==='SERVICO')$services[]=$it;else$products[]=$it;}
@@ -365,7 +402,7 @@ if (!function_exists('nexa_os_document_pdf_build')) {
       }
     }
     if($content==='completa'){
-    $rows=[['Total produtos',nexa_customer_pdf_money($o['total_products']??0),false],['Total serviços',nexa_customer_pdf_money($o['total_services']??0),false]];if((float)($o['discount_amount']??0)>0)$rows[]=['Desconto','- '.nexa_customer_pdf_money($o['discount_amount']),false];if((float)($o['addition_amount']??0)>0)$rows[]=['Acréscimo',nexa_customer_pdf_money($o['addition_amount']),false];$rows[]=['Total geral',nexa_customer_pdf_money($o['total_general']??0),true];nexa_customer_pdf_totals($pdf,$rows,$model,$font,$margin,$cw);}
+    $rows=[['Total produtos',nexa_customer_pdf_money($o['total_products']??0),false],['Total serviços',nexa_customer_pdf_money($o['total_services']??0),false]];if($isFull)$rows[]=['Desconto geral','- '.nexa_customer_pdf_money($o['discount_amount']??0),false];elseif((float)($o['discount_amount']??0)>0)$rows[]=['Desconto','- '.nexa_customer_pdf_money($o['discount_amount']),false];if((float)($o['addition_amount']??0)>0)$rows[]=['Acréscimo',nexa_customer_pdf_money($o['addition_amount']),false];$rows[]=['Total geral',nexa_customer_pdf_money($o['total_general']??0),true];nexa_customer_pdf_totals($pdf,$rows,$model,$font,$margin,$cw);}
     if($payments){$pdf->Ln($model==='72mm'?2:3);nexa_customer_pdf_section_title($pdf,'Formas de pagamento previstas',$font,$margin,$cw,$model);foreach($payments as $p){$line=trim((string)($p['payment_label']??''));if($content==='completa')$line.=' — '.nexa_customer_pdf_money($p['amount']??0);if(!empty($p['due_date']))$line.=' — '.nexa_customer_pdf_date($p['due_date']);$pdf->SetTextColor(17,24,39);$pdf->SetFont('Arial','',$model==='72mm'?7:$font);$pdf->MultiCell($cw,$model==='72mm'?3.2:4.2,nexa_customer_pdf_text($line),0,'L');}}
     foreach([['Diagnóstico','diagnosis'],['Observações','customer_notes']] as $sec){if(trim((string)($o[$sec[1]]??''))!==''){$pdf->Ln($model==='72mm'?2:3);nexa_customer_pdf_section_title($pdf,$sec[0],$font,$margin,$cw,$model);$pdf->SetTextColor(17,24,39);$pdf->SetFont('Arial','',$model==='72mm'?7:$font);$pdf->MultiCell($cw,$model==='72mm'?3.2:4.2,nexa_customer_pdf_text((string)$o[$sec[1]]),0,'L');}}
     if(trim((string)($settings['terms_text']??''))!==''){$pdf->Ln($model==='72mm'?2:3);$pdf->SetTextColor(17,24,39);$pdf->SetFont('Arial','I',$model==='72mm'?6.5:$font-.7);$pdf->MultiCell($cw,$model==='72mm'?3:3.8,nexa_customer_pdf_text((string)$settings['terms_text']),0,'L');}
@@ -375,6 +412,7 @@ if (!function_exists('nexa_os_document_pdf_build')) {
       if(!empty($settings['print_responsible_signature'])){$x=$margin+$w+$gap;$pdf->Line($x,$y,$x+$w,$y);$pdf->SetXY($x,$y+1);$pdf->Cell($w,4,nexa_customer_pdf_text('Responsável'),0,0,'C');}
       $pdf->SetY($y+6);
     }
+    if($isFull){$pdf->Ln(4);$pdf->SetTextColor(148,163,184);$pdf->SetFont('Arial','',6);$pdf->Cell($cw,3,nexa_customer_pdf_text('Emitido por Software Nexa Próspero'),0,1,'R');}
     $contentBytes=$pdf->Output('','S');return ['filename'=>'ordem-servico-'.$number.($content==='completa'?'':'-'.$content).'.pdf','mimetype'=>'application/pdf','content'=>$contentBytes];
   }
 }

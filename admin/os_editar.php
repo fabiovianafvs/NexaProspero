@@ -32,6 +32,7 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
    $contactName=trim(isset($_POST['contact_name'])?$_POST['contact_name']:'');
    $contactPhone=trim(isset($_POST['contact_phone'])?$_POST['contact_phone']:'');
    $expected=trim(isset($_POST['expected_at'])?$_POST['expected_at']:'');
+   if (!empty($osExtra['require_customer']) && $personId<=0) throw new RuntimeException('Selecione o cliente da O.S. (Configurações da O.S.: cliente obrigatório).');
    if (!empty($osExtra['require_contact_name']) && $contactName==='') throw new RuntimeException('Informe o contato da O.S.');
    if (!empty($osExtra['require_contact_phone']) && $contactPhone==='') throw new RuntimeException('Informe o telefone/WhatsApp da O.S.');
    list($pid,$pname,$pdoc,$pphone)=os_build_order_snapshot($pdo,$companyId,$personId);
@@ -240,7 +241,7 @@ if($order){echo '<div class="os-wizard-summary"><span>Cliente: <b>'.os_e($order[
 if($step===1){
  echo '<form method="post"><input type="hidden" name="action" value="save_order"><input type="hidden" name="step" value="1"><input type="hidden" name="order_id" value="'.$id.'"><input type="hidden" id="person_id" name="person_id" value="'.($order?(int)$order['person_id']:0).'">';
  echo '<div class="card os-step-card"><div class="card-head"><span class="os-step-badge">1</span> Cliente e dados da O.S.</div><div class="card-body"><div class="grid">';
- echo '<div class="c6"><label>Cliente / Pessoa</label><div class="inline"><input id="person_name" readonly value="'.os_e($order?$order['person_name_snapshot']:'').'" placeholder="Selecione ou cadastre uma pessoa"><button type="button" class="btn btn-secondary nowrap" id="btnVerPessoa" '.($order&&(int)$order['person_id']>0?'':'style="display:none"').'>Ver cadastro</button><button type="button" class="btn btn-outline nowrap" id="btnBuscarPessoa">Buscar (F8)</button></div></div>';
+ echo '<div class="c6"><label>Cliente / Pessoa'.(!empty($osExtra['require_customer'])?' <span style="color:#b91c1c">*</span>':'').'</label><div class="inline"><input id="person_name" readonly value="'.os_e($order?$order['person_name_snapshot']:'').'" placeholder="Selecione ou cadastre uma pessoa"><button type="button" class="btn btn-secondary nowrap" id="btnVerPessoa" '.($order&&(int)$order['person_id']>0?'':'style="display:none"').'>Ver cadastro</button><button type="button" class="btn btn-outline nowrap" id="btnBuscarPessoa">Buscar (F8)</button></div></div>';
  echo '<div class="c3"><label>Status</label><select name="status_id">';foreach($statuses as $st)echo '<option value="'.(int)$st['id'].'" '.($initialStatus==(int)$st['id']?'selected':'').'>'.os_e($st['name']).'</option>';echo '</select></div>';
  echo '<div class="c3"><label>Previsão de conclusão</label><input type="datetime-local" name="expected_at" value="'.os_e($order&&$order['expected_at']?date('Y-m-d\TH:i',strtotime($order['expected_at'])):'').'"></div>';
  $contactNameValue=$order?(string)(isset($order['contact_name'])?$order['contact_name']:''):'';$contactPhoneValue=$order?(string)(isset($order['contact_phone'])?$order['contact_phone']:'' ):'';

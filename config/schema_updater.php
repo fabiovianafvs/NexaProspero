@@ -930,6 +930,16 @@ if (!function_exists('nexa_schema_updater_registry')) {
         'sha256' => '088ff5cae611abddb144fb92c75fd0e8ea214442472104fa5d167b64d4c47e8f',
         'order' => 202612010100,
       ],
+      [
+        'id' => '20261201_os_cliente_obrigatorio_v1',
+        'module' => 'os_cliente_obrigatorio',
+        'version' => 202612010200,
+        'label' => 'O.S. - Cliente obrigatório v1',
+        'description' => 'Cria a opção "Habilita cliente obrigatório" em Configurações da O.S.: marcada, a O.S. só é salva com cliente. Desmarcada (padrão), continua podendo lançar O.S. sem cliente.',
+        'file' => __DIR__ . '/../db/20261201_os_cliente_obrigatorio_v1.sql',
+        'sha256' => '0812a2fc9ae7b734b59835482a550942672c05f2036721e08b04a749e8ba2912',
+        'order' => 202612010200,
+      ],
     ];
   }
 }

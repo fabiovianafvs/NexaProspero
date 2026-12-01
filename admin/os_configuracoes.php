@@ -58,6 +58,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $stmt = $pdo->prepare("UPDATE os_settings SET default_reserve_product=?,allow_out_of_stock_reservation=?,allow_payment_plan=?,auto_parts_mode=?,damage_map_type=?,default_print_model=?,print_customer_signature=?,print_responsible_signature=?,terms_text=?,updated_at=NOW() WHERE company_id=?");
             $stmt->execute(array($reserve,$allowOutOfStock,$payments,$autoParts,$damageMapType,$model,$sigCustomer,$sigResp,$terms!==''?$terms:null,$companyId));
             $extraKeys = ['auto_fill_contact','require_contact_name','require_contact_phone'];
+            // Cliente obrigatório: só grava depois da migração "O.S. - Cliente obrigatório v1".
+            if (os_extra_has_require_customer($pdo)) $extraKeys[] = 'require_customer';
             $values = array_map(static fn($k) => isset($_POST[$k]) ? 1 : 0, $extraKeys);
             $sql = 'UPDATE os_settings SET '.implode(',',array_map(static fn($k) => $k.'=?', $extraKeys)).' WHERE company_id=?';
             $extraStmt = $pdo->prepare($sql);
@@ -360,11 +362,13 @@ if($tab==='geral'){
     echo '<label class="os-config-toggle"><input type="checkbox" name="print_customer_signature" value="1" '.((int)$settings['print_customer_signature']?'checked':'').'><span class="os-config-toggle-text"><strong>Assinatura do cliente</strong><small>Mostrar o espaço para assinatura do cliente na impressão.</small></span></label>';
     echo '<label class="os-config-toggle"><input type="checkbox" name="print_responsible_signature" value="1" '.((int)$settings['print_responsible_signature']?'checked':'').'><span class="os-config-toggle-text"><strong>Assinatura do responsável</strong><small>Mostrar o espaço para assinatura do responsável na impressão.</small></span></label>';
     $extraLabels = [
+      'require_customer'=>['Habilita cliente obrigatório','Marcado: a O.S. só é salva com cliente selecionado (Desktop e Mobile). Desmarcado: pode lançar O.S. sem cliente.'],
       'auto_fill_contact'=>['Preencher contato e telefone automaticamente','Quando desligado, selecionar o cliente não substituirá os campos digitados.'],
       'require_contact_name'=>['Contato obrigatório','Exigir contato no Desktop e Mobile.'],
       'require_contact_phone'=>['Telefone/WhatsApp obrigatório','Exigir telefone no Desktop e Mobile.'],
     ];
     foreach($extraLabels as $key=>$texts){
+      if ($key === 'require_customer' && !os_extra_has_require_customer($pdo)) { echo '<div class="hint">Para usar <b>Habilita cliente obrigatório</b>, aplique "O.S. - Cliente obrigatório v1" no Atualizador do Banco.</div>'; continue; }
       echo '<label class="os-config-toggle"><input type="checkbox" name="'.os_e($key).'" value="1" '.(!empty($extraOptions[$key])?'checked':'').'><span class="os-config-toggle-text"><strong>'.os_e($texts[0]).'</strong><small>'.os_e($texts[1]).'</small></span></label>';
     }
     echo '</div></div>';

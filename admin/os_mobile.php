@@ -166,8 +166,9 @@ function os_mobile_save_final(PDO $pdo, $companyId, $userId, array $draft)
     list($pid,$pname,$pdoc,$pphone) = os_build_order_snapshot($pdo, $companyId, $personId);
     $contactName = trim((string)($draft['contact_name'] ?? ''));
     $contactPhone = trim((string)($draft['contact_phone'] ?? ''));
-    if ($personId <= 0 && $contactName === '') throw new RuntimeException('Informe o contato do consumidor final ou selecione um cliente.');
     $extra = os_extra_options($pdo,(int)$companyId);
+    if (!empty($extra['require_customer']) && $personId <= 0) throw new RuntimeException('Selecione o cliente da O.S.');
+    if ($personId <= 0 && $contactName === '') throw new RuntimeException('Informe o contato do consumidor final ou selecione um cliente.');
     $visibility=os_step_visibility($pdo,(int)$companyId);
     if (!empty($extra['require_contact_name']) && $contactName==='') throw new RuntimeException('Informe o contato da O.S.');
     if (!empty($extra['require_contact_phone']) && $contactPhone==='') throw new RuntimeException('Informe o telefone/WhatsApp da O.S.');
@@ -397,6 +398,7 @@ try {
             $draft['person_document'] = (string)$pdoc;
             $draft['contact_name'] = trim(isset($_POST['contact_name']) ? (string)$_POST['contact_name'] : '');
             $draft['contact_phone'] = trim(isset($_POST['contact_phone']) ? (string)$_POST['contact_phone'] : '');
+            if ($draft['person_id'] <= 0 && !empty(os_extra_options($pdo,(int)$companyId)['require_customer'])) throw new RuntimeException('Selecione o cliente da O.S.');
             if ($draft['person_id'] <= 0 && $draft['contact_name'] === '') throw new RuntimeException('Informe o nome do contato ou selecione um cliente.');
             if ($draft['person_id'] <= 0 && $draft['contact_phone'] === '') throw new RuntimeException('Informe o telefone/WhatsApp do consumidor final.');
             $target = max(1, min(8, (int)(isset($_POST['target_step']) ? $_POST['target_step'] : 2)));
