@@ -425,9 +425,6 @@ if ($loadError !== '') echo '<div class="msg err">' . fiscal_h($loadError) . '</
 .frd-canceled-row td{background:#fff1f2!important;color:#991b1b}
 /* Tela compacta (como Monitor de O.S./Orçamentos): cabeçalho, abas e filtros com menos espaço. */
 @media screen{
-.fiscal-hero{margin:0 0 4px!important;gap:10px!important;align-items:center!important}.fiscal-hero h1{font-size:26px!important}.fiscal-hero p{margin:2px 0 0!important;font-size:13px!important;line-height:1.35!important}
-.fiscal-hero .btn{min-height:34px!important;padding:6px 12px!important;font-size:13px!important}
-.fiscal-tabs{margin:4px 0 8px!important;gap:6px!important}.fiscal-tabs a{min-height:30px!important;padding:5px 11px!important;font-size:12.5px!important}
 .frd-filters{padding:10px 12px!important;margin-bottom:8px!important;border-radius:16px!important}
 .frd-filters .frd-filter-grid{gap:8px}
 .frd-filters label{display:block;font-size:11px!important;margin:0 0 3px!important}

@@ -98,10 +98,11 @@ if ($err !== '') echo '<div class="msg err">' . fiscal_h($err) . '</div>';
 </div>
 <style>
 .fiscal-export-options{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
-.fiscal-export-option{display:flex;gap:10px;align-items:flex-start;border:1px solid #dbe4f0;border-radius:18px;background:#fff;padding:13px;cursor:pointer;min-height:78px}
+.fiscal-export-option{display:flex;gap:9px;align-items:center;border:1px solid #dbe4f0;border-radius:12px;background:#fff;padding:7px 10px;cursor:pointer;min-height:0}
+@media(min-width:1300px){.fiscal-export-options{grid-template-columns:repeat(6,minmax(0,1fr))}}
 .fiscal-export-option:hover{border-color:#60a5fa;background:#f8fbff}
 .fiscal-export-option input{width:19px!important;min-height:19px!important;margin-top:2px}
-.fiscal-export-option span{display:grid;gap:4px}.fiscal-export-option strong{color:var(--admin-primary);font-size:14px}.fiscal-export-option small{color:#64748b;line-height:1.3}
+.fiscal-export-option span{display:grid;gap:2px}.fiscal-export-option strong{color:var(--admin-primary);font-size:13px}.fiscal-export-option small{color:#64748b;line-height:1.3}
 @media(max-width:900px){.fiscal-export-options{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:560px){.fiscal-export-options{grid-template-columns:1fr}}
 </style>

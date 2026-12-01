@@ -254,6 +254,9 @@ function fiscal_admin_start(string $title, string $active = 'fiscal'): void {
   elseif (in_array($active, $tabelaKeys, true)) $topActive = 'tabelas';
   elseif ($active === 'fiscal_saidas') $topActive = 'fiscal';
   else $topActive = 'fiscal';
+  $isReportPage = $topActive === 'fiscal_relatorios';
+  // Relatórios fiscais: tela larga e layout compacto (classe fiscal-reports).
+  if ($isReportPage) $GLOBALS['ADMIN_LAYOUT_WIDE'] = true;
   admin_topbar($title, $topActive);
   ?>
   <style>
@@ -268,7 +271,40 @@ function fiscal_admin_start(string $title, string $active = 'fiscal'): void {
     @media(max-width:980px){.fiscal-grid,.fiscal-grid-3,.fiscal-grid-4,.fiscal-form-grid{grid-template-columns:1fr}.fiscal-form-grid .span-2,.fiscal-form-grid .span-3{grid-column:auto}.fiscal-actions{width:100%;justify-content:stretch}.fiscal-actions .btn{flex:1}.fiscal-tabs{overflow-x:auto;flex-wrap:nowrap;padding-bottom:4px}.fiscal-tabs a{white-space:nowrap}.fiscal-modal{padding:0;align-items:stretch}.fiscal-modal-dialog{width:100%;min-height:100vh;border-radius:0;border:0;padding:15px}}
     @media(max-width:680px){.table-wrap{overflow:visible}.fiscal-grid-table .fiscal-actions-col,.fiscal-grid-table thead .fiscal-actions-head{position:static;box-shadow:none;text-align:right}.fiscal-table thead{display:none}.fiscal-table tr{display:block;border:1px solid #dbe4f0;border-radius:18px;background:#fff;margin-bottom:10px;padding:10px}.fiscal-table td{display:flex;justify-content:space-between;gap:12px;border:0!important;padding:7px 4px!important;text-align:right}.fiscal-table td:before{content:attr(data-label);font-weight:900;color:#64748b;text-align:left}.fiscal-table td.primary{display:block;text-align:left}.fiscal-table td.primary:before{display:none}}
   </style>
-  <div class="fiscal-page">
+  <?php if ($isReportPage): ?>
+  <style>
+    /* Telas de Relatórios fiscais compactas: cabeçalho, abas, cartões e campos menores e mais juntos. */
+    @media screen{
+      .fiscal-reports .fiscal-hero{margin:0 0 4px;gap:10px;align-items:center}.fiscal-reports .fiscal-hero h1{font-size:26px}.fiscal-reports .fiscal-hero p{margin:2px 0 0;font-size:13px;line-height:1.35;max-width:none}
+      .fiscal-reports .fiscal-hero .btn{min-height:34px;padding:6px 12px;font-size:13px}
+      .fiscal-reports .fiscal-tabs{margin:4px 0 8px;gap:6px}.fiscal-reports .fiscal-tabs a{min-height:30px;padding:5px 11px;font-size:12.5px}
+      .fiscal-reports .fiscal-card{padding:12px 14px;border-radius:16px;margin-bottom:10px;box-shadow:0 6px 18px rgba(2,6,23,.05)}
+      .fiscal-reports .fiscal-card h2{font-size:17px;margin:0 0 8px}.fiscal-reports .fiscal-card h3{font-size:14px;margin:0 0 7px}
+      .fiscal-reports .fiscal-card p.fiscal-muted{margin:0 0 8px;font-size:13px;line-height:1.4}
+      .fiscal-reports .fiscal-section{padding:10px;border-radius:14px;margin-bottom:10px}
+      .fiscal-reports .fiscal-grid,.fiscal-reports .fiscal-grid-3,.fiscal-reports .fiscal-grid-4{gap:10px}
+      .fiscal-reports .fiscal-form label{font-size:11px;margin:0 0 3px}
+      .fiscal-reports .fiscal-form small{font-size:11px}
+      .fiscal-reports .fiscal-form input:not([type=checkbox]):not([type=radio]):not([type=file]),.fiscal-reports .fiscal-form select{min-height:36px;height:36px;padding:5px 9px;border-radius:10px;font-size:13px}
+      .fiscal-reports .fiscal-form textarea{min-height:58px;padding:6px 9px;border-radius:10px;font-size:13px}
+      .fiscal-reports input[type=checkbox],.fiscal-reports input[type=radio]{width:16px!important;height:16px!important;min-height:16px!important;flex:0 0 16px;margin:0;padding:0}
+      .fiscal-reports .fiscal-form label:has(>input[type=checkbox]){display:flex;align-items:center;gap:8px;font-size:12.5px;font-weight:700;margin:0}
+      .fiscal-reports .fiscal-form-grid{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:flex-start}
+      .fiscal-reports .fiscal-form-grid>*{flex:1 1 220px;min-width:0;max-width:380px}
+      .fiscal-reports .fiscal-form-grid>div:has(>input[type=date]),.fiscal-reports .fiscal-form-grid>div:has(>input[name=ini]),.fiscal-reports .fiscal-form-grid>div:has(>input[name=fim]),.fiscal-reports .fiscal-form-grid>div:has(>input[type=number]){flex:0 1 150px}
+      .fiscal-reports .fiscal-form-grid>.span-2,.fiscal-reports .fiscal-form-grid>.span-3{flex-basis:100%;max-width:none}
+      .fiscal-reports .fiscal-form-grid>label:has(>input[type=checkbox]){flex:0 1 auto;max-width:none;min-height:36px;align-self:flex-end}
+      .fiscal-reports .fiscal-form-actions{margin-top:8px;padding-top:8px;gap:8px}
+      .fiscal-reports .fiscal-form-grid>.fiscal-form-actions{flex:1 1 auto;max-width:none;border:0;margin:0;padding:0;justify-content:flex-end;align-self:flex-end}
+      .fiscal-reports .fiscal-form .btn{min-height:36px;padding:6px 14px;font-size:13px}
+      .fiscal-reports .msg{margin:0 0 8px;font-size:13px;padding:8px 11px}
+      .fiscal-reports .fiscal-form .fiscal-muted{font-size:12.5px;line-height:1.4}
+      .fiscal-reports .fiscal-card>:last-child,.fiscal-reports .fiscal-card form>:last-child{margin-bottom:0}
+      .fiscal-reports .fiscal-empty{padding:12px;font-size:13px}
+    }
+  </style>
+  <?php endif; ?>
+  <div class="fiscal-page<?= $isReportPage ? ' fiscal-reports' : '' ?>">
   <?php
 }
 
