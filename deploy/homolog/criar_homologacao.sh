@@ -124,7 +124,7 @@ done
 
 # WhatsApp e e-mail: remove configurações (a homologação nunca envia mensagens reais).
 if tbl_exists app_config; then mysql "$HML_DB" -e "DELETE FROM app_config WHERE cfg_key IN ('whatsapp','saas_email');"; fi
-for t in saas_whatsapp_config saas_reseller_whatsapp_config user_email_settings; do
+for t in saas_whatsapp_config saas_reseller_whatsapp_config user_email_settings whatsapp_oficial whatsapp_oficial_janela; do
   if tbl_exists "$t"; then mysql "$HML_DB" -e "DELETE FROM \`$t\`;"; fi
 done
 

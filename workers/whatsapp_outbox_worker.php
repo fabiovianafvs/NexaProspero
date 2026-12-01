@@ -52,8 +52,13 @@ function wa_outbox_cycle(PDO $pdo): ?int {
     $pdo->exec("UPDATE whatsapp_outbox SET status='PENDENTE' WHERE status='ENVIANDO' AND next_attempt_at < (NOW() - INTERVAL 10 MINUTE)");
 
     $cfgCache = [];
+    // Modelo aprovado da API Oficial (campanhas e cobranças), quando a migração já foi aplicada.
+    static $tplCol = null;
+    if ($tplCol === null) {
+        $tplCol = (int)$pdo->query("SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'whatsapp_outbox' AND column_name = 'template_json'")->fetchColumn() > 0;
+    }
     while (true) {
-        $rows = $pdo->query("SELECT id, company_id, pedido_id, tipo, destino, mensagem, attempts FROM whatsapp_outbox WHERE status='PENDENTE' AND next_attempt_at <= NOW() ORDER BY id LIMIT 20")->fetchAll(PDO::FETCH_ASSOC) ?: [];
+        $rows = $pdo->query("SELECT id, company_id, pedido_id, tipo, destino, mensagem, attempts" . ($tplCol ? ', template_json' : '') . " FROM whatsapp_outbox WHERE status='PENDENTE' AND next_attempt_at <= NOW() ORDER BY id LIMIT 20")->fetchAll(PDO::FETCH_ASSOC) ?: [];
         if (!$rows) break;
         foreach ($rows as $r) {
             $cid = (int)$r['company_id'];
@@ -67,7 +72,9 @@ function wa_outbox_cycle(PDO $pdo): ?int {
             if ($claim->rowCount() !== 1) continue;
             $attempt = (int)$r['attempts'] + 1;
 
-            if (whatsapp_send_message($pdo, $cid, (string)$r['destino'], (string)$r['mensagem'], (string)$r['tipo'], (int)$r['pedido_id'] ?: null, $cfg)) {
+            $tpl = !empty($r['template_json']) ? json_decode((string)$r['template_json'], true) : null;
+            if (is_array($tpl) && ($cfg['provider'] ?? '') !== 'OFICIAL') $tpl = null; // voltou para o QR Code: vai o texto
+            if (whatsapp_send_message($pdo, $cid, (string)$r['destino'], (string)$r['mensagem'], (string)$r['tipo'], (int)$r['pedido_id'] ?: null, $cfg, is_array($tpl) ? $tpl : null)) {
                 $pdo->prepare("UPDATE whatsapp_outbox SET status='ENVIADO', sent_at=NOW(), last_error=NULL WHERE id=?")->execute([(int)$r['id']]);
                 continue;
             }
@@ -78,8 +85,10 @@ function wa_outbox_cycle(PDO $pdo): ?int {
                 $err = (string)($st->fetchColumn() ?: $err);
             } catch (Throwable $e) {}
             // Erros definitivos (número sem WhatsApp/ inválido) não adiantam repetir.
+            // API Oficial: janela de 24 h, modelo recusado/inexistente, número sem WhatsApp e token inválido também.
             if ($attempt >= WA_OUTBOX_MAX_ATTEMPTS || stripos($err, 'desativada') !== false || stripos($err, 'vazia') !== false
-                || stripos($err, 'não possui WhatsApp') !== false || stripos($err, 'Número de WhatsApp inválido') !== false) {
+                || stripos($err, 'não possui WhatsApp') !== false || stripos($err, 'Número de WhatsApp inválido') !== false
+                || preg_match('/24 horas|modelo|não pode receber mensagens|Token da Meta|API Oficial|código (1310(26|47|50|51)|1320\d\d|190|100|368)\b/iu', $err)) {
                 $pdo->prepare("UPDATE whatsapp_outbox SET status='FALHOU', last_error=? WHERE id=?")->execute([mb_substr($err, 0, 255), (int)$r['id']]);
             } else {
                 $wait = WA_OUTBOX_BACKOFF_MIN[$attempt] ?? 15;

@@ -455,6 +455,7 @@ if (!function_exists('whatsapp_att_ticks')) {
 if (!function_exists('whatsapp_att_send_contact')) {
   function whatsapp_att_send_contact(PDO $pdo, int $companyId, array $chat, int $userId, bool $supervisor, string $name, string $phone, string $org = ''): bool {
     $chat = whatsapp_att_assert_owner($pdo, $companyId, $chat, $userId, $supervisor);
+    whatsapp_att_oficial_guard($pdo, $companyId, $chat, 'contact');
     $ok = whatsapp_chat_send_contact($pdo, $companyId, whatsapp_chat_ctx($pdo, $companyId, $chat), mb_substr($name, 0, 120), $phone, mb_substr(trim($org), 0, 120), $userId);
     whatsapp_chat_notify($companyId, (int)$chat['id'], ['status' => 'ATENDIMENTO']);
     return $ok;
@@ -521,6 +522,7 @@ if (!function_exists('whatsapp_att_send_text')) {
     if ($text === '') throw new RuntimeException('Digite a mensagem.');
     if (mb_strlen($text) > 4000) throw new RuntimeException('Mensagem muito longa (máximo 4.000 caracteres).');
     $chat = whatsapp_att_assert_owner($pdo, $companyId, $chat, $userId, $supervisor);
+    whatsapp_att_oficial_guard($pdo, $companyId, $chat, 'text');
     $cfg = whatsapp_bot_config($pdo, $companyId);
     $wire = $text;
     if ($cfg['sign_messages']) {
@@ -552,6 +554,7 @@ if (!function_exists('whatsapp_att_send_file')) {
       else throw new RuntimeException('Formato de áudio não suportado por este navegador. Use o Google Chrome, o Edge ou o Firefox.');
     }
     $chat = whatsapp_att_assert_owner($pdo, $companyId, $chat, $userId, $supervisor);
+    whatsapp_att_oficial_guard($pdo, $companyId, $chat, 'file');
     $mime = whatsapp_att_fix_mime($mime, (string)$file['name']);
     $extra = $replyTo > 0 ? ['reply' => whatsapp_att_message_get($pdo, $companyId, (int)$chat['id'], $replyTo)] : [];
     $ok = whatsapp_chat_send_file($pdo, $companyId, whatsapp_chat_ctx($pdo, $companyId, $chat), $bytes, $mime, (string)$file['name'], $voice ? '' : trim($caption), 'atendente', $userId, true, $voice, $extra);
@@ -630,7 +633,7 @@ if (!function_exists('whatsapp_att_crm')) {
 
 if (!function_exists('whatsapp_att_new_chat')) {
   /** Inicia uma conversa com um número (o atendente já fica com ela). */
-  function whatsapp_att_new_chat(PDO $pdo, int $companyId, int $userId, string $phone, string $text): int {
+  function whatsapp_att_new_chat(PDO $pdo, int $companyId, int $userId, string $phone, string $text, ?array $template = null): int {
     $d = whatsapp_bot_digits($phone);
     if (strlen($d) === 10 || strlen($d) === 11) $d = '55' . $d;
     if (strlen($d) < 12 || strlen($d) > 13) throw new RuntimeException('Informe o celular com DDD.');
@@ -641,6 +644,8 @@ if (!function_exists('whatsapp_att_new_chat')) {
     if (!($chat['status'] === 'ATENDIMENTO' && (int)$chat['user_id'] > 0 && (int)$chat['user_id'] !== $userId)) {
       $chat = whatsapp_att_accept($pdo, $companyId, $chat, $userId, false, false);
     }
+    // API Oficial: conversa iniciada pela empresa começa por um modelo aprovado.
+    if ($template) whatsapp_att_send_template($pdo, $companyId, $chat, $userId, false, $template);
     if (trim($text) !== '') whatsapp_att_send_text($pdo, $companyId, $chat, $userId, false, $text);
     return (int)$chat['id'];
   }
@@ -846,3 +851,72 @@ if (!function_exists('whatsapp_att_groups_sync')) {
     return $n;
   }
 }
+
+/* ------------------------------------------------------------------------- */
+/* API Oficial da Meta: janela de 24 h e modelos aprovados                     */
+/* ------------------------------------------------------------------------- */
+
+if (!function_exists('whatsapp_att_oficial_info')) {
+  /**
+   * null = a empresa usa o QR Code. API Oficial: situação da janela de 24 h da conversa
+   * e se há modelo para mensagens/arquivos fora dela.
+   */
+  function whatsapp_att_oficial_info(PDO $pdo, int $companyId, array $chat): ?array {
+    $wa = whatsapp_load_config($pdo, $companyId, false, true);
+    if (($wa['provider'] ?? '') !== 'OFICIAL') return null;
+    if (!function_exists('wa_of_window')) require_once __DIR__ . '/whatsapp_oficial.php';
+    $phone = whatsapp_bot_digits($chat['phone'] ?? '');
+    $win = $phone !== '' ? wa_of_window($pdo, $companyId, $phone) : ['open' => false, 'last_in' => null, 'closes_at' => null];
+    $fb = wa_of_fallback(wa_of_row($pdo, $companyId));
+    return ['open' => (bool)$win['open'], 'closes_at' => $win['closes_at'], 'has_phone' => $phone !== '',
+      'fallback_text' => $fb['text']['name'] ?? '', 'fallback_doc' => $fb['doc']['name'] ?? ''];
+  }
+}
+
+if (!function_exists('whatsapp_att_oficial_guard')) {
+  /** Fora da janela de 24 h e sem modelo para isso: avisa antes de tentar enviar. */
+  function whatsapp_att_oficial_guard(PDO $pdo, int $companyId, array $chat, string $kind): void {
+    $info = whatsapp_att_oficial_info($pdo, $companyId, $chat);
+    if (!$info || $info['open']) return;
+    if (!$info['has_phone']) throw new RuntimeException('Este contato não tem número de telefone: a API Oficial só envia para números.');
+    $msg = 'Passaram mais de 24 horas desde a última mensagem do cliente: na API Oficial do WhatsApp só é possível enviar um modelo aprovado (botão 📋 Modelo).';
+    if ($kind === 'contact') throw new RuntimeException($msg);
+    if ($kind === 'file' && $info['fallback_doc'] === '') throw new RuntimeException($msg . ' Para arquivos, escolha em WhatsApp → API Oficial um modelo com documento no título.');
+    if ($kind === 'text' && $info['fallback_text'] === '') throw new RuntimeException($msg);
+  }
+}
+
+if (!function_exists('whatsapp_att_send_template')) {
+  /** Envia um modelo aprovado (API Oficial) para a conversa e registra. $sel = {name, lang, header[], body[]}. */
+  function whatsapp_att_send_template(PDO $pdo, int $companyId, array $chat, int $userId, bool $supervisor, array $sel): bool {
+    $chat = whatsapp_att_assert_owner($pdo, $companyId, $chat, $userId, $supervisor);
+    $ctx = whatsapp_chat_ctx($pdo, $companyId, $chat);
+    if (($ctx['wa']['provider'] ?? '') !== 'OFICIAL') throw new RuntimeException('Modelos aprovados são da API Oficial do WhatsApp. Esta empresa usa o QR Code.');
+    if (!function_exists('wa_of_selection_render')) require_once __DIR__ . '/whatsapp_oficial.php';
+    $sel = wa_of_selection_normalize($sel);
+    if (!$sel) throw new RuntimeException('Escolha o modelo.');
+    if ($ctx['phone'] === '') throw new RuntimeException('Este contato não tem número de telefone: a API Oficial só envia para números.');
+    $owner = (int)($ctx['wa']['oficial_company_id'] ?? $companyId);
+    $meta = wa_of_template_find($pdo, $owner, $sel['name'], $sel['lang']);
+    if (!$meta || ($meta['status'] ?? '') !== 'APPROVED') throw new RuntimeException('Modelo não encontrado entre os aprovados. Atualize os modelos em WhatsApp → API Oficial.');
+    $name = trim((string)($chat['person_name'] ?? '')) ?: trim((string)($ctx['push_name'] ?? ''));
+    $first = (string)(preg_split('/\s+/u', $name, -1, PREG_SPLIT_NO_EMPTY)[0] ?? $name);
+    $vars = ['nome' => $name, 'primeiro_nome' => $first !== '' ? mb_convert_case(mb_strtolower($first, 'UTF-8'), MB_CASE_TITLE, 'UTF-8') : '',
+      'empresa' => whatsapp_bot_company_name($pdo, $companyId), 'atendente' => whatsapp_bot_user_name($pdo, $companyId, $userId), 'data' => date('d/m/Y')];
+    $rendered = wa_of_selection_render($sel, $vars);
+    $text = wa_of_template_text($meta, $rendered);
+    $ok = true; $messageId = '';
+    try {
+      $res = whatsapp_api_request(array_merge($ctx['wa'], ['timeout_seconds' => 40]), 'POST', '/send', ['company_id' => $ctx['sid'], 'to' => $ctx['phone'], 'message' => $text, 'template' => $rendered]);
+      $messageId = (string)($res['message_id'] ?? '');
+    } catch (Throwable $e) {
+      $ok = false;
+      $text .= "\n[não enviado: " . $e->getMessage() . ']';
+    }
+    whatsapp_chat_log($pdo, $companyId, $chat, 'OUT', 'atendente', $text, ['user_id' => $userId, 'message_id' => $messageId, 'send_ok' => $ok]);
+    whatsapp_chat_notify($companyId, (int)$chat['id'], ['status' => (string)$chat['status']]);
+    if (!$ok) throw new RuntimeException('O modelo não saiu: ' . preg_replace('/^.*\[não enviado: (.*)\]$/s', '$1', $text));
+    return true;
+  }
+}
+

@@ -37,6 +37,18 @@ if ($postCfg !== null) {
   $cfg['steps'] = array_values(array_filter((array)($postCfg['steps'] ?? []), 'is_array'));
 }
 if ($ready) wa_cob_sync($pdo, $cid);
+// API Oficial (Meta): cada etapa escolhe um modelo aprovado.
+[$wcbOficial, $wcbTplOwner] = $ready ? wa_camp_oficial($pdo, $cid) : [false, $cid];
+$wcbTemplates = [];
+if ($wcbOficial) {
+  require_once __DIR__ . '/_whatsapp_oficial_modelo.php';
+  $wcbTemplates = wa_of_templates($pdo, $wcbTplOwner);
+}
+$wcbPicker = static function (string $base, $sel) use ($wcbOficial, $wcbTemplates): string {
+  if (!$wcbOficial) return '';
+  return '<div class="wcb-field" style="margin-top:8px"><label>Modelo aprovado pela Meta (API Oficial)</label>'
+    . waof_picker($base, $wcbTemplates, wa_of_selection_normalize($sel), wa_cob_template_variables()) . '</div>';
+};
 
 admin_topbar('Cobranças pelo WhatsApp', 'whatsapp_cobrancas');
 ?>
@@ -76,7 +88,7 @@ admin_topbar('Cobranças pelo WhatsApp', 'whatsapp_cobrancas');
   <input type="hidden" name="csrf" value="<?= $h($csrf) ?>"><input type="hidden" name="action" value="save">
   <div class="wcb-head">
     <div><h2>Régua de cobrança</h2>
-      <div class="wcb-muted">Todo dia, na hora marcada, o Nexa manda um lembrete pelo WhatsApp para cada conta do <b>Contas a Receber</b> que ainda está em aberto e cai numa etapa da régua (dias antes, no dia ou depois do vencimento). Conta paga ou baixada não recebe. Com boleto, vai a linha digitável e o Pix copia e cola numa mensagem separada.</div></div>
+      <div class="wcb-muted">Todo dia, na hora marcada, o Nexa manda um lembrete pelo WhatsApp para cada conta do <b>Contas a Receber</b> que ainda está em aberto e cai numa etapa da régua (dias antes, no dia ou depois do vencimento). Conta paga ou baixada não recebe. Com boleto, vai a linha digitável e o Pix copia e cola numa mensagem separada.<?php if ($wcbOficial): ?> <b>API Oficial:</b> cada etapa sai pelo modelo aprovado escolhido nela; a linha digitável e o Pix entram só se você colocar as variáveis <i>Linha digitável</i> e <i>Pix copia e cola</i> no modelo. Etapa sem modelo não envia.<?php endif; ?></div></div>
     <div class="wcb-btns"><a class="btn" href="whatsapp_campanhas.php">Campanhas</a></div>
   </div>
   <?php if (wa_camp_simulated()): ?><div class="wcb-note info" style="margin-top:12px">Homologação: a régua monta os lembretes e mostra como <b>Simulado</b>, mas nada é enviado.</div><?php endif; ?>
@@ -94,11 +106,12 @@ admin_topbar('Cobranças pelo WhatsApp', 'whatsapp_cobrancas');
   <h3 style="margin-top:18px">Etapas</h3>
   <div class="wcb-muted">Dias em relação ao vencimento: <b>-5</b> = 5 dias antes, <b>0</b> = no dia, <b>5</b> = 5 dias depois, <b>30</b>, <b>60</b>... Desmarque "Ativa" para pausar uma etapa sem apagar.</div>
   <div class="wcb-vars"><?php foreach (wa_cob_variables() as $tok => $lbl): ?><button type="button" data-var="<?= $h($tok) ?>" title="Coloca no texto onde está o cursor"><?= $h($lbl) ?></button><?php endforeach; ?></div>
+  <?php if ($wcbOficial) echo waof_assets(); ?>
   <div id="wcbSteps">
   <?php foreach (array_values($cfg['steps']) as $i => $s): $d = (int)($s['days'] ?? 0); ?>
     <div class="wcb-step <?= empty($s['active']) ? 'off' : '' ?>">
       <div><div class="wcb-field"><label>Dias</label><input type="number" name="steps[<?= $i ?>][days]" min="-30" max="365" value="<?= $d ?>" data-days></div><div class="lbl" data-lbl><?= $h(wa_cob_step_label($d)) ?></div></div>
-      <div class="wcb-field"><label>Mensagem</label><textarea name="steps[<?= $i ?>][message]" maxlength="2000"><?= $h($s['message'] ?? '') ?></textarea></div>
+      <div class="wcb-field"><label><?= $wcbOficial ? 'Mensagem (só no QR Code — opcional)' : 'Mensagem' ?></label><textarea name="steps[<?= $i ?>][message]" maxlength="2000"><?= $h($s['message'] ?? '') ?></textarea><?= $wcbPicker('steps[' . $i . '][tpl]', $s['template'] ?? ($s['tpl'] ?? null)) ?></div>
       <div style="display:grid;gap:8px;padding-top:20px"><label class="wcb-check"><input type="checkbox" name="steps[<?= $i ?>][active]" value="1" <?= !empty($s['active']) ? 'checked' : '' ?> data-active> Ativa</label><button type="button" class="btn" data-remove style="padding:4px 10px;font-size:12px">Remover</button></div>
     </div>
   <?php endforeach; ?>
@@ -172,7 +185,7 @@ admin_topbar('Cobranças pelo WhatsApp', 'whatsapp_cobrancas');
 <template id="wcbTpl">
   <div class="wcb-step">
     <div><div class="wcb-field"><label>Dias</label><input type="number" name="steps[__I__][days]" min="-30" max="365" value="" data-days></div><div class="lbl" data-lbl></div></div>
-    <div class="wcb-field"><label>Mensagem</label><textarea name="steps[__I__][message]" maxlength="2000">Olá, {{primeiro_nome}}! </textarea></div>
+    <div class="wcb-field"><label><?= $wcbOficial ? 'Mensagem (só no QR Code — opcional)' : 'Mensagem' ?></label><textarea name="steps[__I__][message]" maxlength="2000">Olá, {{primeiro_nome}}! </textarea><?= $wcbPicker('steps[__I__][tpl]', null) ?></div>
     <div style="display:grid;gap:8px;padding-top:20px"><label class="wcb-check"><input type="checkbox" name="steps[__I__][active]" value="1" checked data-active> Ativa</label><button type="button" class="btn" data-remove style="padding:4px 10px;font-size:12px">Remover</button></div>
   </div>
 </template>
@@ -193,7 +206,8 @@ admin_topbar('Cobranças pelo WhatsApp', 'whatsapp_cobrancas');
     if (box.children.length >= 10) { alert('Use no máximo 10 etapas.'); return; }
     const frag = tpl.content.cloneNode(true); const row = frag.firstElementChild;
     row.querySelectorAll('[name]').forEach((el) => { el.name = el.name.replace('__I__', String(next)); });
-    next++; box.appendChild(row); wire(row); row.querySelector('[data-days]').focus();
+    row.querySelectorAll('.waof-pick').forEach((el) => { el.dataset.base = el.dataset.base.replace('__I__', String(next)); });
+    next++; box.appendChild(row); wire(row); if (window.NexaWaOf) window.NexaWaOf.scan(row); row.querySelector('[data-days]').focus();
   });
   document.querySelectorAll('[data-var]').forEach((b) => b.addEventListener('mousedown', (e) => e.preventDefault()));
   document.querySelectorAll('[data-var]').forEach((b) => b.addEventListener('click', () => {

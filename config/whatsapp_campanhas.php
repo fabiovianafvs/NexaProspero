@@ -310,6 +310,29 @@ if (!function_exists('wa_camp_parse_daymonth')) {
   }
 }
 
+if (!function_exists('wa_camp_oficial')) {
+  /**
+   * API Oficial (Meta): [é oficial?, empresa dona dos modelos]. A empresa dona é a principal
+   * quando o Grupo Empresarial usa um WhatsApp só.
+   */
+  function wa_camp_oficial(PDO $pdo, int $companyId): array {
+    $wa = whatsapp_load_config($pdo, $companyId, false);
+    $of = ($wa['provider'] ?? '') === 'OFICIAL';
+    if ($of && !function_exists('wa_of_selection_render')) require_once __DIR__ . '/whatsapp_oficial.php';
+    return [$of, (int)($wa['oficial_company_id'] ?? $companyId)];
+  }
+}
+
+if (!function_exists('wa_camp_template')) {
+  /** Modelo aprovado escolhido na campanha (API Oficial) ou null. */
+  function wa_camp_template(array $camp): ?array {
+    $t = $camp['opts']['wa_template'] ?? null;
+    if (!is_array($t) || empty($t['name'])) return null;
+    if (!function_exists('wa_of_selection_normalize')) require_once __DIR__ . '/whatsapp_oficial.php';
+    return wa_of_selection_normalize($t);
+  }
+}
+
 if (!function_exists('wa_camp_save')) {
   /** Cria ou altera uma campanha. Envio programado só se altera em rascunho (a prévia é refeita). */
   function wa_camp_save(PDO $pdo, int $companyId, int $userId, array $in, int $id = 0): int {
@@ -322,7 +345,15 @@ if (!function_exists('wa_camp_save')) {
     $name = mb_substr(trim((string)($in['name'] ?? '')), 0, 120);
     if ($name === '') throw new RuntimeException('Dê um nome para a campanha.');
     $message = trim(str_replace("\r\n", "\n", (string)($in['message'] ?? '')));
-    if ($message === '') throw new RuntimeException('Escreva a mensagem.');
+    // API Oficial: modelo aprovado pela Meta (o texto livre fica para quando a empresa usar o QR Code).
+    $waTemplate = null;
+    if (is_array($in['wa_template'] ?? null)) {
+      if (!function_exists('wa_of_selection_normalize')) require_once __DIR__ . '/whatsapp_oficial.php';
+      $waTemplate = wa_of_selection_normalize($in['wa_template']);
+    } elseif ($cur && !array_key_exists('wa_template', $in) && is_array($cur['opts']['wa_template'] ?? null)) {
+      $waTemplate = $cur['opts']['wa_template']; // tela sem o seletor (QR Code): mantém o modelo escolhido antes
+    }
+    if ($message === '' && !$waTemplate) throw new RuntimeException('Escreva a mensagem.');
     if (mb_strlen($message) > 3000) throw new RuntimeException('Mensagem muito longa (máximo 3.000 caracteres).');
 
     $audience = 'ANIVERSARIANTES'; $opts = []; $scheduled = null; $sendTime = null; $daysBefore = 0;
@@ -356,6 +387,7 @@ if (!function_exists('wa_camp_save')) {
       $daysBefore = max(0, min(30, (int)($in['days_before'] ?? 0)));
     }
     if (array_key_exists('only_customers', $in)) $opts['only_customers'] = !empty($in['only_customers']) ? 1 : 0;
+    if ($waTemplate) $opts['wa_template'] = $waTemplate;
 
     $now = date('Y-m-d H:i:s');
     $json = json_encode($opts, JSON_UNESCAPED_UNICODE);
@@ -544,13 +576,31 @@ if (!function_exists('wa_camp_fill')) {
     }
     $runDate = $sendDay->format('Y-m-d');
     $now = date('Y-m-d H:i:s');
-    $ins = $pdo->prepare("INSERT INTO whatsapp_campaign_recipients (company_id, campaign_id, run_date, person_id, name, phone, message, status, created_at) VALUES (?,?,?,?,?,?,?,'PREVISTO',?)");
+    // API Oficial: cada pessoa recebe o modelo aprovado com as variáveis preenchidas.
+    [$oficial, $tplOwner] = wa_camp_oficial($pdo, $companyId);
+    $tplSel = $oficial ? wa_camp_template($camp) : null;
+    if ($oficial && !$tplSel) throw new RuntimeException('Esta empresa usa a API Oficial do WhatsApp: escolha na campanha o modelo aprovado pela Meta (texto livre não é entregue fora da conversa).');
+    if (!$oficial && trim((string)$camp['message']) === '') throw new RuntimeException('Escreva a mensagem da campanha.');
+    $tplMeta = $tplSel ? wa_of_template_find($pdo, $tplOwner, $tplSel['name'], $tplSel['lang']) : null;
+    $tplCol = function_exists('wa_of_has_column') ? wa_of_has_column($pdo, 'whatsapp_campaign_recipients', 'template_json') : false;
+    if ($tplSel && !$tplCol) throw new RuntimeException('Aplique "WhatsApp - API Oficial v1" no Atualizador do Banco.');
+    $ins = $pdo->prepare("INSERT INTO whatsapp_campaign_recipients (company_id, campaign_id, run_date, person_id, name, phone, message, status, created_at" . ($tplCol ? ', template_json' : '') . ") VALUES (?,?,?,?,?,?,?,'PREVISTO',?" . ($tplCol ? ',?' : '') . ")");
     $exists = $pdo->prepare('SELECT 1 FROM whatsapp_campaign_recipients WHERE campaign_id=? AND run_date=? AND phone=? LIMIT 1');
     $n = 0;
     foreach ($list as $r) {
       $exists->execute([(int)$camp['id'], $runDate, $r['phone']]);
       if ($exists->fetchColumn()) continue;
-      $ins->execute([$companyId, (int)$camp['id'], $runDate, $r['person_id'] ?: null, mb_substr($r['name'], 0, 150), $r['phone'], wa_camp_render((string)$camp['message'], $r['vars'], $cfg), $now]);
+      $tplJson = null;
+      if ($tplSel) {
+        $rendered = wa_of_selection_render($tplSel, $r['vars']);
+        $message = wa_of_template_text($tplMeta, $rendered);
+        $tplJson = json_encode($rendered, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+      } else {
+        $message = wa_camp_render((string)$camp['message'], $r['vars'], $cfg);
+      }
+      $vals = [$companyId, (int)$camp['id'], $runDate, $r['person_id'] ?: null, mb_substr($r['name'], 0, 150), $r['phone'], $message, $now];
+      if ($tplCol) $vals[] = $tplJson;
+      $ins->execute($vals);
       $n++;
     }
     return [$n, $skipped];
@@ -679,6 +729,20 @@ if (!function_exists('wa_camp_next_slot')) {
   }
 }
 
+if (!function_exists('wa_camp_tpl_columns')) {
+  /** Colunas template_json da fila e da lista (migração "WhatsApp - API Oficial v1") existem? */
+  function wa_camp_tpl_columns(PDO $pdo): bool {
+    static $ok = null;
+    if ($ok !== null) return $ok;
+    try {
+      $st = $pdo->query("SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() AND column_name = 'template_json' AND table_name IN ('whatsapp_outbox', 'whatsapp_campaign_recipients')");
+      return $ok = ((int)$st->fetchColumn() === 2);
+    } catch (Throwable $e) {
+      return $ok = false;
+    }
+  }
+}
+
 if (!function_exists('wa_camp_enqueue')) {
   /**
    * Põe na fila do WhatsApp a lista PREVISTO de uma execução, com horários espaçados.
@@ -686,7 +750,8 @@ if (!function_exists('wa_camp_enqueue')) {
    */
   function wa_camp_enqueue(PDO $pdo, int $companyId, array $camp, string $runDate): array {
     $cfg = wa_camp_config($pdo, $companyId);
-    $st = $pdo->prepare("SELECT id, phone, message FROM whatsapp_campaign_recipients WHERE company_id=? AND campaign_id=? AND run_date=? AND status='PREVISTO' ORDER BY id");
+    $tplCol = wa_camp_tpl_columns($pdo);
+    $st = $pdo->prepare("SELECT id, phone, message" . ($tplCol ? ', template_json' : '') . " FROM whatsapp_campaign_recipients WHERE company_id=? AND campaign_id=? AND run_date=? AND status='PREVISTO' ORDER BY id");
     $st->execute([$companyId, (int)$camp['id'], $runDate]);
     $rows = $st->fetchAll(PDO::FETCH_ASSOC) ?: [];
     $res = ['fila' => 0, 'simulado' => 0, 'ignorado' => 0];
@@ -700,6 +765,8 @@ if (!function_exists('wa_camp_enqueue')) {
       $wa = whatsapp_load_config($pdo, $companyId);
       if (empty($wa['enabled'])) $reason = 'A automação do WhatsApp da empresa está desligada.';
       elseif (!whatsapp_outbox_active($pdo)) $reason = 'A fila de envio do WhatsApp não está instalada no servidor.';
+      // Prévia montada quando a empresa ainda usava o QR Code: na API Oficial precisa do modelo.
+      elseif (($wa['provider'] ?? '') === 'OFICIAL' && !array_filter($rows, static fn($r) => !empty($r['template_json']))) $reason = 'A empresa passou a usar a API Oficial do WhatsApp: escolha o modelo aprovado e refaça a prévia.';
     }
     if ($reason !== '') {
       $status = $reason === 'SIMULADO' ? 'SIMULADO' : 'IGNORADO';
@@ -711,7 +778,7 @@ if (!function_exists('wa_camp_enqueue')) {
 
     // Quem pediu para sair depois da prévia também não recebe.
     $optouts = wa_camp_optout_phones($pdo, $companyId);
-    $ins = $pdo->prepare("INSERT INTO whatsapp_outbox (company_id, pedido_id, tipo, destino, mensagem, status, next_attempt_at, created_at) VALUES (?, NULL, 'campanha', ?, ?, 'PENDENTE', ?, ?)");
+    $ins = $pdo->prepare("INSERT INTO whatsapp_outbox (company_id, pedido_id, tipo, destino, mensagem, status, next_attempt_at, created_at" . ($tplCol ? ', template_json' : '') . ") VALUES (?, NULL, 'campanha', ?, ?, 'PENDENTE', ?, ?" . ($tplCol ? ', ?' : '') . ")");
     $link = $pdo->prepare("UPDATE whatsapp_campaign_recipients SET status='NA_FILA', outbox_id=?, queued_at=?, reason=NULL WHERE company_id=? AND id=?");
     $at = wa_camp_next_slot($pdo, $companyId, $cfg);
     foreach ($rows as $r) {
@@ -722,7 +789,9 @@ if (!function_exists('wa_camp_enqueue')) {
       }
       // created_at = hora prevista do envio (a fila descarta o que ficou velho a partir dela).
       $when = date('Y-m-d H:i:s', $at);
-      $ins->execute([$companyId, mb_substr((string)$r['phone'], 0, 30), (string)$r['message'], $when, $when]);
+      $vals = [$companyId, mb_substr((string)$r['phone'], 0, 30), (string)$r['message'], $when, $when];
+      if ($tplCol) $vals[] = !empty($r['template_json']) ? (string)$r['template_json'] : null;
+      $ins->execute($vals);
       $link->execute([(int)$pdo->lastInsertId(), $now, $companyId, (int)$r['id']]);
       $res['fila']++;
       $at += $cfg['interval'] + random_int(0, max(1, intdiv($cfg['interval'], 2)));

@@ -219,6 +219,8 @@ if (!function_exists('whatsapp_bot_sync_engine')) {
   /** Liga/desliga a entrega das mensagens recebidas (motor -> sistema) desta empresa. */
   function whatsapp_bot_sync_engine(PDO $pdo, int $companyId, bool $enabled): array {
     $waCfg = whatsapp_load_config($pdo, $companyId, false, true);
+    // API Oficial: as mensagens recebidas chegam sempre pelo webhook da Meta.
+    if (($waCfg['provider'] ?? '') === 'OFICIAL') return ['ok' => true, 'message' => ''];
     $engine = whatsapp_engine_config($pdo);
     if (!whatsapp_engine_is_url($engine, (string)$waCfg['service_url'])) {
       return ['ok' => false, 'message' => 'O WhatsApp desta empresa ainda está no motor antigo. Peça ao suporte para passar para o motor novo.'];
@@ -790,6 +792,11 @@ if (!function_exists('whatsapp_media_path')) {
 if (!function_exists('whatsapp_engine_fetch_media')) {
   /** Busca no motor o arquivo de uma mensagem recebida. Retorna [bytes, mime]. */
   function whatsapp_engine_fetch_media(array $waCfg, string $sid, string $mediaId): array {
+    // API Oficial: o arquivo é baixado da Meta (o id vem no aviso do webhook).
+    if (($waCfg['provider'] ?? '') === 'OFICIAL') {
+      if (!function_exists('wa_of_media_download')) require_once __DIR__ . '/whatsapp_oficial.php';
+      return wa_of_media_download(wa_of_pdo(), (int)($waCfg['oficial_company_id'] ?? 0), $mediaId, WHATSAPP_MEDIA_MAX_BYTES);
+    }
     if (!function_exists('curl_init')) throw new RuntimeException('cURL indisponível.');
     $url = rtrim((string)$waCfg['service_url'], '/') . '/media?' . http_build_query(['company_id' => $sid, 'id' => $mediaId]);
     $ch = curl_init($url);
@@ -1220,7 +1227,7 @@ if (!function_exists('whatsapp_chat_media_from_payload')) {
       $opt['media_size'] = strlen($bytes);
       $opt['media_path'] = whatsapp_media_store($companyId, $bytes, $mime, (string)$opt['media_name']);
     } catch (Throwable $e) {
-      $opt['media_error'] = 'Não foi possível copiar o arquivo: ' . $e->getMessage();
+      $opt['media_error'] = $e->getMessage() === 'grande' ? 'Arquivo muito grande para o sistema.' : 'Não foi possível copiar o arquivo: ' . $e->getMessage();
     }
     return $opt;
   }

@@ -313,6 +313,46 @@ function whatsapp_shared_owner(PDO $pdo, int $companyId): ?array {
   return null;
 }
 
+/** A tabela da API Oficial existe? (migração 20261201_whatsapp_api_oficial_v1) */
+function whatsapp_oficial_table_ready(PDO $pdo): bool {
+  static $ready = null;
+  if ($ready !== null) return $ready;
+  try {
+    $st = $pdo->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'whatsapp_oficial'");
+    return $ready = ((int)$st->fetchColumn() > 0);
+  } catch (Throwable $e) {
+    return $ready = false;
+  }
+}
+
+/**
+ * A empresa usa a API Oficial da Meta (WhatsApp > API Oficial) no lugar do QR Code?
+ * Guarda a resposta por 60 s (a fila de envio e o webhook enxergam a troca logo).
+ */
+function whatsapp_provider_is_oficial(PDO $pdo, int $companyId): bool {
+  $memo = &$GLOBALS['NEXA_WA_PROVIDER_MEMO'];
+  if (!is_array($memo)) $memo = [];
+  if (isset($memo[$companyId]) && $memo[$companyId]['at'] > time() - 60) return $memo[$companyId]['v'];
+  $v = false;
+  if ($companyId > 0 && whatsapp_oficial_table_ready($pdo)) {
+    try {
+      $st = $pdo->prepare("SELECT 1 FROM whatsapp_oficial WHERE company_id = ? AND active = 1 AND phone_number_id <> '' AND COALESCE(token_enc, '') <> '' LIMIT 1");
+      $st->execute([$companyId]);
+      $v = (bool)$st->fetchColumn();
+    } catch (Throwable $e) {
+      $v = false;
+    }
+  }
+  $memo[$companyId] = ['at' => time(), 'v' => $v];
+  return $v;
+}
+
+/** Esquece a escolha guardada (depois de salvar na tela; testes). */
+function whatsapp_provider_forget(?int $companyId = null): void {
+  if ($companyId === null) { $GLOBALS['NEXA_WA_PROVIDER_MEMO'] = []; return; }
+  unset($GLOBALS['NEXA_WA_PROVIDER_MEMO'][$companyId]);
+}
+
 /**
  * $ownConnection = true: a conexão da própria empresa (tela de configuração do WhatsApp, QR Code,
  * chatbot). Sem isso, empresas do grupo que usam o WhatsApp da principal recebem a conexão dela
@@ -357,6 +397,10 @@ function whatsapp_load_config(PDO $pdo, int $companyId, bool $applyMessageModels
     } catch (Throwable $e) {}
   }
 
+  // QR Code (motor próprio) ou API Oficial da Meta (WhatsApp > API Oficial).
+  $cfg['provider'] = whatsapp_provider_is_oficial($pdo, $companyId) ? 'OFICIAL' : 'QRCODE';
+  $cfg['oficial_company_id'] = $companyId;
+
   if (!$ownConnection && ($owner = whatsapp_shared_owner($pdo, $companyId))) {
     $main = whatsapp_load_config($pdo, (int)$owner['company_id'], false, true);
     if (!empty($main['enabled'])) {
@@ -364,6 +408,8 @@ function whatsapp_load_config(PDO $pdo, int $companyId, bool $applyMessageModels
       $cfg['service_url'] = $main['service_url'];
       $cfg['api_token'] = $main['api_token'];
       $cfg['timeout_seconds'] = $main['timeout_seconds'];
+      $cfg['provider'] = $main['provider'];
+      $cfg['oficial_company_id'] = $main['oficial_company_id'];
       // Sessão do WhatsApp da principal (os envios saem pelo número dela).
       $cfg['session_company_id'] = whatsapp_service_company_id($main, (int)$owner['company_id']);
       $cfg['shared_company_id'] = (int)$owner['company_id'];
@@ -583,6 +629,11 @@ function whatsapp_breaker_record(string $base, bool $success): void {
 }
 
 function whatsapp_api_request(array $cfg, string $method, string $path, array $payload = []): array {
+  // API Oficial da Meta: as mesmas rotas do motor são feitas pela Graph API.
+  if (($cfg['provider'] ?? '') === 'OFICIAL') {
+    if (!function_exists('wa_of_dispatch')) require_once __DIR__ . '/whatsapp_oficial.php';
+    return wa_of_dispatch($cfg, $method, $path, $payload);
+  }
   $base = rtrim((string)($cfg['service_url'] ?? ''), '/');
   if ($base === '') throw new RuntimeException('URL do serviço de WhatsApp não configurada.');
   $isSend = str_starts_with('/' . ltrim($path, '/'), '/send');
@@ -706,7 +757,11 @@ function whatsapp_render_order_template(string $template, array $vars): string {
   return trim($out . "\n" . $pixLine);
 }
 
-function whatsapp_send_message(PDO $pdo, int $companyId, string $to, string $message, string $tipo = 'manual', ?int $pedidoId = null, ?array $cfg = null): bool {
+/**
+ * $template (API Oficial): modelo aprovado já preenchido ['name', 'lang', 'body' => [...], 'header' => [...]]
+ * — campanhas e cobranças. $message continua sendo o texto registrado (e o enviado pelo QR Code).
+ */
+function whatsapp_send_message(PDO $pdo, int $companyId, string $to, string $message, string $tipo = 'manual', ?int $pedidoId = null, ?array $cfg = null, ?array $template = null): bool {
   $cfg = $cfg ?: whatsapp_load_config($pdo, $companyId);
   if (empty($cfg['enabled'])) {
     whatsapp_log($pdo, $companyId, $pedidoId, $tipo, whatsapp_digits($to), $message, 'skipped', 'Automação WhatsApp desativada.');
@@ -720,11 +775,13 @@ function whatsapp_send_message(PDO $pdo, int $companyId, string $to, string $mes
   }
 
   try {
-    $res = whatsapp_api_request($cfg, 'POST', '/send', [
+    $payload = [
       'company_id' => whatsapp_service_company_id($cfg, $companyId),
       'to' => $destino,
       'message' => $message,
-    ]);
+    ];
+    if ($template && !empty($template['name'])) $payload['template'] = $template;
+    $res = whatsapp_api_request($cfg, 'POST', '/send', $payload);
     $ok = !empty($res['ok']);
     whatsapp_log($pdo, $companyId, $pedidoId, $tipo, $destino, $message, $ok ? 'sent' : 'error', $ok ? '' : (string)($res['error'] ?? 'Falha no envio'), $res);
     whatsapp_mirror_if_enabled($pdo, $companyId, $cfg, $destino, $message, $ok, (string)($res['message_id'] ?? ''));

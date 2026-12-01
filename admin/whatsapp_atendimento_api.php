@@ -83,7 +83,9 @@ try {
       }
       $out(['ok' => true, 'chat' => whatsapp_att_chat_info($pdo, $cid, $chatId), 'messages' => whatsapp_att_messages($pdo, $cid, $chatId, $after), 'ticks' => whatsapp_att_ticks($pdo, $cid, $chatId), 'me' => $uid, 'supervisor' => $supervisor,
         // Mensagens programadas que ainda vão sair (barra acima da caixa de mensagem).
-        'sched' => whatsapp_sched_list($pdo, $cid, $chatId, $uid, $supervisor, true), 'sched_ready' => whatsapp_sched_ready($pdo), 'sched_can' => whatsapp_sched_can_write($chat, $uid, $supervisor)]);
+        'sched' => whatsapp_sched_list($pdo, $cid, $chatId, $uid, $supervisor, true), 'sched_ready' => whatsapp_sched_ready($pdo), 'sched_can' => whatsapp_sched_can_write($chat, $uid, $supervisor),
+        // API Oficial (Meta): janela de 24 h desta conversa (null = QR Code).
+        'oficial' => whatsapp_att_oficial_info($pdo, $cid, $chat)]);
 
     case 'sched':
       $chat = $loadChat();
@@ -216,8 +218,15 @@ try {
       $out(['ok' => true]);
 
     case 'new':
-      $id = whatsapp_att_new_chat($pdo, $cid, $uid, (string)($_POST['phone'] ?? ''), (string)($_POST['text'] ?? ''));
+      $tpl = json_decode((string)($_POST['tpl'] ?? ''), true);
+      $id = whatsapp_att_new_chat($pdo, $cid, $uid, (string)($_POST['phone'] ?? ''), (string)($_POST['text'] ?? ''), is_array($tpl) && !empty($tpl['name']) ? $tpl : null);
       $out(['ok' => true, 'id' => $id]);
+
+    case 'template':
+      // API Oficial: modelo aprovado (fora da janela de 24 h ou para retomar a conversa).
+      $tpl = json_decode((string)($_POST['tpl'] ?? ''), true);
+      whatsapp_att_send_template($pdo, $cid, $loadChat(), $uid, $supervisor, is_array($tpl) ? $tpl : []);
+      $out(['ok' => true, 'sent' => true]);
   }
   $out(['ok' => false, 'error' => 'Ação inválida.'], 400);
 } catch (Throwable $e) {

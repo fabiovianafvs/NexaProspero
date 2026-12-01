@@ -381,15 +381,20 @@ admin_topbar('Central - WhatsApp automático', 'whatsapp');
     </form>
   </div>
 
+  <?php $waOficial = ($cfg['provider'] ?? '') === 'OFICIAL'; ?>
   <div class="wa-card">
-    <h2 class="wa-title">Conexão por QR Code</h2>
-    <div class="wa-muted" style="margin:6px 0 10px;">Sessão WhatsApp atual: <b>company-<?= htmlspecialchars($serviceCompanyId) ?></b>. Empresa operacional no Nexa: <b><?= (int)$waCompanyId ?></b><?php if($waCrossContext): ?> (selecionada pelo F11)<?php endif; ?>.</div>
+    <h2 class="wa-title"><?= $waOficial ? 'Conexão pela API Oficial da Meta' : 'Conexão por QR Code' ?></h2>
+    <?php if ($waOficial): ?>
+    <div class="wa-muted" style="margin:6px 0 10px;">Este WhatsApp funciona pela <b>API Oficial da Meta</b> (sem QR Code). Dados da Meta, modelos aprovados e webhook ficam em <?php if (!$waCrossContext): ?><a href="whatsapp_oficial.php"><b>WhatsApp → API Oficial</b></a><?php else: ?><b>WhatsApp → API Oficial</b> (na própria empresa, sem F11)<?php endif; ?>.</div>
+    <?php else: ?>
+    <div class="wa-muted" style="margin:6px 0 10px;">Sessão WhatsApp atual: <b>company-<?= htmlspecialchars($serviceCompanyId) ?></b>. Empresa operacional no Nexa: <b><?= (int)$waCompanyId ?></b><?php if($waCrossContext): ?> (selecionada pelo F11)<?php endif; ?>.<?php if (!$waCrossContext): ?> Prefere a API Oficial da Meta (sem QR Code)? <a href="whatsapp_oficial.php"><b>Configurar API Oficial</b></a>.<?php endif; ?></div>
+    <?php endif; ?>
     <div style="display:flex;justify-content:space-between;gap:10px;align-items:center;flex-wrap:wrap;margin:10px 0 14px;">
       <span id="waStatus" class="wa-status warn">Verificando...</span>
       <div class="wa-actions" style="margin:0;">
         <button class="btn" type="button" id="btnRefresh">Atualizar</button>
-        <button class="btn" type="button" id="btnRepair">Corrigir conexão</button>
-        <button class="btn" type="button" id="btnLogout">Desconectar</button>
+        <button class="btn" type="button" id="btnRepair"<?= $waOficial ? ' style="display:none"' : '' ?>>Corrigir conexão</button>
+        <button class="btn" type="button" id="btnLogout"<?= $waOficial ? ' style="display:none"' : '' ?>>Desconectar</button>
       </div>
     </div>
     <div class="qr-box" id="qrBox">

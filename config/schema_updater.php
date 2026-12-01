@@ -920,6 +920,16 @@ if (!function_exists('nexa_schema_updater_registry')) {
         'sha256' => '0c5a4fdcc9a7a889620413db8fa26eb6cb5eb5169e2c73194cde81e3e219ec05',
         'order' => 202611300400,
       ],
+      [
+        'id' => '20261201_whatsapp_api_oficial_v1',
+        'module' => 'whatsapp_api_oficial',
+        'version' => 202612010100,
+        'label' => 'WhatsApp - API Oficial v1',
+        'description' => 'Permite usar a API Oficial do WhatsApp (Meta) no lugar do QR Code: guarda os dados da Meta de cada empresa (token e chave secreta criptografados), os modelos aprovados e a janela de 24 h de cada número, e acrescenta o modelo aprovado na fila de envio e nas campanhas. Nada muda para quem continua no QR Code.',
+        'file' => __DIR__ . '/../db/20261201_whatsapp_api_oficial_v1.sql',
+        'sha256' => '088ff5cae611abddb144fb92c75fd0e8ea214442472104fa5d167b64d4c47e8f',
+        'order' => 202612010100,
+      ],
     ];
   }
 }

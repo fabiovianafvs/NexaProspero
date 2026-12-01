@@ -230,9 +230,19 @@ admin_topbar('Campanhas do WhatsApp', 'whatsapp_campanhas');
       </div>
       <?php endif; ?>
       <label style="display:flex;gap:8px;align-items:center;font-weight:700;font-size:13px"><input type="hidden" name="only_customers" value="0"><input type="checkbox" name="only_customers" value="1" <?= $onlyCust ? 'checked' : '' ?>> Só cadastros marcados como <b>cliente</b> (fora fornecedores e outros)</label>
-      <div class="wcp-field"><label>Mensagem</label>
+      <?php
+        // API Oficial (Meta): campanha sai por um modelo aprovado; o texto livre só vale no QR Code.
+        [$wcpOficial, $wcpTplOwner] = wa_camp_oficial($pdo, $cid);
+        if ($wcpOficial):
+          require_once __DIR__ . '/_whatsapp_oficial_modelo.php';
+          $wcpSel = $formIn !== null ? wa_of_selection_normalize($formIn['wa_template'] ?? null) : wa_of_selection_normalize($o['wa_template'] ?? null);
+      ?>
+      <div class="wcp-field"><label>Modelo aprovado pela Meta (API Oficial)</label>
+        <?= waof_picker('wa_template', wa_of_templates($pdo, $wcpTplOwner), $wcpSel, wa_camp_variables(), ['hint' => 'Esta empresa usa a API Oficial do WhatsApp: campanhas só saem por modelo aprovado. Em cada variável do modelo, escreva um texto ou clique num dado do cliente. Modelos novos: crie na Meta e clique em <b>Atualizar modelos</b> em WhatsApp → API Oficial.']) ?></div>
+      <?php endif; ?>
+      <div class="wcp-field"><label><?= $wcpOficial ? 'Mensagem (usada só se a empresa voltar para o QR Code — opcional)' : 'Mensagem' ?></label>
         <div class="wcp-vars"><?php foreach (wa_camp_variables() as $tok => $lbl): ?><button type="button" data-var="<?= $h($tok) ?>" title="<?= $h($lbl) ?>"><?= $h($lbl) ?></button><?php endforeach; ?></div>
-        <textarea name="message" id="wcpMsg" maxlength="3000" required><?= $h($v('message', $defaultMsg)) ?></textarea>
+        <textarea name="message" id="wcpMsg" maxlength="3000"<?= $wcpOficial ? '' : ' required' ?>><?= $h($v('message', $defaultMsg)) ?></textarea>
         <div class="wcp-muted">Clique num botão acima para colocar o dado de cada pessoa no texto. Use *asteriscos* para negrito.</div></div>
     </div>
     <div>

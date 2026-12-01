@@ -71,7 +71,7 @@ if (!function_exists('access_permissions_catalog')) {
       'manutencao_produtos' => ['label' => 'Manutenção de Produtos', 'group' => 'Utilitários', 'module' => '*', 'pages' => ['utilitarios_manutencao_produtos.php'], 'nav' => ['manutencao_produtos']],
 
       // WhatsApp
-      'whatsapp' => ['label' => 'WhatsApp', 'group' => 'WhatsApp', 'module' => '*', 'pages' => ['whatsapp.php','whatsapp_api.php'], 'nav' => ['whatsapp']],
+      'whatsapp' => ['label' => 'WhatsApp', 'group' => 'WhatsApp', 'module' => '*', 'pages' => ['whatsapp.php','whatsapp_api.php','whatsapp_oficial.php'], 'nav' => ['whatsapp']],
       'whatsapp_modelos' => ['label' => 'Modelo de Mensagens', 'group' => 'WhatsApp', 'module' => '*', 'pages' => ['whatsapp_modelos.php'], 'nav' => ['whatsapp_modelos']],
       'whatsapp_fila' => ['label' => 'Fila de Envio', 'group' => 'WhatsApp', 'module' => '*', 'pages' => ['whatsapp_fila.php'], 'nav' => ['whatsapp_fila']],
       'whatsapp_atendimento' => ['label' => 'Atendimento (conversas)', 'group' => 'WhatsApp', 'module' => 'whatsapp_chatbot', 'pages' => ['whatsapp_atendimento.php', 'whatsapp_atendimento_api.php', 'whatsapp_midia.php'], 'nav' => ['whatsapp_atendimento']],

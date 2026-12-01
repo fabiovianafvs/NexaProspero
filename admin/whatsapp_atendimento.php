@@ -21,6 +21,16 @@ if (function_exists('nexa_realtime_browser_config')) {
   try { $rt = nexa_realtime_browser_config($cid, $uid); } catch (Throwable $e) {}
 }
 $myName = whatsapp_bot_user_name($pdo, $cid, $uid);
+// API Oficial (Meta): janela de 24 h e modelos aprovados.
+$waaWa = whatsapp_load_config($pdo, $cid, false, true);
+$waaOficial = ($waaWa['provider'] ?? '') === 'OFICIAL';
+$waaTemplates = [];
+if ($waaOficial) {
+  require_once __DIR__ . '/../config/whatsapp_oficial.php';
+  require_once __DIR__ . '/_whatsapp_oficial_modelo.php';
+  $waaTemplates = wa_of_templates($pdo, (int)($waaWa['oficial_company_id'] ?? $cid));
+}
+$waaTplVars = ['{{primeiro_nome}}' => 'Primeiro nome', '{{nome}}' => 'Nome', '{{empresa}}' => 'Empresa', '{{atendente}}' => 'Meu nome', '{{data}}' => 'Data de hoje'];
 function waa_h($v): string { return htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8'); }
 
 admin_topbar('Atendimento WhatsApp', 'whatsapp_atendimento');
@@ -104,6 +114,7 @@ admin_topbar('Atendimento WhatsApp', 'whatsapp_atendimento');
 .waa-delmsg{color:#667781;font-style:italic}
 .waa-edited{font-style:italic;margin-right:4px}
 .waa-schedmark{margin-right:4px;color:#0369a1}
+.waa-winbar{background:#fffbeb;border-top:1px solid #fde68a;padding:7px 12px;display:none;gap:10px;align-items:center;font-size:13px;color:#78350f}.waa-winbar.on{display:flex}.waa-winbar span{flex:1;min-width:0}
 .waa-schedbar{background:#e0f2fe;border-top:1px solid #bae6fd;padding:7px 12px;display:none;gap:10px;align-items:center;font-size:13px;color:#075985}.waa-schedbar.on{display:flex}
 .waa-schedbar span{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .waa-sdq{display:flex;gap:6px;flex-wrap:wrap}.waa-sdq button{border:1px solid #cbd5e1;background:#fff;border-radius:999px;padding:4px 10px;font-size:12px;font-weight:700;color:#0b1f5b;cursor:pointer}.waa-sdq button:hover{border-color:#00a884;color:#008069}
@@ -163,6 +174,7 @@ admin_topbar('Atendimento WhatsApp', 'whatsapp_atendimento');
       <div class="waa-banner" id="waaBanner" style="display:none"></div>
       <div class="waa-answers" id="waaAnswers" style="display:none"></div>
       <div class="waa-msgs" id="waaMsgs"></div>
+      <div class="waa-winbar" id="waaWinBar"><span id="waaWinText"></span><button class="waa-btn g" type="button" id="waaWinTpl">📋 Enviar modelo</button></div>
       <div class="waa-schedbar" id="waaSchedBar"><span id="waaSchedText"></span><button class="waa-btn" type="button" id="waaSchedSee">Ver</button></div>
       <div class="waa-replybar" id="waaReplyBar"><div class="waa-q" id="waaReplyQ"></div><button class="waa-btn" type="button" id="waaReplyCancel" title="Cancelar resposta">✕</button></div>
       <div class="waa-filebar" id="waaFileBar"><img id="waaFileThumb" class="waa-fthumb" alt="" hidden><span id="waaFileName"></span><input id="waaCaption" placeholder="Legenda (opcional)"><button class="waa-btn g" type="button" id="waaFileSend">Enviar</button><button class="waa-btn" type="button" id="waaFileCancel">✕</button></div>
@@ -172,6 +184,7 @@ admin_topbar('Atendimento WhatsApp', 'whatsapp_atendimento');
         <button class="waa-ico" type="button" id="waaQuickBtn" title="Mensagens rápidas (ou digite / no início da mensagem)">⚡</button>
         <button class="waa-ico" type="button" id="waaAttach" title="Anexar arquivo (ou cole um print com Ctrl+V)">📎</button>
         <button class="waa-ico" type="button" id="waaContactBtn" title="Enviar um contato">👤</button>
+        <button class="waa-ico" type="button" id="waaTplBtn" title="Enviar um modelo aprovado pela Meta (API Oficial)" style="display:none">📋</button>
         <button class="waa-ico" type="button" id="waaSchedBtn" title="Programar mensagem (escolha o dia e a hora e ela sai sozinha)" style="display:none">🕒</button>
         <textarea id="waaText" rows="1" placeholder="Digite uma mensagem ou / para mensagens rápidas" title="Enter envia; Shift+Enter quebra a linha; / abre as mensagens rápidas"></textarea>
         <button class="waa-send" type="button" id="waaMic" title="Gravar áudio" style="display:none">🎤</button>
@@ -260,11 +273,19 @@ admin_topbar('Atendimento WhatsApp', 'whatsapp_atendimento');
   <div style="display:flex;gap:8px;justify-content:flex-end"><button class="waa-btn" type="button" id="sdReset" style="display:none">Nova mensagem</button><button class="waa-btn g" type="button" id="sdGo">Programar</button></div>
   <div><label id="sdListTitle" style="display:none">Mensagens programadas nesta conversa</label><div class="waa-sdl" id="sdList"></div></div>
 </div></div>
-<div class="waa-modal" id="mNew"><div class="waa-card">
+<?php if ($waaOficial): ?>
+<div class="waa-modal" id="mTpl"><div class="waa-card wide">
+  <div class="waa-pf-top"><div style="flex:1"><h3>Enviar modelo aprovado</h3><div class="waa-sub">API Oficial do WhatsApp: depois de 24 horas sem mensagem do cliente, só é possível enviar um modelo aprovado pela Meta. Quando o cliente responder, a conversa volta ao normal.</div></div><button class="waa-btn" type="button" data-close>✕</button></div>
+  <div id="tplBox"><?= $waaTemplates ? waof_picker('tpl', $waaTemplates, null, $waaTplVars) : '<div class="waa-sub">Nenhum modelo aprovado carregado. Crie os modelos na Meta e clique em <b>Atualizar modelos</b> em WhatsApp → API Oficial.</div>' ?></div>
+  <div style="display:flex;gap:8px;justify-content:flex-end"><button class="waa-btn" type="button" data-close>Cancelar</button><button class="waa-btn g" type="button" id="tplGo"<?= $waaTemplates ? '' : ' disabled' ?>>Enviar modelo</button></div>
+</div></div>
+<?php endif; ?>
+<div class="waa-modal" id="mNew"><div class="waa-card<?= $waaOficial ? ' wide' : '' ?>">
   <h3>Nova conversa</h3>
   <div style="position:relative"><label>Buscar contato (nome, cliente, telefone)</label><input id="nSearch" autocomplete="off" placeholder="Digite para buscar no cadastro de contatos e pessoas"><div id="nResults" class="waa-cres"></div></div>
   <div><label>Celular com DDD</label><input id="nPhone" inputmode="tel" placeholder="(31) 99999-9999"></div>
-  <div><label>Mensagem</label><textarea id="nText" rows="3"></textarea></div>
+  <?php if ($waaOficial): ?><div id="nTplBox"><label>Modelo aprovado (API Oficial — para iniciar a conversa)</label><?= waof_picker('ntpl', $waaTemplates, null, $waaTplVars, ['empty' => '— Sem modelo (só se o cliente escreveu nas últimas 24 h) —']) ?></div><?php endif; ?>
+  <div><label><?= $waaOficial ? 'Mensagem (só sai se o cliente escreveu nas últimas 24 h)' : 'Mensagem' ?></label><textarea id="nText" rows="3"></textarea></div>
   <div style="display:flex;gap:8px;justify-content:flex-end"><button class="waa-btn" type="button" data-close>Cancelar</button><button class="waa-btn g" type="button" id="nGo">Enviar</button></div>
 </div></div>
 
@@ -521,7 +542,7 @@ admin_topbar('Atendimento WhatsApp', 'whatsapp_atendimento');
     try {
       const d = await api('chat', { id });
       if (chatId !== id) return;
-      chat = d.chat; renderHead(); setSched(d);
+      chat = d.chat; renderHead(); setSched(d); setOficial(d);
       $('waaMsgs').innerHTML = d.messages.map(bubble).join('') || '<div class="waa-sys">Sem mensagens.</div>';
       if (d.messages.length) lastId = d.messages[d.messages.length - 1].id;
       $('waaMsgs').scrollTop = $('waaMsgs').scrollHeight;
@@ -543,7 +564,7 @@ admin_topbar('Atendimento WhatsApp', 'whatsapp_atendimento');
     busy = true;
     try {
       const d = await api('chat', { id: chatId, after: lastId });
-      chat = d.chat; renderHead(); setSched(d);
+      chat = d.chat; renderHead(); setSched(d); setOficial(d);
       applyTicks(d.ticks);
       if (d.messages.length) {
         const box = $('waaMsgs');
@@ -937,6 +958,27 @@ admin_topbar('Atendimento WhatsApp', 'whatsapp_atendimento');
   // Ações
   const open = (id) => $(id).classList.add('on');
 
+  // API Oficial (Meta): janela de 24 h e modelos aprovados (📋).
+  let oficial = null;
+  function setOficial(d) {
+    oficial = d.oficial || null;
+    $('waaTplBtn').style.display = oficial ? '' : 'none';
+    const bar = $('waaWinBar');
+    if (!oficial || oficial.open) { bar.classList.remove('on'); return; }
+    $('waaWinText').textContent = '⏱ Janela de 24 h fechada: o cliente não escreve há mais de 24 horas. '
+      + (oficial.fallback_text ? 'O que você escrever sai pelo modelo "' + oficial.fallback_text + '".' : 'Só é possível enviar um modelo aprovado.');
+    bar.classList.add('on');
+  }
+  const openTpl = () => { if (!$('mTpl')) return; $('mTpl').classList.add('on'); };
+  $('waaTplBtn').addEventListener('click', openTpl);
+  $('waaWinTpl').addEventListener('click', openTpl);
+  if ($('tplGo')) $('tplGo').addEventListener('click', async () => {
+    const v = window.NexaWaOf ? window.NexaWaOf.value($('tplBox').querySelector('.waof-pick')) : null;
+    if (!v) { alert('Escolha o modelo.'); return; }
+    const d = await act('template', { tpl: JSON.stringify(v) });
+    if (d) $('mTpl').classList.remove('on');
+  });
+
   // Mensagens programadas (🕒): escolhe o dia e a hora; o agendador envia sozinho.
   let schedReady = false, schedCan = false, schedItems = [], sdEditId = 0;
   const fmtAt = (s) => { s = String(s || ''); return s.slice(8, 10) + '/' + s.slice(5, 7) + '/' + s.slice(0, 4) + ' às ' + s.slice(11, 16); };
@@ -1095,7 +1137,9 @@ admin_topbar('Atendimento WhatsApp', 'whatsapp_atendimento');
   try { const u = new URL(location.href); if (u.searchParams.get('novo')) startNew(u.searchParams.get('novo'), u.searchParams.get('nome') || ''); } catch (_) {}
   $('nGo').addEventListener('click', async () => {
     try {
-      const d = await api('new', { phone: $('nPhone').value, text: $('nText').value }, true);
+      const nPick = document.querySelector('#nTplBox .waof-pick');
+      const nTpl = nPick && window.NexaWaOf ? window.NexaWaOf.value(nPick) : null;
+      const d = await api('new', { phone: $('nPhone').value, text: $('nText').value, tpl: nTpl ? JSON.stringify(nTpl) : '' }, true);
       $('mNew').classList.remove('on'); tab = 'meus'; await loadList(); openChat(d.id);
     } catch (e) { fail(e); }
   });

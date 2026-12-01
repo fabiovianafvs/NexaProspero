@@ -71,8 +71,15 @@ if (!function_exists('wa_cob_normalize_steps')) {
       $days = (int)($s['days'] ?? 0);
       if ($days < -30 || $days > 365) continue;
       $msg = trim(str_replace("\r\n", "\n", (string)($s['message'] ?? '')));
-      if ($msg === '') continue;
+      // API Oficial: modelo aprovado da etapa (o texto fica para o QR Code).
+      $tpl = null;
+      if (is_array($s['template'] ?? null) && !empty($s['template']['name'])) {
+        if (!function_exists('wa_of_selection_normalize')) require_once __DIR__ . '/whatsapp_oficial.php';
+        $tpl = wa_of_selection_normalize($s['template']);
+      }
+      if ($msg === '' && !$tpl) continue;
       $out[$days] = ['days' => $days, 'active' => !empty($s['active']) ? 1 : 0, 'message' => mb_substr($msg, 0, 2000)];
+      if ($tpl) $out[$days]['template'] = $tpl;
     }
     ksort($out);
     return array_values(array_slice($out, 0, 10, true));
@@ -100,19 +107,30 @@ if (!function_exists('wa_cob_config_save')) {
     if (!preg_match('/^([01]\d|2[0-3]):[0-5]\d$/', $time)) throw new RuntimeException('Hora do envio inválida.');
     $steps = [];
     $seen = [];
+    // Modelos escolhidos antes (tela sem o seletor, quando a empresa usa o QR Code): ficam guardados.
+    $prevTpl = [];
+    foreach ((config_store_get($pdo, $companyId, WA_COB_CONFIG_KEY)['steps'] ?? []) as $ps) {
+      if (is_array($ps) && is_array($ps['template'] ?? null)) $prevTpl[(int)($ps['days'] ?? 0)] = $ps['template'];
+    }
     foreach ((array)($in['steps'] ?? []) as $s) {
       if (!is_array($s)) continue;
       $msg = trim((string)($s['message'] ?? ''));
       $daysRaw = trim((string)($s['days'] ?? ''));
-      if ($msg === '' && $daysRaw === '') continue; // linha vazia
+      $tpl = null;
+      if (is_array($s['tpl'] ?? null)) {
+        if (!function_exists('wa_of_selection_normalize')) require_once __DIR__ . '/whatsapp_oficial.php';
+        $tpl = wa_of_selection_normalize($s['tpl']);
+      }
+      if ($msg === '' && $daysRaw === '' && !$tpl) continue; // linha vazia
       if (!preg_match('/^-?\d{1,3}$/', $daysRaw)) throw new RuntimeException('Dias da régua inválidos: use números (negativo = antes do vencimento).');
       $days = (int)$daysRaw;
       if ($days < -30 || $days > 365) throw new RuntimeException('Os dias da régua vão de 30 dias antes (-30) até 365 dias depois.');
       if (isset($seen[$days])) throw new RuntimeException('Há duas etapas com ' . $days . ' dia(s). Cada etapa precisa de um dia diferente.');
-      if ($msg === '') throw new RuntimeException('Escreva a mensagem da etapa de ' . $days . ' dia(s).');
+      if (!$tpl && !array_key_exists('tpl', $s) && isset($prevTpl[$days])) $tpl = $prevTpl[$days];
+      if ($msg === '' && !$tpl) throw new RuntimeException('Escreva a mensagem da etapa de ' . $days . ' dia(s).');
       if (mb_strlen($msg) > 2000) throw new RuntimeException('Mensagem muito longa (máximo 2.000 caracteres).');
       $seen[$days] = true;
-      $steps[] = ['days' => $days, 'active' => !empty($s['active']) ? 1 : 0, 'message' => $msg];
+      $steps[] = ['days' => $days, 'active' => !empty($s['active']) ? 1 : 0, 'message' => $msg] + ($tpl ? ['template' => $tpl] : []);
     }
     if (!$steps) throw new RuntimeException('Cadastre pelo menos uma etapa na régua.');
     if (count($steps) > 10) throw new RuntimeException('Use no máximo 10 etapas.');
@@ -185,6 +203,33 @@ if (!function_exists('wa_cob_money')) {
   function wa_cob_money($v): string { return 'R$ ' . number_format((float)$v, 2, ',', '.'); }
 }
 
+if (!function_exists('wa_cob_template_variables')) {
+  /** Variáveis para os modelos da API Oficial (as da mensagem + linha digitável e Pix). */
+  function wa_cob_template_variables(): array {
+    return wa_cob_variables() + ['{{linha_digitavel}}' => 'Linha digitável', '{{pix_copia_cola}}' => 'Pix copia e cola'];
+  }
+}
+
+if (!function_exists('wa_cob_vars')) {
+  /** Dados de um título para as variáveis (sem as chaves {{ }}). */
+  function wa_cob_vars(array $title, int $days, string $company, array $charge): array {
+    $name = trim((string)($title['name'] ?? ''));
+    $first = (string)(preg_split('/\s+/u', $name, -1, PREG_SPLIT_NO_EMPTY)[0] ?? $name);
+    $first = mb_convert_case(mb_strtolower($first, 'UTF-8'), MB_CASE_TITLE, 'UTF-8');
+    return [
+      'primeiro_nome' => $first, 'nome' => $name, 'empresa' => $company,
+      'valor' => wa_cob_money($title['open_amount'] ?? 0),
+      'vencimento' => !empty($title['due_date']) ? date('d/m/Y', strtotime((string)$title['due_date'])) : '',
+      'dias' => (string)abs($days),
+      'descricao' => trim((string)($title['description'] ?? '')),
+      'documento' => trim((string)($title['document_number'] ?? '')),
+      'parcela' => trim((string)($title['installment'] ?? '')),
+      'linha_digitavel' => (string)($charge['line'] ?? ''),
+      'pix_copia_cola' => (string)($charge['pix'] ?? ''),
+    ];
+  }
+}
+
 if (!function_exists('wa_cob_render')) {
   /** Mensagem da etapa para um título: [texto principal, Pix copia e cola (ou '')]. */
   function wa_cob_render(string $message, array $title, int $days, string $company, array $charge, bool $includePayment): array {
@@ -224,6 +269,9 @@ if (!function_exists('wa_cob_plan')) {
     $already = $pdo->prepare('SELECT 1 FROM whatsapp_billing_sends WHERE company_id=? AND receivable_id=? AND step_days=? AND due_date=? LIMIT 1');
     $perPerson = [];
     $out = [];
+    // API Oficial (Meta): cada etapa sai pelo modelo aprovado escolhido (Pix e linha digitável vão nas variáveis).
+    [$oficial, $tplOwner] = wa_camp_oficial($pdo, $companyId);
+    $tplMeta = [];
     foreach ($cfg['steps'] as $step) {
       if (empty($step['active'])) continue;
       $days = (int)$step['days'];
@@ -232,18 +280,28 @@ if (!function_exists('wa_cob_plan')) {
         $phone = wa_camp_phone((string)($t['whatsapp'] ?? ''), (string)($t['phone'] ?? ''));
         $charge = wa_cob_charge($pdo, $companyId, (int)$t['id']);
         [$text, $pix] = wa_cob_render((string)$step['message'], $t, $days, $company, $charge, (bool)$cfg['include_payment']);
+        $tpl = null;
+        $sel = $oficial && is_array($step['template'] ?? null) ? $step['template'] : null;
+        if ($sel) {
+          $mk = $sel['name'] . '|' . $sel['lang'];
+          if (!array_key_exists($mk, $tplMeta)) $tplMeta[$mk] = wa_of_template_find($pdo, $tplOwner, $sel['name'], $sel['lang']);
+          $tpl = wa_of_selection_render($sel, wa_cob_vars($t, $days, $company, $charge));
+          $text = wa_of_template_text($tplMeta[$mk], $tpl);
+          $pix = ''; // fora da janela de 24 h só o modelo é entregue: o Pix vai numa variável do modelo
+        }
         $skip = '';
         $already->execute([$companyId, (int)$t['id'], $days, $due]);
         if ($already->fetchColumn()) $skip = 'Já enviado';
         elseif (!empty($t['no_billing_whatsapp'])) $skip = 'Cliente marcado para não receber cobrança no WhatsApp';
         elseif ($phone === '') $skip = 'Sem celular no cadastro';
+        elseif ($oficial && !$sel) $skip = 'Etapa sem modelo aprovado (API Oficial do WhatsApp)';
         elseif ($cfg['respect_optout'] && wa_camp_is_optout($optouts, $phone)) $skip = 'Pediu para não receber (PARAR)';
         else {
           $k = (int)$t['person_id'];
           $perPerson[$k] = ($perPerson[$k] ?? 0) + 1;
           if ($perPerson[$k] > $cfg['max_per_person']) $skip = 'Limite de lembretes por pessoa no dia';
         }
-        $out[] = ['step' => $days, 'due' => $due, 'title' => $t, 'phone' => $phone, 'text' => $text, 'pix' => $pix, 'has_boleto' => $charge ? 1 : 0, 'skip' => $skip];
+        $out[] = ['step' => $days, 'due' => $due, 'title' => $t, 'phone' => $phone, 'text' => $text, 'pix' => $pix, 'has_boleto' => $charge ? 1 : 0, 'skip' => $skip, 'template' => $tpl];
       }
     }
     return $out;
@@ -269,7 +327,8 @@ if (!function_exists('wa_cob_run')) {
     $now = date('Y-m-d H:i:s');
     $run = $runDay->format('Y-m-d');
     $ins = $pdo->prepare('INSERT INTO whatsapp_billing_sends (company_id, receivable_id, person_id, step_days, due_date, run_date, name, phone, amount, message, has_boleto, status, reason, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
-    $out = $pdo->prepare("INSERT INTO whatsapp_outbox (company_id, pedido_id, tipo, destino, mensagem, status, next_attempt_at, created_at) VALUES (?, NULL, 'cobranca', ?, ?, 'PENDENTE', ?, ?)");
+    $tplCol = wa_camp_tpl_columns($pdo);
+    $out = $pdo->prepare("INSERT INTO whatsapp_outbox (company_id, pedido_id, tipo, destino, mensagem, status, next_attempt_at, created_at" . ($tplCol ? ', template_json' : '') . ") VALUES (?, NULL, 'cobranca', ?, ?, 'PENDENTE', ?, ?" . ($tplCol ? ', ?' : '') . ")");
     $link = $pdo->prepare('UPDATE whatsapp_billing_sends SET outbox_id=?, pix_outbox_id=? WHERE company_id=? AND id=?');
     $at = wa_camp_next_slot($pdo, $companyId, $campCfg, ['cobranca']);
     foreach ($plan as $p) {
@@ -293,12 +352,14 @@ if (!function_exists('wa_cob_run')) {
       $sendId = (int)$pdo->lastInsertId();
       if ($status !== 'NA_FILA') { $res[$status === 'SIMULADO' ? 'simulado' : 'ignorado']++; continue; }
       $when = date('Y-m-d H:i:s', $at);
-      $out->execute([$companyId, mb_substr($p['phone'], 0, 30), $p['text'], $when, $when]);
+      $vals = [$companyId, mb_substr($p['phone'], 0, 30), $p['text'], $when, $when];
+      if ($tplCol) $vals[] = !empty($p['template']) ? json_encode($p['template'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) : null;
+      $out->execute($vals);
       $mainId = (int)$pdo->lastInsertId();
       $pixId = null;
       if ($p['pix'] !== '') {
         $whenPix = date('Y-m-d H:i:s', $at + 4);
-        $out->execute([$companyId, mb_substr($p['phone'], 0, 30), $p['pix'], $whenPix, $whenPix]);
+        $out->execute(array_merge([$companyId, mb_substr($p['phone'], 0, 30), $p['pix'], $whenPix, $whenPix], $tplCol ? [null] : []));
         $pixId = (int)$pdo->lastInsertId();
       }
       $link->execute([$mainId, $pixId, $companyId, $sendId]);
