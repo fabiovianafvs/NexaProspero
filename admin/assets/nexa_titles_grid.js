@@ -6,15 +6,19 @@
  */
 (() => {
   'use strict';
-  // Painel "Colunas": abre por cima de tudo (posição fixa na tela), para não ficar cortado
-  // nem escondido atrás de cartões/tabelas com rolagem; fecha ao clicar fora ou rolar a página.
+  // Painel "Colunas": ao abrir, vai para o fim da página (document.body) em posição fixa, por cima
+  // de tudo — cabeçalhos e colunas fixas da tabela e cartões com overflow não o escondem mais.
+  // Ao fechar, volta para dentro do botão. Fecha ao clicar fora ou rolar a página.
+  const panelOf = d => d._ntgPanel || (d._ntgPanel = d.querySelector('.ntg-picker-panel'));
   function placePicker(d) {
-    const panel = d.querySelector('.ntg-picker-panel'), sum = d.querySelector('summary');
+    const panel = panelOf(d), sum = d.querySelector('summary');
     if (!panel || !sum) return;
-    if (!d.open) { panel.removeAttribute('style'); return; }
-    panel.style.position = 'fixed'; panel.style.left = '0px'; panel.style.top = '0px'; panel.style.right = 'auto';
+    if (!d.open) { panel.removeAttribute('style'); panel.classList.remove('ntg-picker-floating'); if (panel.parentNode !== d) d.appendChild(panel); return; }
+    if (panel.parentNode !== document.body) document.body.appendChild(panel);
+    panel.classList.add('ntg-picker-floating');
+    panel.style.left = '0px'; panel.style.top = '0px'; panel.style.right = 'auto'; panel.style.maxHeight = '';
     const o = panel.getBoundingClientRect();
-    const scale = panel.offsetWidth > 0 ? o.width / panel.offsetWidth : 1; // zoom do painel (ex.: 80% em notebooks)
+    const scale = panel.offsetWidth > 0 ? o.width / panel.offsetWidth : 1; // zoom da página (ex.: 80% em notebooks)
     const r = sum.getBoundingClientRect(), vw = window.innerWidth, vh = window.innerHeight;
     const w = o.width, below = vh - r.bottom - 12, above = r.top - 12;
     const up = below < Math.min(o.height, 260) && above > below;
@@ -27,9 +31,10 @@
     panel.style.top = Math.round((y - o.top) / scale) + 'px';
   }
   document.addEventListener('toggle', e => { if (e.target instanceof Element && e.target.matches('.ntg-picker')) placePicker(e.target); }, true);
-  document.addEventListener('pointerdown', e => { document.querySelectorAll('.ntg-picker[open]').forEach(d => { if (!d.contains(e.target)) d.open = false; }); });
-  window.addEventListener('resize', () => document.querySelectorAll('.ntg-picker[open]').forEach(placePicker));
-  window.addEventListener('scroll', e => { if (!(e.target instanceof Element && e.target.closest('.ntg-picker-panel'))) document.querySelectorAll('.ntg-picker[open]').forEach(d => { d.open = false; }); }, true);
+  const openPickers = () => Array.from(document.querySelectorAll('.ntg-picker[open]'));
+  document.addEventListener('pointerdown', e => { openPickers().forEach(d => { const p = panelOf(d); if (!d.contains(e.target) && !(p && p.contains(e.target))) d.open = false; }); });
+  window.addEventListener('resize', () => openPickers().forEach(placePicker));
+  window.addEventListener('scroll', e => { if (!(e.target instanceof Element && e.target.closest('.ntg-picker-panel'))) openPickers().forEach(d => { d.open = false; }); }, true);
   const ICONS = {
     edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L9 17l-4 1 1-4Z"/>',
     view: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>',
@@ -248,7 +253,14 @@
     tbody.querySelectorAll('.ntg-icons').forEach(box => { maxIcons = Math.max(maxIcons, box.querySelectorAll('.ntg-icon').length); });
     if (table.dataset.minIcons) maxIcons = Math.max(maxIcons, Number(table.dataset.minIcons) || 1);
     let measured = 0;
-    tbody.querySelectorAll('.ntg-actions .ntg-icons').forEach(box => { measured = Math.max(measured, box.scrollWidth); });
+    tbody.querySelectorAll('.ntg-actions .ntg-icons').forEach(box => {
+      // Mede sem quebra de linha e no tamanho natural: com muitas colunas na hora da montagem a célula
+      // ficava espremida e a coluna de ações saía estreita, escondendo botões.
+      const old = box.getAttribute('style');
+      box.style.flexWrap = 'nowrap'; box.style.width = 'max-content';
+      measured = Math.max(measured, box.scrollWidth);
+      if (old === null) box.removeAttribute('style'); else box.setAttribute('style', old);
+    });
     const actionsWidth = Math.min(420, Math.max(52, maxIcons * 34 + 10, measured ? measured + 14 : 0));
     table.querySelectorAll('.ntg-actions').forEach(el => setW(el, actionsWidth));
 

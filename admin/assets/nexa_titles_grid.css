@@ -4,6 +4,7 @@
 .ntg-toolbar{display:flex;align-items:center;gap:8px}
 .ntg-picker{position:relative}.ntg-picker>summary{list-style:none;cursor:pointer;white-space:nowrap}.ntg-picker>summary::-webkit-details-marker{display:none}
 .ntg-picker-panel{position:absolute;z-index:1200;right:0;top:calc(100% + 5px);width:280px;max-width:calc(100vw - 16px);max-height:70vh;overflow:auto;background:#fff;border:1px solid #cbd5e1;border-radius:12px;box-shadow:0 14px 38px #0f172a2b;padding:12px;box-sizing:border-box}
+.ntg-picker-panel.ntg-picker-floating{position:fixed;z-index:100040;right:auto}
 .ntg-picker-panel strong{display:block;margin-bottom:8px;color:#0f172a;font-size:13px}
 /* Lista de colunas compacta (duas colunas quando a tela permite), imune ao CSS dos formulários da página. */
 .ntg-picker-panel [data-ntg-columns]{display:grid;grid-template-columns:1fr;gap:1px 10px}
