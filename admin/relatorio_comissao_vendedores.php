@@ -159,7 +159,7 @@ $filtersLabel='Período '.rcv_date($from).' a '.rcv_date($to).($sellerLabel!==''
 .rcv-note{margin-top:10px;font-size:13px;color:#475569;line-height:1.45}.rcv-h2{margin:0 0 8px;color:var(--admin-primary);font-size:16px}.rcv-modes{display:inline-flex;border:1px solid #cbd5e1;border-radius:10px;overflow:hidden}.rcv-modes a{padding:7px 14px;font-weight:800;text-decoration:none;color:#334155;background:#fff}.rcv-modes a.on{background:var(--admin-primary,#1d4ed8);color:#fff}
 @media(max-width:1200px){.rcv-filter{grid-template-columns:1fr 1fr 1fr}.rcv-cards{grid-template-columns:1fr 1fr}}
 @media(max-width:700px){.rcv-filter,.rcv-cards{grid-template-columns:1fr}}
-@media screen{.rcv-print-head,.rcv-print-totals{display:none}}
+@media screen{.rcv-print-head,.rcv-print-totals,.rcv-print-foot{display:none}}
 @media print{
 html{zoom:1!important}html,body{height:auto!important;min-height:0!important;overflow:visible!important;background:#fff!important}
 body>*:not(.container),.container>*:not(.rcv-report),.rcv-noprint,.rcv-head,.rcv-cards{display:none!important}
@@ -182,6 +182,7 @@ body>*:not(.container),.container>*:not(.rcv-report),.rcv-noprint,.rcv-head,.rcv
 .rcv-table div[style]{font-size:6.5pt!important}
 .rcv-tag{padding:0 3px;font-size:6.5pt;border:.5px solid #999;background:#fff!important;color:#111!important}
 .rcv-note{font-size:6.5pt;margin-top:4px;color:#333}
+.rcv-print-foot{display:block;text-align:right;font-size:6.5pt;font-style:italic;color:#444;border-top:.5px solid #999;margin-top:6px;padding-top:2px;break-inside:avoid}
 a{color:inherit!important;text-decoration:none!important}
 *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
 @page{size:A4 landscape;margin:7mm}
@@ -240,5 +241,6 @@ a{color:inherit!important;text-decoration:none!important}
   <?php if(!$cols['items']): ?><br>Para gravar a comissão no faturamento (e o campo Comissão (%) aparecer no produto), aplique a atualização "Comissão por produto/serviço e por item da O.S. v1" no Atualizador do Banco.<?php elseif($liveCount>0): ?><br><?=(int)$liveCount?> item(ns) foram faturados antes desta atualização: a comissão deles é calculada com os percentuais atuais.<?php endif; ?>
 </div></div>
 <?php endif; ?>
+<div class="rcv-print-foot">Emitido por Software Nexa Próspero</div>
 </div>
 <?php admin_footer(); ?>
