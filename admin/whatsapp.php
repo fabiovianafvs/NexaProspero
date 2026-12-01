@@ -107,37 +107,50 @@ $storePhone = trim((string)($cfg['store_phone'] ?? ''));
 if ($storePhone === '') $storePhone = trim((string)($appCfg['whatsapp_loja'] ?? ''));
 $serviceCompanyId = whatsapp_service_company_id($cfg, $waCompanyId);
 
+// Tela larga: conexão, configurações e Pix lado a lado; modelos embaixo.
+$GLOBALS['ADMIN_LAYOUT_WIDE'] = true;
 admin_topbar('Central - WhatsApp automático', 'whatsapp');
 ?>
 
 <style>
+  /* Linha de cima: conexão | configurações | Pix. Embaixo: modelos (largura toda). */
   .wa-page{
-    max-width:1180px;
-    margin:14px auto 0;
+    margin:10px 0 0;
     display:grid;
-    grid-template-columns:minmax(300px,390px) minmax(0,1fr);
-    gap:18px;
+    grid-template-columns:minmax(320px,380px) minmax(0,1.15fr) minmax(0,1fr);
+    gap:14px;
     align-items:start;
   }
+  .wa-wide{grid-column:1 / -1}
   .wa-card{
     min-width:0;
     background:#fff;
     border:1px solid #dbeafe;
-    border-radius:22px;
-    padding:20px;
-    box-shadow:0 14px 34px rgba(11,31,91,.07);
+    border-radius:18px;
+    padding:14px 16px;
+    box-shadow:0 10px 26px rgba(11,31,91,.06);
   }
+  .wa-card h3{margin:0 0 4px;color:#0b1f5b;font-size:16px}
+  .wa-grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .wa-checks{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .wa-models{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:10px}
+  .wa-models label{font-size:12.5px}
+  .wa-tpls{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+  .wa-head{display:flex;justify-content:space-between;gap:10px;align-items:center;flex-wrap:wrap}
+  .wa-savebar{position:sticky;bottom:0;z-index:5;display:flex;gap:10px;flex-wrap:wrap;align-items:center;justify-content:flex-end;
+    background:rgba(255,255,255,.96);border:1px solid #dbeafe;border-radius:14px;padding:10px 14px;box-shadow:0 -6px 20px rgba(11,31,91,.08)}
+  .wa-savebar .wa-muted{margin-right:auto;font-size:12.5px}
   .wa-title{
-    margin:0 0 6px;
+    margin:0 0 4px;
     color:#0b1f5b;
-    font-size:24px;
+    font-size:18px;
     letter-spacing:-.03em;
     line-height:1.15;
   }
   .wa-muted{
     color:#64748b;
-    line-height:1.55;
-    font-size:14px;
+    line-height:1.45;
+    font-size:13px;
     overflow-wrap:anywhere;
   }
   .wa-status{
@@ -154,15 +167,15 @@ admin_topbar('Central - WhatsApp automático', 'whatsapp');
   .wa-status.ok{background:#ecfdf5;color:#047857}
   .wa-status.warn{background:#fff7ed;color:#c2410c}
   .wa-status.err{background:#fef2f2;color:#b91c1c}
-  .wa-form{display:grid;gap:12px;margin-top:14px}
-  .wa-form label{display:block;font-weight:850;color:#0f172a;margin-bottom:6px}
+  .wa-form{display:grid;gap:8px;margin-top:10px}
+  .wa-page label{display:block;font-weight:850;color:#0f172a;margin-bottom:4px;font-size:13px}
   .wa-form .field{
     width:100%;
     max-width:100%;
     min-width:0;
   }
-  .wa-form textarea.field{
-    min-height:160px;
+  .wa-page textarea.field{
+    min-height:120px;
     resize:vertical;
     font-family:ui-monospace,Consolas,monospace;
     line-height:1.45;
@@ -183,23 +196,27 @@ admin_topbar('Central - WhatsApp automático', 'whatsapp');
     font-weight:800;
   }
   .wa-check{
-    display:flex;
+    display:flex!important;
     align-items:flex-start;
-    gap:10px;
-    padding:12px;
+    gap:8px;
+    padding:8px 10px;
     border:1px solid #e2e8f0;
-    border-radius:16px;
+    border-radius:12px;
     background:#f8fbff;
+    margin:0!important;
+    font-weight:400!important;
   }
+  .wa-check b{font-size:13px}
+  .wa-check .wa-muted{font-size:12px}
   .wa-check input{margin-top:4px}
   .wa-actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:10px}
   .qr-box{
     display:flex;
     align-items:center;
     justify-content:center;
-    min-height:320px;
+    min-height:260px;
     border:1px dashed #bfdbfe;
-    border-radius:22px;
+    border-radius:16px;
     background:#f8fbff;
     padding:18px;
     text-align:center;
@@ -229,7 +246,7 @@ admin_topbar('Central - WhatsApp automático', 'whatsapp');
     word-break:break-word;
     font-size:12px;
     line-height:1.5;
-    max-height:220px;
+    max-height:160px;
     max-width:100%;
   }
   .wa-repair-box{
@@ -259,8 +276,15 @@ admin_topbar('Central - WhatsApp automático', 'whatsapp');
     max-width:1180px;
     margin:16px auto 0;
   }
+  @media(max-width:1280px){
+    .wa-page{grid-template-columns:minmax(300px,360px) minmax(0,1fr)}
+    .wa-page > .wa-pix{grid-column:2}
+    .wa-page > .wa-conn{grid-row:span 2}
+  }
   @media(max-width:980px){
-    .wa-page{grid-template-columns:1fr}
+    .wa-page,.wa-tpls,.wa-checks,.wa-grid2{grid-template-columns:1fr}
+    .wa-page > .wa-pix{grid-column:auto}
+    .wa-page > .wa-conn{grid-row:auto}
   }
 </style>
 
@@ -272,117 +296,14 @@ admin_topbar('Central - WhatsApp automático', 'whatsapp');
 <?php if ($msg): ?><div class="msg ok" style="margin-top:12px;"><?= htmlspecialchars($msg) ?></div><?php endif; ?>
 <?php if ($erro): ?><div class="msg err" style="margin-top:12px;"><?= htmlspecialchars($erro) ?></div><?php endif; ?>
 
-<div class="wa-page">
-  <div class="wa-card">
-    <h2 class="wa-title">Configuração do WhatsApp</h2>
-    <div class="wa-muted">
-      Conecte um WhatsApp por QR Code para envio automático das mensagens. Ao finalizar um pedido, a API conectada no Admin envia automaticamente ao cliente a mensagem completa do pedido. Ao mudar status, o sistema também pode avisar o cliente.
-    </div>
-
-    <form method="post" class="wa-form">
-      <?php if($waCrossContext): ?><input type="hidden" name="mc_ctx" value="<?= htmlspecialchars($waMcCtx) ?>"><input type="hidden" name="mc_csrf" value="<?= htmlspecialchars($waMcCsrf) ?>"><?php endif; ?>
-      <input type="hidden" name="service_url" value="<?= htmlspecialchars((string)($cfg['service_url'] ?: 'http://127.0.0.1:3333')) ?>">
-
-      <label>Token de segurança</label>
-      <div class="rowline">
-        <input class="field" name="api_token" value="<?= htmlspecialchars((string)$cfg['api_token']) ?>" placeholder="Clique em gerar token automático">
-        <button class="btn" type="submit" name="action" value="generate_token" onclick="return confirm('Gerar um novo token para esta empresa? O token anterior deixará de funcionar para esta conexão.');">Gerar token automático</button>
-      </div>
-      <div class="wa-muted">
-        O token agora pode ser gerado por empresa e registrado automaticamente no serviço da hospedagem.
-        Para isso, o arquivo <b>whatsapp-service/server.js</b> precisa estar atualizado para a versão com registro de tokens por empresa.
-      </div>
-
-      <label>WhatsApp da loja</label>
-      <input class="field" name="store_phone" value="<?= htmlspecialchars($storePhone) ?>" placeholder="Ex.: 31999999999">
-
-      <label>Tempo limite da conexão</label>
-      <input class="field" type="number" min="2" max="60" name="timeout_seconds" value="<?= (int)$cfg['timeout_seconds'] ?>">
-      <div class="wa-muted">Para envio automático com fallback visual, recomendamos 30 segundos.</div>
-
-      <label class="wa-check"><input type="checkbox" name="enabled" <?= !empty($cfg['enabled']) ? 'checked' : '' ?>><span><b>Ativar automação WhatsApp</b><br><span class="wa-muted">Se desativado, os botões manuais continuam funcionando.</span></span></label>
-      <label class="wa-check" style="background:#f8fbff;">
-        <input type="checkbox" checked disabled>
-        <span>
-          <b>Envio automático via API do Admin</b><br>
-          <span class="wa-muted">Ao finalizar o pedido, a API do WhatsApp conectado no Admin envia a mensagem automaticamente, sem abrir o botão manual.</span>
-        </span>
-      </label>
-      <label class="wa-check">
-        <input type="checkbox" name="send_order_confirmation_to_customer" <?= !empty($cfg['send_order_confirmation_to_customer']) ? 'checked' : '' ?>>
-        <span>
-          <b>Enviar pedido completo automaticamente para o cliente</b><br>
-          <span class="wa-muted">Envia ao WhatsApp informado no checkout a mensagem completa do pedido, no mesmo modelo da mensagem manual do WhatsApp.</span>
-        </span>
-      </label>
-      <label class="wa-check"><input type="checkbox" name="send_status_to_customer" <?= !empty($cfg['send_status_to_customer']) ? 'checked' : '' ?>><span><b>Enviar mudança de status para o cliente</b><br><span class="wa-muted">Ao confirmar, colocar em produção, sair para entrega, finalizar ou cancelar.</span></span></label>
-
-      <hr style="border:0;border-top:1px solid #e2e8f0;margin:10px 0;">
-      <h3 style="margin:0;color:#0b1f5b;">Pix na mensagem do pedido</h3>
-      <?php $pixCfg = is_array($cfg['pix'] ?? null) ? $cfg['pix'] : []; ?>
-      <label class="wa-check">
-        <input type="checkbox" name="pix_include_on_order" <?= !empty($pixCfg['include_on_order']) ? 'checked' : '' ?>>
-        <span>
-          <b>Mostrar dados do Pix quando o pagamento for Pix</b><br>
-          <span class="wa-muted">Quando a forma de pagamento do pedido for Pix, a mensagem enviada ao cliente incluirá a chave ou instrução abaixo.</span>
-        </span>
-      </label>
-      <label>Rótulo da linha Pix</label>
-      <input class="field" name="pix_label" value="<?= htmlspecialchars((string)($pixCfg['label'] ?? '🔑 Pix')) ?>" placeholder="🔑 Pix">
-      <label>Chave ou instrução Pix</label>
-      <textarea class="field" name="pix_details" rows="4" placeholder="Ex.: Chave Pix: 00.000.000/0001-00\nEnvie o comprovante neste WhatsApp."><?= htmlspecialchars((string)($pixCfg['details'] ?? '')) ?></textarea>
-      <div class="wa-muted">Esta informação só será adicionada quando a mensagem for de pedido e o pagamento for identificado como Pix. Nos demais pagamentos, a linha fica vazia.</div>
-
-      <hr style="border:0;border-top:1px solid #e2e8f0;margin:10px 0;">
-      <div style="display:flex;justify-content:space-between;gap:10px;align-items:center;flex-wrap:wrap;">
-        <h3 style="margin:0;color:#0b1f5b;">Modelos padrão por envio</h3>
-        <a class="btn" href="<?= htmlspecialchars(function_exists('multi_company_context_url') ? multi_company_context_url('whatsapp_modelos.php') : 'whatsapp_modelos.php') ?>">Cadastrar modelos</a>
-      </div>
-      <div class="wa-muted">A seleção é opcional. Enquanto estiver em <b>Usar mensagem atual</b>, o comportamento existente permanece sem alteração.</div>
-      <?php
-        $activeMessageModels = array_values(array_filter((array)($messageModels['items'] ?? []), static fn($m) => !empty($m['active'])));
-        $messageModelLabels = whatsapp_message_model_contexts();
-      ?>
-      <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;">
-        <?php foreach($messageModelLabels as $contextKey=>$contextLabel): ?>
-          <?php $contextModels = array_values(array_filter($activeMessageModels, static fn($m) => (string)($m['context'] ?? '') === (string)$contextKey)); ?>
-          <label><?= htmlspecialchars('Envio de ' . $contextLabel) ?>
-            <select class="field" name="message_model_<?= htmlspecialchars($contextKey) ?>">
-              <option value="0">Usar mensagem atual / padrão do sistema</option>
-              <?php foreach($contextModels as $modelItem): ?>
-                <option value="<?= (int)$modelItem['id'] ?>" <?= (int)($messageModels['defaults'][$contextKey] ?? 0)===(int)$modelItem['id']?'selected':'' ?>><?= htmlspecialchars((string)$modelItem['title']) ?></option>
-              <?php endforeach; ?>
-            </select>
-            <span class="wa-muted" style="display:block;margin-top:4px;">A origem do modelo é definida no cadastro em Modelos de Mensagens.</span>
-          </label>
-        <?php endforeach; ?>
-      </div>
-      <div class="wa-muted">Para Pedido, um modelo selecionado substitui o texto do campo legado abaixo em todos os envios que usam a mensagem completa. Para NF-e/NFC-e, a troca só ocorre no envio manual do PDF. Para boleto, o modelo é usado no novo botão de WhatsApp do Contas a Receber.</div>
-
-      <hr style="border:0;border-top:1px solid #e2e8f0;margin:10px 0;">
-      <h3 style="margin:0;color:#0b1f5b;">Modelos atuais (legado)</h3>
-      <div class="wa-muted">Edite o texto enviado ao cliente. Use as variáveis abaixo; linhas com variáveis vazias são removidas automaticamente.</div>
-      <div class="wa-vars">
-        <code>{{pedido_id}}</code><code>{{cliente}}</code><code>{{whatsapp}}</code><code>{{itens}}</code><code>{{subtotal}}</code><code>{{taxa_entrega}}</code><code>{{total}}</code><code>{{tipo_entrega}}</code><code>{{pagamento}}</code><code>{{pix_linha}}</code><code>{{pix_dados}}</code><code>{{data_hora_prevista}}</code><code>{{bairro}}</code><code>{{endereco}}</code><code>{{referencia}}</code><code>{{observacoes}}</code><code>{{status}}</code>
-      </div>
-
-      <label>Mensagem de pedido</label>
-      <textarea class="field" name="template_order_customer_full" rows="10"><?= htmlspecialchars((string)($cfg['templates']['order_customer_full'] ?? whatsapp_default_templates()['order_customer_full'])) ?></textarea>
-      <div class="wa-muted">Usada nos pedidos do checkout/catálogo e também nos pedidos lançados pelo PDV.</div>
-
-      <label>Mensagem ao alterar status</label>
-      <textarea class="field" name="template_status_customer" rows="7"><?= htmlspecialchars((string)($cfg['templates']['status_customer'] ?? whatsapp_default_templates()['status_customer'])) ?></textarea>
-      <div class="wa-muted">Variáveis extras: <code>{{status}}</code>, <code>{{mensagem_status}}</code>, <code>{{loja}}</code>.</div>
-
-      <div class="wa-actions">
-        <button class="btn btn-primary" type="submit" name="action" value="save">Salvar configurações</button>
-        <button class="btn" type="button" id="btnTest">Enviar teste</button>
-      </div>
-    </form>
-  </div>
+<form method="post" class="wa-page" id="waForm">
+  <?php if($waCrossContext): ?><input type="hidden" name="mc_ctx" value="<?= htmlspecialchars($waMcCtx) ?>"><input type="hidden" name="mc_csrf" value="<?= htmlspecialchars($waMcCsrf) ?>"><?php endif; ?>
+  <input type="hidden" name="service_url" value="<?= htmlspecialchars((string)($cfg['service_url'] ?: 'http://127.0.0.1:3333')) ?>">
+  <!-- Enter num campo = Salvar (e não "Gerar token"): o primeiro botão do formulário é o usado pelo navegador. -->
+  <button type="submit" name="action" value="save" tabindex="-1" aria-hidden="true" style="position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden"></button>
 
   <?php $waOficial = ($cfg['provider'] ?? '') === 'OFICIAL'; ?>
-  <div class="wa-card">
+  <div class="wa-card wa-conn">
     <h2 class="wa-title"><?= $waOficial ? 'Conexão pela API Oficial da Meta' : 'Conexão por QR Code' ?></h2>
     <?php if ($waOficial): ?>
     <div class="wa-muted" style="margin:6px 0 10px;">Este WhatsApp funciona pela <b>API Oficial da Meta</b> (sem QR Code). Dados da Meta, modelos aprovados e webhook ficam em <?php if (!$waCrossContext): ?><a href="whatsapp_oficial.php"><b>WhatsApp → API Oficial</b></a><?php else: ?><b>WhatsApp → API Oficial</b> (na própria empresa, sem F11)<?php endif; ?>.</div>
@@ -402,7 +323,97 @@ admin_topbar('Central - WhatsApp automático', 'whatsapp');
     </div>
     <div style="margin-top:12px;" class="log-note" id="waLog">Aguardando conexão...</div>
   </div>
-</div>
+
+  <div class="wa-card">
+    <h2 class="wa-title">Configuração do WhatsApp</h2>
+    <div class="wa-muted">Ao finalizar um pedido, o WhatsApp conectado envia ao cliente a mensagem completa do pedido; ao mudar o status, o sistema também pode avisar o cliente.</div>
+    <div class="wa-form">
+      <div>
+        <label>Token de segurança</label>
+        <div class="rowline">
+          <input class="field" name="api_token" value="<?= htmlspecialchars((string)$cfg['api_token']) ?>" placeholder="Clique em gerar token automático">
+          <button class="btn" type="submit" name="action" value="generate_token" style="flex:0 0 auto" onclick="return confirm('Gerar um novo token para esta empresa? O token anterior deixará de funcionar para esta conexão.');">Gerar token automático</button>
+        </div>
+        <div class="wa-muted" style="font-size:12px;margin-top:4px">Gerado por empresa e registrado automaticamente no serviço do WhatsApp.</div>
+      </div>
+      <div class="wa-grid2">
+        <div><label>WhatsApp da loja</label><input class="field" name="store_phone" value="<?= htmlspecialchars($storePhone) ?>" placeholder="Ex.: 31999999999"></div>
+        <div><label>Tempo limite da conexão (s)</label><input class="field" type="number" min="2" max="60" name="timeout_seconds" value="<?= (int)$cfg['timeout_seconds'] ?>" title="Recomendado: 30 segundos"></div>
+      </div>
+      <div class="wa-checks">
+        <label class="wa-check"><input type="checkbox" name="enabled" <?= !empty($cfg['enabled']) ? 'checked' : '' ?>><span><b>Ativar automação WhatsApp</b><br><span class="wa-muted">Se desativado, os botões manuais continuam funcionando.</span></span></label>
+        <label class="wa-check"><input type="checkbox" checked disabled><span><b>Envio automático via API do Admin</b><br><span class="wa-muted">Ao finalizar o pedido, envia sem abrir o botão manual.</span></span></label>
+        <label class="wa-check"><input type="checkbox" name="send_order_confirmation_to_customer" <?= !empty($cfg['send_order_confirmation_to_customer']) ? 'checked' : '' ?>><span><b>Enviar pedido completo para o cliente</b><br><span class="wa-muted">Ao WhatsApp do checkout, no mesmo modelo da mensagem manual.</span></span></label>
+        <label class="wa-check"><input type="checkbox" name="send_status_to_customer" <?= !empty($cfg['send_status_to_customer']) ? 'checked' : '' ?>><span><b>Enviar mudança de status para o cliente</b><br><span class="wa-muted">Confirmar, produção, saiu para entrega, finalizar ou cancelar.</span></span></label>
+      </div>
+    </div>
+  </div>
+
+  <div class="wa-card wa-pix">
+    <h3>Pix na mensagem do pedido</h3>
+    <?php $pixCfg = is_array($cfg['pix'] ?? null) ? $cfg['pix'] : []; ?>
+    <div class="wa-form">
+      <label class="wa-check">
+        <input type="checkbox" name="pix_include_on_order" <?= !empty($pixCfg['include_on_order']) ? 'checked' : '' ?>>
+        <span><b>Mostrar dados do Pix quando o pagamento for Pix</b><br><span class="wa-muted">A mensagem ao cliente inclui a chave ou instrução abaixo.</span></span>
+      </label>
+      <div><label>Rótulo da linha Pix</label><input class="field" name="pix_label" value="<?= htmlspecialchars((string)($pixCfg['label'] ?? '🔑 Pix')) ?>" placeholder="🔑 Pix"></div>
+      <div><label>Chave ou instrução Pix</label><textarea class="field" name="pix_details" rows="4" style="min-height:96px" placeholder="Ex.: Chave Pix: 00.000.000/0001-00\nEnvie o comprovante neste WhatsApp."><?= htmlspecialchars((string)($pixCfg['details'] ?? '')) ?></textarea></div>
+      <div class="wa-muted" style="font-size:12px">Só entra na mensagem de pedido com pagamento Pix. Nos demais pagamentos, a linha fica vazia.</div>
+    </div>
+  </div>
+
+  <div class="wa-card wa-wide">
+    <div class="wa-head">
+      <h3>Modelos padrão por envio</h3>
+      <a class="btn" href="<?= htmlspecialchars(function_exists('multi_company_context_url') ? multi_company_context_url('whatsapp_modelos.php') : 'whatsapp_modelos.php') ?>">Cadastrar modelos</a>
+    </div>
+    <div class="wa-muted" style="margin-bottom:10px">Opcional: em <b>Usar mensagem atual</b> nada muda. Para Pedido, o modelo substitui o texto legado abaixo; para NF-e/NFC-e vale no envio manual do PDF; para boleto, no botão de WhatsApp do Contas a Receber. A origem do modelo é definida no cadastro em Modelos de Mensagens.</div>
+    <?php
+      $activeMessageModels = array_values(array_filter((array)($messageModels['items'] ?? []), static fn($m) => !empty($m['active'])));
+      $messageModelLabels = whatsapp_message_model_contexts();
+    ?>
+    <div class="wa-models">
+      <?php foreach($messageModelLabels as $contextKey=>$contextLabel): ?>
+        <?php $contextModels = array_values(array_filter($activeMessageModels, static fn($m) => (string)($m['context'] ?? '') === (string)$contextKey)); ?>
+        <label><?= htmlspecialchars('Envio de ' . $contextLabel) ?>
+          <select class="field" name="message_model_<?= htmlspecialchars($contextKey) ?>">
+            <option value="0">Usar mensagem atual / padrão do sistema</option>
+            <?php foreach($contextModels as $modelItem): ?>
+              <option value="<?= (int)$modelItem['id'] ?>" <?= (int)($messageModels['defaults'][$contextKey] ?? 0)===(int)$modelItem['id']?'selected':'' ?>><?= htmlspecialchars((string)$modelItem['title']) ?></option>
+            <?php endforeach; ?>
+          </select>
+        </label>
+      <?php endforeach; ?>
+    </div>
+  </div>
+
+  <div class="wa-card wa-wide">
+    <h3>Modelos atuais (legado)</h3>
+    <div class="wa-muted">Texto enviado ao cliente. Use as variáveis abaixo; linhas com variáveis vazias são removidas automaticamente.</div>
+    <div class="wa-vars" style="margin-bottom:10px">
+      <code>{{pedido_id}}</code><code>{{cliente}}</code><code>{{whatsapp}}</code><code>{{itens}}</code><code>{{subtotal}}</code><code>{{taxa_entrega}}</code><code>{{total}}</code><code>{{tipo_entrega}}</code><code>{{pagamento}}</code><code>{{pix_linha}}</code><code>{{pix_dados}}</code><code>{{data_hora_prevista}}</code><code>{{bairro}}</code><code>{{endereco}}</code><code>{{referencia}}</code><code>{{observacoes}}</code><code>{{status}}</code>
+    </div>
+    <div class="wa-tpls">
+      <div>
+        <label>Mensagem de pedido</label>
+        <textarea class="field" name="template_order_customer_full" rows="12"><?= htmlspecialchars((string)($cfg['templates']['order_customer_full'] ?? whatsapp_default_templates()['order_customer_full'])) ?></textarea>
+        <div class="wa-muted" style="font-size:12px">Usada nos pedidos do checkout/catálogo e também nos pedidos lançados pelo PDV.</div>
+      </div>
+      <div>
+        <label>Mensagem ao alterar status</label>
+        <textarea class="field" name="template_status_customer" rows="12"><?= htmlspecialchars((string)($cfg['templates']['status_customer'] ?? whatsapp_default_templates()['status_customer'])) ?></textarea>
+        <div class="wa-muted" style="font-size:12px">Variáveis extras: <code>{{status}}</code>, <code>{{mensagem_status}}</code>, <code>{{loja}}</code>.</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="wa-savebar wa-wide">
+    <span class="wa-muted">As alterações só valem depois de salvar.</span>
+    <button class="btn" type="button" id="btnTest">Enviar teste</button>
+    <button class="btn btn-primary" type="submit" name="action" value="save">Salvar configurações</button>
+  </div>
+</form>
 
 <script>
 (function(){
