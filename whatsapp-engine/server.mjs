@@ -31,7 +31,7 @@ import { URL, fileURLToPath } from 'node:url';
 import QRCode from 'qrcode';
 import pino from 'pino';
 
-const SERVICE_VERSION = 'engine-1.9';
+const SERVICE_VERSION = 'engine-1.10';
 const HOST = process.env.HOST || '127.0.0.1';
 const PORT = Number(process.env.PORT || 3333);
 const DATA_DIR = process.env.DATA_DIR || '/var/lib/nexa-wa';
@@ -65,6 +65,12 @@ for (const method of ['log', 'info', 'debug']) {
 const log = (...args) => console.log(new Date().toISOString(), ...args);
 const warn = (...args) => console.warn(new Date().toISOString(), ...args);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+// Mensagens recebidas com a conexão fora do ar (até 3 h atrás) também vão para o sistema.
+const OFFLINE_MAX_AGE_S = Math.max(0, Number(process.env.OFFLINE_MAX_AGE_S || 3 * 3600));
+function isRecentMessage(msg, maxAgeS) {
+  const ts = Number(msg?.messageTimestamp?.low ?? msg?.messageTimestamp ?? 0);
+  return ts > 0 && maxAgeS > 0 && (Date.now() / 1000 - ts) <= maxAgeS;
+}
 const nowIso = () => new Date().toISOString();
 const baileysLogger = pino({ level: process.env.LOG_LEVEL || 'warn' });
 
@@ -422,6 +428,7 @@ async function startSession(sid) {
 
   const sock = makeWASocket(options);
   state.sock = sock;
+  watchStatusStanzas(state, sock);
 
   sock.ev.on('creds.update', () => {
     saveCreds().catch((error) => warn(`[empresa ${sid}] Falha ao gravar sessão:`, error?.message || error));
@@ -510,8 +517,13 @@ async function startSession(sid) {
   });
 
   sock.ev.on('messages.upsert', ({ messages, type }) => {
-    if (type !== 'notify' || !settings.inbound[sid] || !WEBHOOK_URL) return;
+    if (!settings.inbound[sid] || !WEBHOOK_URL) return;
+    if (type !== 'notify' && type !== 'append') return;
     for (const msg of messages || []) {
+      // 'append' = mensagem que ficou guardada enquanto a conexão estava fora (ou caiu).
+      // Entra só se for recente: o histórico antigo não vai para o robô nem para o Atendimento.
+      // O sistema ignora a mensagem repetida (mesmo id), então não há resposta em dobro.
+      if (type === 'append' && !isRecentMessage(msg, OFFLINE_MAX_AGE_S)) continue;
       handleInboundOrdered(state, msg);
     }
   });
@@ -531,6 +543,34 @@ async function startSession(sid) {
   });
 
   return state;
+}
+
+// ---------------------------------------------------------------------------
+// Status ("stories") dos contatos: desde 2026 o WhatsApp manda cada um como um <status>
+// solto e espera a confirmação (ack). A Baileys não confirma (Baileys #2858): o servidor
+// segura as mensagens novas e derruba a conexão ("Stream Errored (ack)", class=status),
+// e a empresa fica conectada mas sem receber nada. Aqui o motor confirma cada <status>
+// (online e os que chegam depois de reconectar). O conteúdo do status não é lido.
+// ---------------------------------------------------------------------------
+let statusAcksTotal = 0;
+function watchStatusStanzas(state, sock) {
+  const ws = sock?.ws;
+  if (!ws || typeof ws.on !== 'function') return;
+  // Versão da Baileys que já trata o <status>: não confirma de novo.
+  if (typeof ws.listenerCount === 'function' && ws.listenerCount('CB:status') > 0) return;
+  ws.on('CB:status', (node) => {
+    const attrs = node?.attrs || {};
+    if (!attrs.id || !attrs.from) return;
+    const send = typeof sock.sendMessageAck === 'function'
+      ? sock.sendMessageAck(node)
+      : sock.sendNode({ tag: 'ack', attrs: {
+        id: String(attrs.id), to: String(attrs.from), class: 'status',
+        ...(attrs.type ? { type: String(attrs.type) } : {}),
+        ...(attrs.participant ? { participant: String(attrs.participant) } : {}),
+      } });
+    Promise.resolve(send).then(() => { statusAcksTotal += 1; })
+      .catch((error) => warn(`[empresa ${state.sid}] Falha ao confirmar status do WhatsApp:`, error?.message || error));
+  });
 }
 
 async function waitConnected(state, timeoutMs) {
@@ -980,6 +1020,7 @@ const routes = {
       background_polling: false,
       sessions_total: list.length,
       sessions_connected: list.filter((s) => s.status === 'connected').length,
+      status_acks: statusAcksTotal,
       memory_mb: Math.round(process.memoryUsage().rss / 1048576),
       uptime_s: Math.round(process.uptime()),
       inbound_webhook: Boolean(WEBHOOK_URL),
