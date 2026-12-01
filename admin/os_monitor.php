@@ -13,14 +13,18 @@ try{
     os_vehicle_damage_cleanup_tmp_photos($companyId,72);
 }catch(Throwable $cleanupError){error_log('[Nexa O.S.] Limpeza de fotos de avarias: '.$cleanupError->getMessage());}
 $q=trim(isset($_GET['q'])?$_GET['q']:'');
-$statusId=(int)(isset($_GET['status_id'])?$_GET['status_id']:0);
-$billing=trim(isset($_GET['billing_status'])?$_GET['billing_status']:'');
+// Status e Faturamento aceitam vários valores (status_id[] / billing_status[]); o formato antigo de um valor só continua valendo.
+$statusIds=array_values(array_unique(array_filter(array_map('intval',(array)($_GET['status_id']??array())),function($v){return $v>0;})));
+$billingOptions=array('PENDENTE'=>'Pendente','ENVIADA_PDV'=>'Fluxo anterior / PDV','FATURADA'=>'Faturada','CANCELADA'=>'Cancelada');
+$billingList=array_values(array_unique(array_filter(array_map(function($v){return strtoupper(trim((string)$v));},(array)($_GET['billing_status']??array())),function($v)use($billingOptions){return isset($billingOptions[$v]);})));
+$statusId=count($statusIds)===1?$statusIds[0]:0;
+$billing=count($billingList)===1?$billingList[0]:'';
 $dateFrom=trim(isset($_GET['date_from'])?$_GET['date_from']:'');
 $dateTo=trim(isset($_GET['date_to'])?$_GET['date_to']:'');
 $type=trim(isset($_GET['item_type'])?strtoupper($_GET['item_type']):'');
 $where=array('o.company_id=?'); $params=array($companyId);
-if($statusId>0){$where[]='o.status_id=?';$params[]=$statusId;}
-if($billing!==''){$where[]='o.billing_status=?';$params[]=$billing;}
+if($statusIds){$where[]='o.status_id IN ('.implode(',',array_fill(0,count($statusIds),'?')).')';foreach($statusIds as $v)$params[]=$v;}
+if($billingList){$where[]='o.billing_status IN ('.implode(',',array_fill(0,count($billingList),'?')).')';foreach($billingList as $v)$params[]=$v;}
 if($dateFrom!==''){$where[]='DATE(o.opened_at)>=?';$params[]=$dateFrom;}
 if($dateTo!==''){$where[]='DATE(o.opened_at)<=?';$params[]=$dateTo;}
 if($type==='PRODUTO' || $type==='SERVICO'){$where[]='EXISTS (SELECT 1 FROM os_order_items oi WHERE oi.company_id=o.company_id AND oi.order_id=o.id AND oi.item_type=?)';$params[]=$type;}
@@ -69,8 +73,8 @@ if ($osMobile) {
       'al' => $act[0] ?? '', 'au' => $act[1] ?? '',
     ];
   }
-  $osActive = ($statusId > 0 ? 1 : 0) + ($billing !== '' ? 1 : 0) + ($type !== '' ? 1 : 0) + ($dateFrom !== '' || $dateTo !== '' ? 1 : 0);
-  $statusOptions = ['0' => 'Todos'];
+  $osActive = ($statusIds ? 1 : 0) + ($billingList ? 1 : 0) + ($type !== '' ? 1 : 0) + ($dateFrom !== '' || $dateTo !== '' ? 1 : 0);
+  $statusOptions = [];
   foreach ($statuses as $s) $statusOptions[(string)(int)$s['id']] = (string)$s['name'];
   ?>
   <div class="rm-app is-results" id="rmApp">
@@ -86,8 +90,8 @@ if ($osMobile) {
       </div>
       <div class="rm-sheet">
         <div class="rm-sheet-top"><strong>Filtros</strong><button type="button" data-rm-close>Fechar</button></div>
-        <div class="rm-group"><b>Status</b><?= nexa_ml_chips('status_id', $statusOptions, (string)$statusId) ?></div>
-        <div class="rm-group"><b>Faturamento</b><?= nexa_ml_chips('billing_status', ['' => 'Todos'] + $billingLabels, $billing) ?></div>
+        <div class="rm-group"><b>Status</b><?= nexa_ml_chips('status_id[]', $statusOptions, array_map('strval', $statusIds), true) ?></div>
+        <div class="rm-group"><b>Faturamento</b><?= nexa_ml_chips('billing_status[]', $billingLabels, $billingList, true) ?></div>
         <div class="rm-group"><b>Contém</b><?= nexa_ml_chips('item_type', ['' => 'Produtos/serviços', 'PRODUTO' => 'Produto', 'SERVICO' => 'Serviço'], $type) ?></div>
         <div class="rm-group"><b>Abertura</b>
           <?= nexa_ml_date_presets('date_from', 'date_to', true) ?>
@@ -165,15 +169,33 @@ echo '<style>@media(min-width:761px){'
  .'.os-module .os-monitor-table td{padding-top:5px;padding-bottom:5px}.os-module .os-monitor-table th{padding-top:7px;padding-bottom:7px}'
  .'.os-module .os-monitor-table .os-row-actions{display:flex;align-items:center;justify-content:flex-end;gap:4px;flex-wrap:nowrap}'
  .'.os-module .os-monitor-table .os-row-actions .ntg-mini{height:32px!important;min-height:32px!important;padding:0 10px!important;margin:0!important}'
- .'}@media(min-width:1300px){.os-module .filter-grid.os-mon-filters{grid-template-columns:minmax(220px,2fr) repeat(5,minmax(112px,1fr)) auto}.os-mon-filters .filter-actions{grid-column:auto;flex-wrap:nowrap;min-height:40px}.os-mon-filters .filter-count{white-space:nowrap}}</style>';
+ .'}.os-ms{position:relative}.os-ms>summary{list-style:none;display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:40px;border:1px solid #9eacbc;border-radius:12px;padding:8px 10px;background:#fff;color:#172033;font-size:14px;cursor:pointer;white-space:nowrap;overflow:hidden}'
+ .'.os-ms>summary::-webkit-details-marker{display:none}.os-ms-text{overflow:hidden;text-overflow:ellipsis}'
+ .'.os-ms-panel{position:absolute;z-index:60;top:calc(100% + 4px);left:0;min-width:100%;width:max-content;max-width:320px;max-height:320px;overflow:auto;background:#fff;border:1px solid #cbd5e1;border-radius:12px;box-shadow:0 14px 38px #0f172a2b;padding:8px}'
+ .'.os-ms-panel label{display:flex;gap:8px;align-items:center;padding:5px 2px;margin:0;font-size:13px;font-weight:700;color:#27364a;cursor:pointer}'
+ .'.os-module .os-ms-panel input[type=checkbox]{width:auto;min-height:0;height:auto;margin:0;padding:0}'
+ .'.os-ms-tools{display:flex;gap:6px;justify-content:space-between;align-items:center;border-bottom:1px solid #e2e8f0;padding-bottom:6px;margin-bottom:4px}'
+ .'.os-ms-clear{border:1px solid #cbd5e1;background:#f8fafc;border-radius:8px;padding:3px 9px;font-size:12px;font-weight:800;cursor:pointer}'
+ .'@media(min-width:1300px){.os-module .filter-grid.os-mon-filters{grid-template-columns:minmax(220px,2fr) repeat(5,minmax(112px,1fr)) auto}.os-mon-filters .filter-actions{grid-column:auto;flex-wrap:nowrap;min-height:40px}.os-mon-filters .filter-count{white-space:nowrap}}</style>';
 echo '<div class="os-mon-page">';
 echo '<div class="os-title-row"><h1>Monitor de O.S.</h1><div class="spacer"></div><a class="btn btn-primary" href="os_editar.php">+ Nova O.S.</a></div>';
 if(isset($_GET['ok']))echo '<div class="alert alert-ok">'.os_e($_GET['ok']).'</div>';
 if($photoCleanupCount>0)echo '<div class="alert alert-ok">'.(int)$photoCleanupCount.' foto(s) de avaria de O.S. concluída(s) há mais de 48 horas foram removidas automaticamente. As marcações e observações foram preservadas.</div>';
-echo '<div class="card"><div class="card-head">Filtros</div><div class="card-body"><form method="get"><div class="filter-grid os-mon-filters">';
+echo '<div class="card" style="overflow:visible;position:relative;z-index:60"><div class="card-head">Filtros</div><div class="card-body"><form method="get"><div class="filter-grid os-mon-filters">';
 echo '<div class="filter-search"><label>Pesquisar</label><input name="q" value="'.os_e($q).'" placeholder="Nº O.S., cliente, documento, problema ou campo personalizado"></div>';
-echo '<div><label>Status</label><select name="status_id"><option value="0">Todos</option>';foreach($statuses as $s)echo '<option value="'.(int)$s['id'].'" '.($statusId==(int)$s['id']?'selected':'').'>'.os_e($s['name']).'</option>';echo '</select></div>';
-echo '<div><label>Faturamento</label><select name="billing_status"><option value="">Todos</option>';foreach(array('PENDENTE'=>'Pendente','ENVIADA_PDV'=>'Fluxo anterior / PDV','FATURADA'=>'Faturada','CANCELADA'=>'Cancelada') as $k=>$v)echo '<option value="'.$k.'" '.($billing===$k?'selected':'').'>'.$v.'</option>';echo '</select></div>';
+// Caixa com vários itens marcáveis (igual às Categorias do cadastro de produtos).
+$osMulti=function($name,$label,$options,$selected,$plural){
+  $sel=array_map('strval',$selected);
+  $names=array();foreach($options as $k=>$v){if(in_array((string)$k,$sel,true))$names[]=$v;}
+  $text=!$names?'Todos':(count($names)===1?$names[0]:count($names).' '.$plural);
+  $h='<div><label>'.os_e($label).'</label><details class="os-ms" data-plural="'.os_e($plural).'"><summary><span class="os-ms-text">'.os_e($text).'</span><span>▾</span></summary><div class="os-ms-panel">'
+    .'<div class="os-ms-tools"><span class="muted small">Nenhum marcado = todos</span><button type="button" class="os-ms-clear">Limpar</button></div>';
+  foreach($options as $k=>$v)$h.='<label><input type="checkbox" name="'.os_e($name).'[]" value="'.os_e((string)$k).'"'.(in_array((string)$k,$sel,true)?' checked':'').'><span>'.os_e($v).'</span></label>';
+  return $h.'</div></details></div>';
+};
+$statusOpts=array();foreach($statuses as $s)$statusOpts[(string)(int)$s['id']]=(string)$s['name'];
+echo $osMulti('status_id','Status',$statusOpts,$statusIds,'status');
+echo $osMulti('billing_status','Faturamento',$billingOptions,$billingList,'situações');
 echo '<div><label>Contém</label><select name="item_type"><option value="">Produtos/serviços</option><option value="PRODUTO" '.($type==='PRODUTO'?'selected':'').'>Produto</option><option value="SERVICO" '.($type==='SERVICO'?'selected':'').'>Serviço</option></select></div>';
 echo '<div><label>Data inicial</label><input type="date" name="date_from" value="'.os_e($dateFrom).'"></div><div><label>Data final</label><input type="date" name="date_to" value="'.os_e($dateTo).'"></div>';
 echo '<div class="filter-actions"><button class="btn btn-primary" type="submit">Filtrar</button><a class="btn btn-secondary" href="os_monitor.php">Limpar</a><span class="muted small filter-count">'.count($rows).' O.S. encontrada(s)</span></div></div></form></div></div>';
@@ -191,4 +213,24 @@ foreach($rows as $r){
 }
 echo '</tbody></table></div></div>';
 echo '</div>'; // .os-mon-page
+?>
+<script>
+(function(){
+  // Status/Faturamento com vários marcados: atualiza o texto da caixa, "Limpar" e fecha ao clicar fora.
+  var boxes = document.querySelectorAll('.os-ms');
+  boxes.forEach(function(box){
+    var txt = box.querySelector('.os-ms-text'), plural = box.getAttribute('data-plural') || 'itens';
+    function refresh(){
+      var n = Array.prototype.filter.call(box.querySelectorAll('input[type=checkbox]'), function(i){ return i.checked; })
+        .map(function(i){ return i.parentNode.textContent.trim(); });
+      txt.textContent = !n.length ? 'Todos' : (n.length === 1 ? n[0] : n.length + ' ' + plural);
+    }
+    box.addEventListener('change', refresh);
+    var clr = box.querySelector('.os-ms-clear');
+    if (clr) clr.addEventListener('click', function(){ box.querySelectorAll('input[type=checkbox]').forEach(function(i){ i.checked = false; }); refresh(); });
+  });
+  document.addEventListener('click', function(e){ boxes.forEach(function(b){ if (b.open && !b.contains(e.target)) b.open = false; }); });
+})();
+</script>
+<?php
 os_page_end();
