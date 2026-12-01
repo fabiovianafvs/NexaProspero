@@ -5,6 +5,7 @@ declare(strict_types=1);
 // Cada tela faz: require _bootstrap.php, _chrome.php e este arquivo; depois impl_guard().
 // Mesmo visual das telas do Ponto/Transporte (prefixo de CSS im-).
 require_once __DIR__ . '/../config/implantacao_module.php';
+require_once __DIR__ . '/_tela_impressao.php';
 
 if (!function_exists('impl_menu_items')) {
   /** Abas do módulo: chave da aba => [rótulo, página, permissão]. */
@@ -80,7 +81,10 @@ if (!function_exists('impl_start')) {
   function impl_start(PDO $pdo, string $tab, string $title, string $subtitle = '', string $actionsHtml = ''): void {
     $items = impl_menu_items();
     $nav = ['trilha' => 'crm_implantacao', 'acompanhamento' => 'crm_implantacao_acompanhamento', 'relatorios' => 'crm_implantacao_relatorios', 'documentacao' => 'crm_implantacao_documentacao', 'cadastros' => 'crm_implantacao_cadastros'][$tab] ?? 'crm_implantacao';
+    $GLOBALS['ADMIN_LAYOUT_WIDE'] = true; // tela larga, como as outras telas do CRM
     admin_topbar($title, $nav);
+    // Botão Imprimir em todas as abas, menos Cadastros (a impressão sai compacta, sem menu e botões).
+    if ($tab !== 'cadastros') $actionsHtml = '<button type="button" class="im-btn" onclick="window.print()">🖨 Imprimir</button>' . $actionsHtml;
     ?>
 <style>
 .im{--im-line:#dbe4f0;--im-mut:#64748b;--im-ink:#0b1f5b;--im-blue:#2454d6;max-width:1240px;margin:10px auto 0;color:#0f172a}
@@ -167,8 +171,29 @@ dialog.im-modal::backdrop{background:rgba(15,23,42,.55)}
 .im-swatch{display:inline-block;width:16px;height:16px;border-radius:5px;vertical-align:middle;border:1px solid rgba(0,0,0,.1)}
 .im input[type=color]{width:56px;min-height:40px;padding:2px;border:1px solid #cbd5e1;border-radius:11px;background:#fff}
 @media(max-width:760px){.im-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
+/* Tela larga e compacta (padrão das outras telas). */
+.im{max-width:none;margin:4px 0 0}.im-hero{margin:2px 0 8px;gap:10px}.im-hero h1{font-size:22px}.im-hero p{font-size:12.5px;margin-top:2px}
+.im-tabs{margin:0 0 10px}.im-tabs a{padding:6px 10px;font-size:12px}
+.im-card{border-radius:14px;padding:12px;box-shadow:0 6px 18px rgba(11,31,91,.05)}
+.im-kpis{grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:8px;margin-bottom:10px}.im-kpi{padding:7px 12px!important;border-radius:12px!important}.im-kpi small{font-size:11px!important;text-transform:uppercase;letter-spacing:.02em}.im-kpi strong{font-size:18px!important;margin-top:1px;line-height:1.25}
+.im-table th{padding:7px 8px;font-size:11px}.im-table td{padding:6px 8px;font-size:13px}
+.im-btn{min-height:36px;padding:0 13px}.im-btn.sm{min-height:30px}
+.im-board{gap:10px;grid-template-columns:repeat(auto-fill,minmax(230px,1fr))}.im-col{border-radius:14px}.im-col-h{padding:9px 12px}.im-col ul{padding:6px 8px 9px;gap:2px}.im-col li{padding:4px 5px}.im-col li .t{font-size:13px}
+<?= nexa_tela_print_css('.im') ?>
+@media print{
+.im-hero,.im-tabs,.im-actions,.im-search,.im-btn,.im-msg,.im .act,.im-table th:last-child:empty,.im li .rm{display:none!important}
+.im-card{border:0!important;padding:0!important;border-radius:0!important;margin:0 0 6px!important;background:none!important}
+.im-card h2{font-size:9pt;margin:2px 0;border-bottom:1px solid #666}.im-sub{font-size:7pt;margin:0 0 3px}
+.im-kpis{display:flex!important;flex-wrap:wrap;gap:2px 14px;border:1px solid #999;padding:3px 6px;margin:0 0 5px}.im-kpi{border:0!important;padding:0!important;display:flex;gap:4px;align-items:baseline;background:none}.im-kpi small{font-size:7.5pt!important;text-transform:none;color:#333}.im-kpi strong{font-size:8.5pt!important;margin:0}
+.im-table,.im table{font-size:7.5pt;border-collapse:collapse}.im-table th,.im-table td{padding:2px 4px!important;font-size:7.5pt!important;border-bottom:.5px solid #bbb!important;vertical-align:top}.im-table th{background:#e5e7eb!important;color:#111;border-bottom:1px solid #666!important;font-size:7pt!important}.im-table td *{font-size:7pt!important;line-height:1.25}
+.im-badge,.im-pill{padding:0 4px!important;font-size:7pt!important;gap:3px}.im-pill i{width:6px;height:6px}
+.im-bar{height:5px;min-width:60px}.im-steps{font-size:7pt}
+.im-board{display:grid!important;grid-template-columns:repeat(4,minmax(0,1fr))!important;gap:5px}.im-col{border-radius:4px!important;border-top-width:2px!important;break-inside:avoid-page}.im-col-h{padding:2px 5px!important;font-size:8pt}.im-col ul{padding:2px 4px!important;gap:0!important}.im-col li{padding:1px 2px!important;gap:4px}.im-col li input{width:9px;height:9px}.im-col li .t{font-size:7pt!important}.im-col li small{font-size:6.5pt}
+.im-photos{grid-template-columns:repeat(6,minmax(0,1fr))!important;gap:4px}.im-photo img{height:22mm!important}.im-photo div{font-size:6.5pt;padding:1px 3px}
+}
 </style>
 <div class="im">
+  <?php nexa_tela_print_head($pdo, (int)COMPANY_ID, $title); ?>
   <div class="im-hero">
     <div><h1><?= impl_h($title) ?></h1><?php if ($subtitle !== ''): ?><p><?= impl_h($subtitle) ?></p><?php endif; ?></div>
     <?php if ($actionsHtml !== ''): ?><div class="im-actions"><?= $actionsHtml ?></div><?php endif; ?>
@@ -192,6 +217,7 @@ dialog.im-modal::backdrop{background:rgba(15,23,42,.55)}
 if (!function_exists('impl_end')) {
   /** Fecha a tela: JS dos modais (Esc fecha) e rodapé. */
   function impl_end(): void {
+    nexa_tela_print_foot();
     ?>
 </div>
 <script>

@@ -30,6 +30,19 @@ ul{margin:2px 0;padding-left:16px}.mut{color:#64748b}
 .sg{display:grid;grid-template-columns:1fr 1fr;gap:30px;margin-top:26px}.sg div{border-top:1px solid #0f172a;text-align:center;padding-top:3px;font-size:9pt}.sg img{max-height:22mm;max-width:100%;display:block;margin:0 auto -2px}
 .bar{position:sticky;top:0;display:flex;gap:8px;justify-content:center;padding:8px;background:#0b1f5b}.bar button{border:0;border-radius:8px;padding:8px 16px;font-weight:700;cursor:pointer}
 section{break-inside:avoid-page}
+/* Compacto: mais informação por folha (padrão das impressões do CRM). */
+@page{margin:9mm}body{font-size:9pt}.sheet{padding:10mm}
+.hd{gap:10px;padding-bottom:5px;margin-bottom:6px;border-bottom-width:1.5px}.hd img{max-width:28mm;max-height:15mm}.hd .co b{font-size:11pt}.hd .co div{font-size:7.5pt}.ti b{font-size:11pt}.ti span{font-size:8pt}
+h2{font-size:9pt;padding:2px 6px;margin:8px 0 4px;border-radius:3px}
+.g{grid-template-columns:repeat(3,1fr);gap:1px 12px;font-size:8.5pt}
+table{font-size:8.5pt}th,td{padding:2px 5px}
+ul{columns:3;column-gap:14px;font-size:8.5pt}li{break-inside:avoid}
+.kp{gap:5px;margin:2px 0}.kp div{padding:3px 7px;font-size:8pt}.kp b{font-size:11pt}
+.ph{grid-template-columns:repeat(4,1fr);gap:4px}.ph img{height:32mm}.ph figcaption{font-size:7.5pt;padding:1px 4px}
+.av{padding:4px 7px;font-size:8pt;margin-top:4px}
+.sg{gap:24px;margin-top:18px}.sg div{font-size:8pt}.sg img{max-height:18mm}
+p{margin:4px 0}
+.emitido{text-align:right;font-size:6.5pt;font-style:italic;color:#475569;border-top:.5px solid #cbd5e1;margin-top:10px;padding-top:2px}
 @media print{body{background:#fff}.sheet{box-shadow:none;margin:0;padding:0;width:auto}.bar{display:none}}
 </style></head><body>
 <div class="bar"><button onclick="window.print()">🖨 Imprimir / salvar PDF</button><button onclick="window.close()">Fechar</button></div>
@@ -40,5 +53,5 @@ section{break-inside:avoid-page}
   </div>
 <?php
   }
-  function impl_print_end(): void { echo '</div></body></html>'; }
+  function impl_print_end(): void { echo '<div class="emitido">Emitido por Software Nexa Próspero</div></div></body></html>'; }
 }
