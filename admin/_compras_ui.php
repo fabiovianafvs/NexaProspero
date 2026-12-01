@@ -43,6 +43,8 @@ if (!function_exists('compras_ui_css')) {
       // Filtros e campos
       . '.cmp.cmp :is(.cl-filters,.compras-filter,.c33-row,.c36-form,.cr37-fields,.ch38-filter,.cp-row,.cc-inline){display:flex;flex-wrap:wrap;gap:8px 10px;align-items:flex-end}'
       . '.cmp.cmp label{font-size:12px;font-weight:700;color:#475569}'
+      . '.cmp.cmp :is(.cl-filters,.compras-filter,.c33-row,.c36-form,.cr37-fields,.ch38-filter,.cp-row,.cc-inline) label{margin:0}'
+      . '.cmp.cmp :is(.cl-filters,.compras-filter,.c33-row,.c36-form,.cr37-fields,.ch38-filter,.cp-row,.cc-inline) label:has(>input,>select){display:flex;flex-direction:column;gap:4px}'
       . '.cmp.cmp :is(input:not([type=checkbox]):not([type=radio]):not([type=hidden]):not([type=submit]):not([type=range]):not([type=color]),select,textarea){min-height:36px;border:1px solid #b9c6d5;border-radius:8px;padding:6px 9px;font:inherit;font-size:13px;background:#fff;color:#0f172a;box-sizing:border-box;box-shadow:none}'
       . '.cmp.cmp textarea{min-height:90px}'
       // Totais (KPIs) compactos

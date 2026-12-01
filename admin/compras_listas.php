@@ -28,7 +28,7 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
         if (!$ready) throw new RuntimeException('A migration de Compras 1.8 ainda não foi aplicada.');
         if (!hash_equals($csrf,(string)($_POST['csrf']??''))) throw new RuntimeException('Sessão expirada. Atualize a página.');
         $action=(string)($_POST['action']??'');
-        if ($action==='create') {
+        if ($action==='create' || $action==='add_items') {
             $name=mb_substr(trim((string)($_POST['nome']??'Lista de compras')),0,120);
             if ($name==='') $name='Lista de compras';
             $raw=json_decode((string)($_POST['itens']??'[]'),true);
@@ -48,6 +48,32 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
             $s=$pdo->prepare("SELECT id FROM produtos WHERE company_id=? AND id IN ($placeholders)");
             $s->execute(array_merge([$companyId],$ids));
             if (count($s->fetchAll(PDO::FETCH_COLUMN))!==count($ids)) throw new RuntimeException('Produto não encontrado nesta empresa.');
+            if ($action==='add_items') {
+                // Incluir numa lista existente (só em rascunho, da mesma empresa): produto novo entra; o que já está na lista soma a quantidade.
+                $listId=filter_var($_POST['lista_id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+                if (!$listId) throw new RuntimeException('Escolha a lista.');
+                $added=0;$updated=0;
+                $pdo->beginTransaction();
+                try {
+                    $s=$pdo->prepare("SELECT id FROM compras_listas WHERE id=? AND company_id=? AND status='rascunho' FOR UPDATE");
+                    $s->execute([$listId,$companyId]);
+                    if (!$s->fetchColumn()) throw new RuntimeException('A lista escolhida não está mais em rascunho (ou não pertence a esta empresa).');
+                    $sel=$pdo->prepare('SELECT id,quantidade FROM compras_lista_itens WHERE lista_id=? AND company_id=? AND produto_id=? LIMIT 1');
+                    $upd=$pdo->prepare('UPDATE compras_lista_itens SET quantidade=?,updated_at=NOW() WHERE id=? AND company_id=?');
+                    $ins=$pdo->prepare('INSERT INTO compras_lista_itens (lista_id,company_id,produto_id,quantidade,created_at,updated_at) VALUES (?,?,?,?,NOW(),NOW())');
+                    foreach ($items as $pid=>$q) {
+                        $sel->execute([$listId,$companyId,$pid]);$cur=$sel->fetch(PDO::FETCH_ASSOC);
+                        if ($cur) {
+                            $sum=round((float)$cur['quantidade']+(float)$q,3);
+                            if ($sum>999999999) throw new RuntimeException('Quantidade total muito alta para um produto da lista.');
+                            $upd->execute([number_format($sum,3,'.',''),(int)$cur['id'],$companyId]);$updated++;
+                        } else { $ins->execute([$listId,$companyId,$pid,$q]);$added++; }
+                    }
+                    $pdo->prepare('UPDATE compras_listas SET updated_at=NOW() WHERE id=? AND company_id=?')->execute([$listId,$companyId]);
+                    $pdo->commit();
+                } catch(Throwable $e) {if ($pdo->inTransaction())$pdo->rollBack();throw $e;}
+                echo json_encode(['ok'=>true,'id'=>(int)$listId,'added'=>$added,'updated'=>$updated],JSON_UNESCAPED_UNICODE);exit;
+            }
             $pdo->beginTransaction();
             try {
                 $s=$pdo->prepare("INSERT INTO compras_listas (company_id,nome,status,created_by,created_at,updated_at) VALUES (?,?,'rascunho',?,NOW(),NOW())");

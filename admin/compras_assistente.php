@@ -23,6 +23,12 @@ function compras_col(PDO $pdo, string $table, string $col): bool {
     $q->execute([$table,$col]); return $cache[$key]=(bool)$q->fetchColumn();
 }
 function compras_n($n, int $d=2): string { return number_format((float)$n,$d,',','.'); }
+function compras_op_label(string $origin): string {
+    $map=['PDV'=>'Vendas (PDV e pedidos)','COMPOSICAO_PDV'=>'Vendas — ficha técnica','FISCAL_DOCUMENTO'=>'Nota fiscal','ORDEM_ENTREGA'=>'Ordem de entrega',
+      'ACERTO_MANUAL'=>'Acerto manual','CONFERENCIA_ESTOQUE'=>'Conferência de estoque','ORDEM_PRODUCAO_CONSUMO'=>'Consumo na produção','XML_NFE_UNDO'=>'Estorno de entrada NF-e',
+      'MIGRACAO_CPLUS5'=>'Migração CPlus5','OUTROS'=>'Outros movimentos'];
+    return $map[$origin] ?? mb_convert_case(str_replace('_',' ',mb_strtolower($origin)),MB_CASE_TITLE);
+}
 $start = (string)($_GET['inicio'] ?? date('Y-m-01', strtotime('-2 months')));
 $end = (string)($_GET['fim'] ?? date('Y-m-d'));
 if (!preg_match('/^\d{4}-\d{2}-\d{2}$/',$start) || !preg_match('/^\d{4}-\d{2}-\d{2}$/',$end) || !strtotime($start) || !strtotime($end) || $start > $end) {
@@ -30,7 +36,17 @@ if (!preg_match('/^\d{4}-\d{2}-\d{2}$/',$start) || !preg_match('/^\d{4}-\d{2}-\d
 }
 $days=max(1,min(365,(int)($_GET['dias']??30)));
 $keyword=mb_substr(trim((string)($_GET['q']??'')),0,120);
-$category=mb_substr(trim((string)($_GET['categoria']??'')),0,120);
+// Categorias: várias podem ser marcadas (cat[]), como no Cadastro de Produtos; o antigo "categoria" continua aceito.
+$categories=[];
+foreach ((array)($_GET['cat'] ?? []) as $cv) { $cv=mb_substr(trim((string)$cv),0,120); if ($cv!=='' && !in_array($cv,$categories,true)) $categories[]=$cv; if (count($categories)>=200) break; }
+$legacyCategory=mb_substr(trim((string)($_GET['categoria']??'')),0,120);
+if ($legacyCategory!=='' && !$categories) $categories[]=$legacyCategory;
+// Operações de saída do estoque consideradas nas colunas de saídas (e na sugestão, se a base for "saídas").
+// Sem escolha = todas. Chaves: origem do movimento (PDV, ACERTO_MANUAL…) ou "FD:<hash>" = nota fiscal por natureza da operação.
+$opsSent=isset($_GET['ops_sent']);
+$opsSelected=[];
+foreach ((array)($_GET['op'] ?? []) as $ov) { $ov=(string)$ov; if (preg_match('/^(?:[A-Z_]{1,40}|FD:[a-f0-9]{12}|OUTROS)$/',$ov) && !in_array($ov,$opsSelected,true)) $opsSelected[]=$ov; }
+$suggestBase=($_GET['base'] ?? '')==='saidas' ? 'saidas' : 'pedidos';
 $processed=isset($_GET['processar']);
 // Três competências de calendário ancoradas no fim da consulta (M0, M-1, M-2).
 $monthKeys=[];
@@ -61,7 +77,7 @@ function compras_grid_normalize(array $input, array $cols): array {
     $order=[];
     foreach (($input['order']??[]) as $c) if (is_string($c)&&in_array($c,$optional,true)&&!in_array($c,$order,true)) $order[]=$c;
     $widths=[];
-    foreach (($input['widths']??[]) as $c=>$w) if (in_array($c,$cols,true)&&is_numeric($w)&&$w>=65&&$w<=700) $widths[$c]=(int)$w;
+    foreach (($input['widths']??[]) as $c=>$w) if (in_array($c,$cols,true)&&is_numeric($w)&&$w>=24&&$w<=700) $widths[$c]=(int)$w;
     return ['visible'=>$visible,'order'=>$order,'widths'=>$widths];
 }
 if ($_SERVER['REQUEST_METHOD']==='POST' && ($_POST['action']??'')==='save_compras_grid') {
@@ -79,10 +95,33 @@ if ($_SERVER['REQUEST_METHOD']==='POST' && ($_POST['action']??'')==='save_compra
 }
 $comprasSavedGrid=[];
 if($comprasGridUserId>0){try{$stmt=$pdo->prepare('SELECT cfg_json FROM app_config WHERE company_id=? AND cfg_key=? LIMIT 1');$stmt->execute([$companyId,$comprasGridKey]);$v=$stmt->fetchColumn();if(is_string($v)){$d=json_decode($v,true);if(is_array($d))$comprasSavedGrid=compras_grid_normalize($d,$comprasColumns);}}catch(Throwable $e){error_log('[compras_grid] '.$e->getMessage());}}
-$rows=[];$cats=[];$error='';$lowCount=0;$periodDays=max(1,(int)((strtotime($end)-strtotime($start))/86400)+1);$hasMov=false;$hasOrders=false;$hasFinalized=false;$hasStockExits=false;
+$rows=[];$cats=[];$opsOptions=[];$opsFilterActive=false;$draftLists=[];$error='';$lowCount=0;$periodDays=max(1,(int)((strtotime($end)-strtotime($start))/86400)+1);$hasMov=false;$hasOrders=false;$hasFinalized=false;$hasStockExits=false;
 try {
     $s=$pdo->prepare("SELECT DISTINCT categoria FROM produtos WHERE company_id=? AND categoria IS NOT NULL AND categoria<>'' ORDER BY categoria LIMIT 300");
     $s->execute([$companyId]);$cats=$s->fetchAll(PDO::FETCH_COLUMN)?:[];
+    // Operações de saída do estoque que aconteceram no período (opções do filtro "Operações").
+    $hasFiscalDocs=false;
+    try{$pdo->query('SELECT id,operation_nature FROM fiscal_documents LIMIT 0');$hasFiscalDocs=true;}catch(Throwable $e){$hasFiscalDocs=false;}
+    if (compras_col($pdo,'estoque_movimentos','origem_tipo')) {
+        $natExpr=$hasFiscalDocs?"CASE WHEN m.origem_tipo='FISCAL_DOCUMENTO' THEN COALESCE(NULLIF(TRIM(fd.operation_nature),''),'Sem natureza') ELSE '' END":"''";
+        $fdJoin=$hasFiscalDocs?" LEFT JOIN fiscal_documents fd ON m.origem_tipo='FISCAL_DOCUMENTO' AND fd.company_id=m.company_id AND fd.id=m.origem_id":'';
+        $so=$pdo->prepare("SELECT COALESCE(NULLIF(m.origem_tipo,''),'OUTROS') origem, $natExpr natureza, COUNT(*) n FROM estoque_movimentos m $fdJoin
+            WHERE m.company_id=? AND m.tipo='saida' AND m.created_at>=? AND m.created_at<DATE_ADD(?,INTERVAL 1 DAY)
+            GROUP BY COALESCE(NULLIF(m.origem_tipo,''),'OUTROS'), natureza ORDER BY n DESC LIMIT 80");
+        $so->execute([$companyId,$start,$end]);
+        foreach ($so->fetchAll(PDO::FETCH_ASSOC)?:[] as $o) {
+            $origin=preg_match('/^[A-Z_]{1,40}$/',(string)$o['origem'])?(string)$o['origem']:'OUTROS';
+            if ($origin==='FISCAL_DOCUMENTO' && (string)$o['natureza']!=='') { $key='FD:'.substr(md5((string)$o['natureza']),0,12); $label='Nota fiscal — '.(string)$o['natureza']; }
+            else { $key=$origin; $label=compras_op_label($origin); }
+            if (!isset($opsOptions[$key])) $opsOptions[$key]=['label'=>$label,'origin'=>$origin,'nature'=>(string)$o['natureza'],'n'=>0];
+            $opsOptions[$key]['n']+=(int)$o['n'];
+        }
+    }
+    // Uma operação marcada que não aconteceu no período é ignorada; nenhuma marcada (ou todas) = todas.
+    $opsSelected=array_values(array_filter($opsSelected,static fn($k)=>isset($opsOptions[$k])));
+    $opsFilterActive=$opsSent && $opsSelected && count($opsSelected)<count($opsOptions);
+    // Listas em rascunho para "enviar para uma lista existente".
+    try{$sl=$pdo->prepare("SELECT l.id,l.nome,l.created_at,(SELECT COUNT(*) FROM compras_lista_itens i WHERE i.company_id=l.company_id AND i.lista_id=l.id) itens FROM compras_listas l WHERE l.company_id=? AND l.status='rascunho' ORDER BY l.id DESC LIMIT 100");$sl->execute([$companyId]);$draftLists=$sl->fetchAll(PDO::FETCH_ASSOC)?:[];}catch(Throwable $e){$draftLists=[];}
     if ($processed) {
         $min=compras_col($pdo,'produtos','estoque_minimo')?'COALESCE(p.estoque_minimo,0)':'0';
         $stock=compras_col($pdo,'produtos','estoque_atual')?'COALESCE(p.estoque_atual,0)':'0';
@@ -93,7 +132,7 @@ try {
               FROM produtos p $mapJoin WHERE p.company_id=?";
         $args=[$companyId];
         if ($keyword!=='') {$sql.=' AND (p.nome LIKE ? OR $codigoSql LIKE ?)'; $args[]='%'.$keyword.'%';$args[]='%'.$keyword.'%';}
-        if ($category!=='') {$sql.=' AND p.categoria=?';$args[]=$category;}
+        if ($categories) {$sql.=' AND p.categoria IN ('.implode(',',array_fill(0,count($categories),'?')).')';foreach($categories as $cv)$args[]=$cv;}
         $sql.=' ORDER BY p.nome,p.id LIMIT 1000';
         $s=$pdo->prepare($sql);$s->execute($args);$rows=$s->fetchAll(PDO::FETCH_ASSOC)?:[];
         // Consulta em lote, sem N+1: apenas entradas de XML NFe efetivadas.
@@ -127,11 +166,23 @@ try {
             && compras_col($pdo,'estoque_movimentos','tipo') && compras_col($pdo,'estoque_movimentos','qtd')
             && compras_col($pdo,'estoque_movimentos','company_id') && compras_col($pdo,'estoque_movimentos','created_at')) {
             $pl=implode(',',array_fill(0,count($ids),'?'));
+            // Só as operações marcadas no filtro "Operações" (sem filtro = todas as saídas).
+            $opsSql='';$opsArgs=[];$opsJoin='';
+            if ($opsFilterActive) {
+                $parts=[];
+                foreach ($opsSelected as $k) {
+                    $o=$opsOptions[$k];
+                    if (strpos($k,'FD:')===0) { $parts[]="(m.origem_tipo='FISCAL_DOCUMENTO' AND COALESCE(NULLIF(TRIM(fd.operation_nature),''),'Sem natureza')=?)"; $opsArgs[]=$o['nature']; $opsJoin=" LEFT JOIN fiscal_documents fd ON fd.company_id=m.company_id AND fd.id=m.origem_id"; }
+                    elseif ($k==='OUTROS') $parts[]="(m.origem_tipo IS NULL OR m.origem_tipo='')";
+                    else { $parts[]='m.origem_tipo=?'; $opsArgs[]=$k; }
+                }
+                $opsSql=' AND ('.implode(' OR ',$parts).')';
+            }
             $stOut=$pdo->prepare("SELECT m.produto_id, SUM(ABS(COALESCE(m.qtd,0))) qty
-                  FROM estoque_movimentos m WHERE m.company_id=? AND m.tipo='saida'
+                  FROM estoque_movimentos m $opsJoin WHERE m.company_id=? AND m.tipo='saida'
                   AND m.created_at >= ? AND m.created_at < DATE_ADD(?,INTERVAL 1 DAY)
-                  AND m.produto_id IN ($pl) GROUP BY m.produto_id");
-            $stOut->execute(array_merge([$companyId,$start,$end],$ids));
+                  AND m.produto_id IN ($pl) $opsSql GROUP BY m.produto_id");
+            $stOut->execute(array_merge([$companyId,$start,$end],$ids,$opsArgs));
             foreach ($stOut->fetchAll(PDO::FETCH_ASSOC) as $out) $stockExitsById[(int)$out['produto_id']]=(float)$out['qty'];
             $hasStockExits=true;
         }
@@ -208,7 +259,9 @@ try {
             $r['disponivel']=(float)$r['saldo']-(float)$r['reservado'];
             $r['cobertura_saidas']=$hasStockExits && $r['media_diaria_saidas']>0 ? max(0,$r['disponivel'])/$r['media_diaria_saidas'] : null;
             // Proposta preliminar baseada em demanda de pedidos; a inclusão dos finalizados não modifica esta regra nem identifica notas autorizadas.
-            $r['sugestao_preliminar']=(int)max(0,ceil($r['media_mensal_pedidos']*$days/30 - $r['disponivel']));
+            // Base escolhida no filtro: pedidos (padrão) ou saídas do estoque das operações marcadas.
+            $baseMensal=($suggestBase==='saidas' && $hasStockExits) ? (float)$r['saidas_estoque']*30/$periodDays : $r['media_mensal_pedidos'];
+            $r['sugestao_preliminar']=(int)max(0,ceil($baseMensal*$days/30 - $r['disponivel']));
             $r['abaixo_minimo']=$r['disponivel']<(float)$r['minimo'];
             if ($r['abaixo_minimo']) $lowCount++;
         } unset($r);
@@ -258,31 +311,82 @@ require_once __DIR__.'/_compras_ui.php';compras_ui_topbar('Assistente de Compras
 /* Barra administrativa sempre acima da caixa de resultados durante o scroll da página. */
 .topbar{z-index:80!important}
 /* A largura cresce junto com o viewport CSS quando o zoom do navegador diminui. */
+
+/* Dez/2026: cabeçalho com ações à direita, ajuda (?), filtros de várias categorias/operações, grid sem rolagem própria. */
+.ca-head{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin:0 0 8px}
+.cmp.cmp .ca-head h1{margin:0;display:flex;align-items:center;gap:8px}
+.ca-head-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.cmp.cmp.cmp.cmp button.ca-help-btn{min-height:0;width:24px;height:24px;padding:0;border-radius:50%;background:#e8f0fe;border:1px solid #9db7e6;color:#1d4ed8;font-size:13px;font-weight:900;line-height:1}
+.cmp.cmp.cmp.cmp button.ca-x{min-height:0;width:30px;height:30px;padding:0;border-radius:8px;background:#f1f5f9;border:0;color:#334155;font-size:18px}
+.cmp.cmp.cmp.cmp button.ca-btn2,.cmp.cmp.cmp.cmp .ca-ms-tools button{background:#fff;color:#1e293b;border:1px solid #b8c5d3}
+.cmp.cmp.cmp.cmp .ca-ms-tools button{min-height:30px;padding:0 10px;font-size:12px}
+.ca-field{display:flex;flex-direction:column;gap:4px}.ca-lbl{font-size:12px;font-weight:700;color:#475569}
+.ca-ms{position:relative}
+.ca-ms>summary{list-style:none;display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:36px;min-width:175px;max-width:240px;box-sizing:border-box;border:1px solid #b9c6d5;border-radius:8px;padding:6px 9px;background:#fff;color:#0f172a;font-size:13px;cursor:pointer;white-space:nowrap}
+.ca-ms>summary span:first-child{overflow:hidden;text-overflow:ellipsis}.ca-ms>summary::-webkit-details-marker{display:none}
+.ca-ms-panel{position:absolute;z-index:60;top:calc(100% + 4px);left:0;width:300px;max-height:340px;overflow:auto;background:#fff;border:1px solid #cbd5e1;border-radius:10px;box-shadow:0 14px 34px #0f172a2b;padding:8px}
+.ca-ms-tools{display:flex;gap:6px;margin-bottom:6px}.ca-ms-tools input{flex:1;min-width:0}
+.cmp.cmp.cmp.cmp .ca-ms-panel label{display:flex;flex-direction:row;justify-content:flex-start;text-align:left;gap:7px;align-items:center;font-weight:600;color:#1e293b;font-size:12.5px;padding:4px 3px;margin:0;border-radius:6px;cursor:pointer}
+.cmp.cmp.cmp.cmp .ca-ms-panel label:hover{background:#f1f5f9}
+.ca-ms-panel input[type=checkbox]{width:15px;height:15px;flex:0 0 15px;margin:0}
+.compras-filter>label:nth-child(3){flex:1 1 200px}
+.ca-kpis{font-size:12px;color:#475569;margin-right:auto}.ca-kpis b{color:#0b1f5b}.ca-sep{margin:0 8px;color:#94a3b8}
+.compras-wrap .compras-grid-tools{margin:4px 0 6px}
+.compras-data{max-height:none!important;overflow-y:visible!important;overflow-x:auto!important;margin-top:0!important}
+.compras-data .grid-th-inner{min-width:0;overflow:hidden}.compras-data .sort-link{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.compras-data th{overflow:hidden!important}.compras-data .grid-filter-popover{position:fixed!important}
+.ca-dialog{border:0;border-radius:14px;padding:0;width:min(640px,94vw);box-shadow:0 26px 70px rgba(2,6,23,.35);color:#0f172a}
+.ca-dialog::backdrop{background:rgba(15,23,42,.5)}
+.ca-dialog-head{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:12px 16px;border-bottom:1px solid #e2e8f0;font-size:15px;color:#0b1f5b}
+.ca-dialog-body{padding:14px 16px;font-size:13.5px;line-height:1.5;color:#334155}.ca-dialog-body p{margin:0 0 10px}
+.ca-dialog-foot{display:flex;justify-content:flex-end;gap:8px;margin-top:14px;padding-top:12px;border-top:1px solid #e2e8f0}
+.cmp.cmp .ca-radio{display:flex;gap:8px;align-items:center;font-size:13.5px;font-weight:800;color:#0f172a;margin:10px 0 4px}
+.ca-radio input{width:16px;height:16px;margin:0}
+.ca-dest{margin:0 0 6px 24px}.cmp.cmp .ca-dest label{display:flex;flex-direction:column;gap:4px}.ca-dest input,.ca-dest select{width:100%}
 @media(max-width:760px){.compras-wrap{margin:10px auto;width:calc(100% - 16px)}.compras-filter{grid-template-columns:repeat(2,minmax(0,1fr))}.compras-filter button{grid-column:1/-1}}
 </style>
 <div class="compras-wrap cmp">
-  <h1>Assistente de Compras</h1>
+  <div class="ca-head">
+    <h1>Assistente de Compras <button type="button" class="ca-help-btn" id="ca-help-open" title="Como os indicadores são calculados" aria-label="Ajuda: como os indicadores são calculados">?</button></h1>
+    <div class="ca-head-actions">
+      <?php if($processed && !$error): ?><button type="button" id="compras-new-list">+ Adicionar à Lista de Compras</button><?php endif; ?>
+      <a href="compras_listas.php" class="compras-list-secondary">Consultar listas salvas</a>
+    </div>
+  </div>
+  <dialog class="ca-dialog" id="ca-help">
+    <div class="ca-dialog-head"><strong>Como o Assistente calcula</strong><button type="button" class="ca-x" data-close aria-label="Fechar">×</button></div>
+    <div class="ca-dialog-body">
+      <p><strong>Indicadores identificados:</strong> Compras = entradas de XML NF-e movimentadas no estoque; Pedidos = quantidades registradas em pedidos não cancelados (podem não representar vendas fiscais concluídas). A sugestão é <strong>preliminar</strong> e não considera lead time, pedidos de compra pendentes ou devoluções conciliadas. Valores de compra são exibidos somente quando há <code>valor_movimento</code>. Finalizados = pedidos com status finalizado (pela data de criação), sem equivalência automática com NF-e autorizada. Saídas físicas e giro são indicadores operacionais: podem incluir baixas não fiscais, e não equivalem a vendas efetivadas. A seleção permite exportar CSV ou enviar os produtos para uma lista em rascunho, sem gerar pedido, movimentar estoque ou faturar.</p>
+      <p><strong>Sugestão:</strong> (média mensal × cobertura em dias ÷ 30) − disponível. A média mensal vem dos <strong>pedidos</strong> (padrão) ou das <strong>saídas do estoque</strong>, conforme o campo "Sugestão por".</p>
+      <p><strong>Operações:</strong> escolhe quais saídas do estoque entram nas colunas Saídas estoque, Média diária, Giro e Cobertura (e na sugestão, quando ela é calculada pelas saídas). Sem escolha, todas as saídas entram.</p>
+      <p><strong>Competências (M-2 / M-1 / M0):</strong> <?=compras_h(implode(' / ',$monthKeys))?> — meses de calendário, limitados às datas filtradas. Resultado limitado aos primeiros 1.000 produtos. Os totais financeiros ficam indisponíveis quando não há coluna de valor validada. Produtos com outras origens de compras ou vendas podem não estar refletidos nestes indicadores.</p>
+    </div>
+  </dialog>
   <div class="card">
     <form class="compras-filter" method="get">
       <label>Período inicial<input type="date" name="inicio" value="<?=compras_h($start)?>"></label>
       <label>Período final<input type="date" name="fim" value="<?=compras_h($end)?>"></label>
       <label>Produto / código<input name="q" value="<?=compras_h($keyword)?>" placeholder="Pesquisar produto"></label>
-      <label>Categoria<select name="categoria"><option value="">Todas</option><?php foreach($cats as $cat): ?><option value="<?=compras_h($cat)?>" <?=$cat===$category?'selected':''?>><?=compras_h($cat)?></option><?php endforeach; ?></select></label>
+      <div class="ca-field"><span class="ca-lbl">Categorias</span>
+        <details class="ca-ms" data-ms="cat"><summary><span data-ms-label data-all="Todas as categorias"><?= $categories ? compras_h(count($categories)===1?$categories[0]:count($categories).' categorias') : 'Todas as categorias' ?></span><span aria-hidden="true">▾</span></summary>
+          <div class="ca-ms-panel"><div class="ca-ms-tools"><input type="search" placeholder="Procurar categoria" data-ms-search><button type="button" data-ms-clear>Limpar</button></div>
+            <?php if(!$cats): ?><div class="muted" style="font-size:12px">Nenhuma categoria cadastrada.</div><?php endif; ?>
+            <?php foreach($cats as $cat): ?><label data-name="<?=compras_h(mb_strtolower((string)$cat))?>"><input type="checkbox" name="cat[]" value="<?=compras_h($cat)?>" <?=in_array((string)$cat,$categories,true)?'checked':''?>><?=compras_h($cat)?></label><?php endforeach; ?>
+          </div></details></div>
+      <div class="ca-field"><span class="ca-lbl">Operações (saídas)</span><input type="hidden" name="ops_sent" value="1">
+        <details class="ca-ms" data-ms="op"><summary><span data-ms-label data-all="Todas as operações"><?php $nSel=$opsFilterActive?count($opsSelected):0; echo $nSel ? compras_h($nSel===1?$opsOptions[$opsSelected[0]]['label']:$nSel.' operações') : 'Todas as operações'; ?></span><span aria-hidden="true">▾</span></summary>
+          <div class="ca-ms-panel"><div class="ca-ms-tools"><input type="search" placeholder="Procurar operação" data-ms-search><button type="button" data-ms-clear>Limpar</button></div>
+            <?php if(!$opsOptions): ?><div class="muted" style="font-size:12px">Nenhuma saída de estoque no período.</div><?php endif; ?>
+            <?php foreach($opsOptions as $k=>$o): ?><label data-name="<?=compras_h(mb_strtolower($o['label']))?>"><input type="checkbox" name="op[]" value="<?=compras_h($k)?>" <?=(!$opsFilterActive||in_array($k,$opsSelected,true))?'checked':''?>><?=compras_h($o['label'])?> <small class="muted">(<?=number_format((int)$o['n'],0,',','.')?>)</small></label><?php endforeach; ?>
+          </div></details></div>
+      <label>Sugestão por<select name="base"><option value="pedidos" <?=$suggestBase==='pedidos'?'selected':''?>>Pedidos</option><option value="saidas" <?=$suggestBase==='saidas'?'selected':''?>>Saídas do estoque</option></select></label>
       <label>Cobertura (dias)<input type="number" name="dias" min="1" max="365" value="<?=$days?>"></label>
       <button type="submit" name="processar" value="1">Processar</button>
     </form>
   </div>
-  <div class="compras-note"><strong>Indicadores identificados:</strong> Compras = entradas de XML NF-e movimentadas no estoque; Pedidos = quantidades registradas em pedidos não cancelados (podem não representar vendas fiscais concluídas). A sugestão é <strong>preliminar</strong>, baseada nesses pedidos, e não considera lead time, pedidos de compra pendentes ou devoluções conciliadas. Valores de compra são exibidos somente quando há <code>valor_movimento</code>. Finalizados = pedidos com status finalizado (pela data de criação), sem equivalência automática com NF-e autorizada. As colunas M-2, M-1 e M0 representam meses de calendário, limitados às datas filtradas. Saídas físicas e giro são indicadores operacionais: podem incluir baixas não fiscais, e não equivalem a vendas efetivadas. A seleção permite exportar CSV ou salvar uma lista em rascunho, sem gerar pedido, movimentar estoque ou faturar.</div>
   <?php if($error): ?><div class="compras-note" role="alert"><?=compras_h($error)?></div><?php endif; ?>
   <?php if($processed && !$error): ?>
-    <div class="compras-list-actions" aria-label="Ações da lista de compras">
-      <button type="button" id="compras-new-list" class="compras-list-primary">+ Nova Lista de Compras</button>
-      <a href="compras_listas.php" class="compras-list-secondary">Consultar listas salvas</a>
-      <span class="muted">Selecione os produtos no grid e informe as quantidades antes de criar a lista.</span>
-    </div>
-    <div class="metric"><div><span class="muted">Produtos exibidos</span><strong><?=count($rows)?></strong></div><div><span class="muted">Abaixo do estoque mínimo</span><strong><?=$lowCount?></strong></div></div>
-    <div class="compras-note">Competências (M-2 / M-1 / M0): <?=compras_h(implode(" / ",$monthKeys))?>. Resultado limitado aos primeiros 1.000 produtos. Os totais financeiros ficam indisponíveis quando não há coluna de valor validada. Produtos com outras origens de compras ou vendas podem não estar refletidos nestes indicadores.</div>
-    <div class="compras-grid-tools"><span class="compras-grid-status" id="compras-grid-status"></span><details id="compras-columns-picker"><summary>Colunas</summary><div class="compras-cols-menu"><strong>Colunas visíveis</strong><div id="compras-cols-panel"></div><p class="muted" style="font-size:11px">Preferências salvas no usuário por empresa. Arraste pelo marcador ⋮⋮ e ajuste a largura pela divisória.</p><button type="button" id="compras-reset-grid">Restaurar padrão</button></div></details></div>
+    <div class="compras-grid-tools"><span class="ca-kpis">Produtos exibidos: <b><?=count($rows)?></b><span class="ca-sep">·</span>Abaixo do estoque mínimo: <b><?=$lowCount?></b><?php if($opsFilterActive): ?><span class="ca-sep">·</span>Saídas: <b><?=count($opsSelected)?> de <?=count($opsOptions)?> operações</b><?php endif; ?><?php if($suggestBase==='saidas'): ?><span class="ca-sep">·</span>Sugestão pelas saídas<?php endif; ?></span><span class="compras-grid-status" id="compras-grid-status"></span><details id="compras-columns-picker"><summary>Colunas</summary><div class="compras-cols-menu"><strong>Colunas visíveis</strong><div id="compras-cols-panel"></div><p class="muted" style="font-size:11px">Preferências salvas no usuário por empresa. Arraste pelo marcador ⋮⋮ e ajuste a largura pela divisória.</p><button type="button" id="compras-reset-grid">Restaurar padrão</button></div></details></div>
     <div class="card compras-data"><table id="compras-grid"><thead><tr>
 <th data-col="selecionar" class="col-fixed"><div class="grid-th-inner"><strong>Selecionar</strong></div></th>
 <th data-col="codigo"><div class="grid-th-inner"><span class="col-drag-handle" draggable="true" title="Arrastar coluna">⋮⋮</span><span class="sort-link" role="button" tabindex="0" title="Ordenar coluna">Código</span><details class="grid-filter-menu"><summary title="Filtrar coluna">▿</summary><div class="grid-filter-popover"><b>Filtrar: Código</b><input class="grid-filter-input" type="text" placeholder="Contém..."><div><button class="apply" type="button">Filtrar</button> <button class="clear" type="button">Limpar</button></div></div></details></div></th>
@@ -328,7 +432,18 @@ require_once __DIR__.'/_compras_ui.php';compras_ui_topbar('Assistente de Compras
 </tr></thead><tbody>
     <?php foreach($rows as $r): ?><tr data-id="<?=(int)$r['id']?>" data-codigo="<?=compras_h($r['codigo_empresa'])?>" data-nome="<?=compras_h($r['nome'])?>" data-unidade="<?=compras_h($r['unidade'])?>"><td data-col="selecionar"><input type="checkbox" class="buy-select" aria-label="Selecionar produto <?= (int)$r['id'] ?>"></td><td data-col="codigo"><?=compras_h($r['codigo_empresa'])?></td><td data-col="produto"><?=compras_h($r['nome'])?></td><td data-col="categoria"><?=compras_h($r['categoria'])?></td><td data-col="unidade"><?=compras_h($r['unidade'])?></td><td data-col="estoque" class="num"><?=compras_n($r['saldo'],3)?></td><td data-col="reservado" class="num"><?=compras_n($r['reservado'],3)?></td><td data-col="disponivel" class="num"><?=compras_n($r['disponivel'],3)?></td><td data-col="minimo" class="num"><?=compras_n($r['minimo'],3)?></td><td data-col="entrada_qtd" class="num"><?= $hasMov?compras_n($r['compras_qtd'],3):'—' ?></td><td data-col="entrada_valor" class="num"><?= $r['compras_valor']!==null?compras_n($r['compras_valor']):'—' ?></td><td data-col="pedido_qtd" class="num"><?= $hasOrders?compras_n($r['pedidos_qtd'],3):'—' ?></td><td data-col="pedido_valor" class="num"><?= $r['pedidos_valor']!==null?compras_n($r['pedidos_valor']):'—' ?></td><td data-col="finalizado_qtd" class="num"><?= $hasFinalized?compras_n($r['finalizados_qtd'],3):'—' ?></td><td data-col="finalizado_valor" class="num"><?= $r['finalizados_valor']!==null?compras_n($r['finalizados_valor']):($hasFinalized && !empty($hasOrderValue)?'0,00':'—') ?></td><td data-col="finalizado_m2" class="num"><?= $hasFinalized?compras_n($r['finalizado_m2'],3):'—' ?></td><td data-col="finalizado_m1" class="num"><?= $hasFinalized?compras_n($r['finalizado_m1'],3):'—' ?></td><td data-col="finalizado_m0" class="num"><?= $hasFinalized?compras_n($r['finalizado_m0'],3):'—' ?></td><td data-col="finalizado_v_m2" class="num"><?= $r['finalizado_v_m2']!==null?compras_n($r['finalizado_v_m2']):'—' ?></td><td data-col="finalizado_v_m1" class="num"><?= $r['finalizado_v_m1']!==null?compras_n($r['finalizado_v_m1']):'—' ?></td><td data-col="finalizado_v_m0" class="num"><?= $r['finalizado_v_m0']!==null?compras_n($r['finalizado_v_m0']):'—' ?></td><td data-col="media_finalizados" class="num"><?= $r['media_mensal_finalizados']!==null?compras_n($r['media_mensal_finalizados'],2):'—' ?></td><td data-col="entrada_m2" class="num"><?= $hasMov?compras_n($r['entrada_m2'],3):'—' ?></td><td data-col="entrada_m1" class="num"><?= $hasMov?compras_n($r['entrada_m1'],3):'—' ?></td><td data-col="entrada_m0" class="num"><?= $hasMov?compras_n($r['entrada_m0'],3):'—' ?></td><td data-col="entrada_v_m2" class="num"><?= $r['entrada_v_m2']!==null?compras_n($r['entrada_v_m2']):'—' ?></td><td data-col="entrada_v_m1" class="num"><?= $r['entrada_v_m1']!==null?compras_n($r['entrada_v_m1']):'—' ?></td><td data-col="entrada_v_m0" class="num"><?= $r['entrada_v_m0']!==null?compras_n($r['entrada_v_m0']):'—' ?></td><td data-col="pedido_m2" class="num"><?= $hasOrders?compras_n($r['pedido_m2'],3):'—' ?></td><td data-col="pedido_m1" class="num"><?= $hasOrders?compras_n($r['pedido_m1'],3):'—' ?></td><td data-col="pedido_m0" class="num"><?= $hasOrders?compras_n($r['pedido_m0'],3):'—' ?></td><td data-col="pedido_v_m2" class="num"><?= $r['pedido_v_m2']!==null?compras_n($r['pedido_v_m2']):'—' ?></td><td data-col="pedido_v_m1" class="num"><?= $r['pedido_v_m1']!==null?compras_n($r['pedido_v_m1']):'—' ?></td><td data-col="pedido_v_m0" class="num"><?= $r['pedido_v_m0']!==null?compras_n($r['pedido_v_m0']):'—' ?></td><td data-col="saida_estoque" class="num"><?= $r['saidas_estoque']!==null?compras_n($r['saidas_estoque'],3):'—' ?></td><td data-col="saida_media" class="num"><?= $r['media_diaria_saidas']!==null?compras_n($r['media_diaria_saidas'],3):'—' ?></td><td data-col="giro_estoque" class="num"><?= $r['giro_saidas']!==null?compras_n($r['giro_saidas'],2):'—' ?></td><td data-col="cobertura_estoque" class="num"><?= $r['cobertura_saidas']!==null?compras_n($r['cobertura_saidas'],1):'—' ?></td><td data-col="media" class="num"><?= $hasOrders?compras_n($r['media_mensal_pedidos'],2):'—' ?></td><td data-col="sugestao" class="num"><?= $hasOrders?compras_n($r['sugestao_preliminar'],0):'—' ?></td><td data-col="quantidade"><input aria-label="Quantidade desejada para produto <?= (int)$r['id'] ?>" type="number" class="buy-qty" min="0" step="1" value="<?= $hasOrders?(int)$r['sugestao_preliminar']:0 ?>" style="width:85px"></td></tr><?php endforeach; ?>
     <?php if(!$rows): ?><tr><td colspan="42">Nenhum produto encontrado.</td></tr><?php endif; ?></tbody></table></div>
-    <div class="compras-note" id="compras-draft"><strong>Lista de Compras:</strong> <span id="compras-count">0 itens selecionados</span> <button type="button" id="compras-export" style="margin-left:12px;padding:8px 12px;background:#1557ba;color:#fff;border:0;border-radius:6px;cursor:pointer">Exportar seleção CSV</button> <button type="button" id="compras-save" style="margin-left:8px;padding:8px 12px;background:#166534;color:#fff;border:0;border-radius:6px;cursor:pointer">Salvar nova lista</button> <a href="compras_listas.php" style="margin-left:10px">Listas salvas</a> <span class="muted">Salvar cria somente um rascunho. Confirme as quantidades.</span></div>
+    <div class="compras-note" id="compras-draft"><strong>Selecionados:</strong> <span id="compras-count">0 itens selecionados</span> <button type="button" id="compras-save">+ Adicionar à Lista de Compras</button> <button type="button" id="compras-export" class="ca-btn2">Exportar seleção CSV</button> <span class="muted">A lista fica em rascunho. Confira as quantidades.</span></div>
+    <dialog class="ca-dialog" id="ca-list">
+      <div class="ca-dialog-head"><strong>Enviar para a Lista de Compras</strong><button type="button" class="ca-x" data-close aria-label="Fechar">×</button></div>
+      <div class="ca-dialog-body">
+        <p id="ca-list-info" class="muted" style="margin-top:0"></p>
+        <label class="ca-radio"><input type="radio" name="ca_dest" value="nova" checked> Criar uma nova lista</label>
+        <div class="ca-dest" data-dest="nova"><label>Nome da nova lista<input type="text" id="ca-list-name" maxlength="120"></label></div>
+        <label class="ca-radio"><input type="radio" name="ca_dest" value="existente" <?= $draftLists?'':'disabled' ?>> Incluir numa lista existente <?= $draftLists?'':'<small class="muted">(nenhuma lista em rascunho)</small>' ?></label>
+        <div class="ca-dest" data-dest="existente" hidden><label>Lista<select id="ca-list-id"><?php foreach($draftLists as $dl): ?><option value="<?=(int)$dl['id']?>">#<?=(int)$dl['id']?> — <?=compras_h($dl['nome'])?> (<?=(int)$dl['itens']?> itens, <?=compras_h(date('d/m/Y',strtotime((string)$dl['created_at'])))?>)</option><?php endforeach; ?></select></label><p class="muted" style="font-size:12px;margin:6px 0 0">Produto que já estiver na lista tem a quantidade somada.</p></div>
+        <div class="ca-dialog-foot"><button type="button" class="ca-btn2" data-close>Cancelar</button><button type="button" id="ca-list-confirm">Enviar</button></div>
+      </div>
+    </dialog>
     <script>
     (() => {
       const table=document.getElementById('compras-grid');if(!table)return;
@@ -373,7 +488,7 @@ require_once __DIR__.'/_compras_ui.php';compras_ui_topbar('Assistente de Compras
         th.addEventListener('dragover',e=>{e.preventDefault();th.classList.add('col-drop-before')});th.addEventListener('dragleave',()=>th.classList.remove('col-drop-before'));
         th.addEventListener('drop',e=>{e.preventDefault();th.classList.remove('col-drop-before');const from=e.dataTransfer.getData('text/plain');if(!optional.includes(from)||from===c)return;order=order.filter(x=>x!==from);order.splice(order.indexOf(c),0,from);applyOrder();refreshWidth();save()});
         const resizer=document.createElement('span');resizer.className='col-resizer';resizer.title='Arraste para ajustar a largura';th.append(resizer);
-        resizer.addEventListener('pointerdown',e=>{if(e.button!==0)return;e.stopPropagation();e.preventDefault();const sx=e.clientX,sw=th.getBoundingClientRect().width;const move=ev=>{widths[c]=Math.max(75,Math.min(700,Math.round(sw+ev.clientX-sx)));refreshWidth()};const up=()=>{document.removeEventListener('pointermove',move);save()};document.addEventListener('pointermove',move);document.addEventListener('pointerup',up,{once:true})})
+        resizer.addEventListener('pointerdown',e=>{if(e.button!==0)return;e.stopPropagation();e.preventDefault();const sx=e.clientX,sw=th.getBoundingClientRect().width;const move=ev=>{widths[c]=Math.max(28,Math.min(700,Math.round(sw+ev.clientX-sx)));refreshWidth()};const up=()=>{document.removeEventListener('pointermove',move);save()};document.addEventListener('pointermove',move);document.addEventListener('pointerup',up,{once:true})})
       });
       applyOrder();applyVisibility();window.addEventListener('resize',refreshWidth);
       if(typeof ResizeObserver!=='undefined'){const obs=new ResizeObserver(()=>refreshWidth());obs.observe(wrap)}
@@ -384,24 +499,38 @@ require_once __DIR__.'/_compras_ui.php';compras_ui_topbar('Assistente de Compras
       const checked=()=>Array.from(t.querySelectorAll('tbody tr')).filter(r=>r.querySelector('.buy-select')?.checked);
       const update=()=>document.getElementById('compras-count').textContent=checked().length+' itens selecionados';
       t.addEventListener('change',update);
-      document.getElementById('compras-new-list')?.addEventListener('click',()=>document.getElementById('compras-save')?.click());
-      document.getElementById('compras-save').addEventListener('click',async()=>{
+      // Enviar para lista: pergunta se é uma lista nova ou uma existente (em rascunho).
+      const dlg=document.getElementById('ca-list'),info=document.getElementById('ca-list-info'),nameIn=document.getElementById('ca-list-name'),listSel=document.getElementById('ca-list-id'),okBtn=document.getElementById('ca-list-confirm');
+      let pending=[];
+      const destOf=()=>dlg.querySelector('input[name=ca_dest]:checked')?.value||'nova';
+      dlg.querySelectorAll('input[name=ca_dest]').forEach(r=>r.addEventListener('change',()=>dlg.querySelectorAll('.ca-dest').forEach(d=>d.hidden=d.dataset.dest!==destOf())));
+      const openList=()=>{
         const selecionados=checked();
-        if(!selecionados.length){alert('Selecione pelo menos um produto.');return;}
+        if(!selecionados.length){alert('Selecione pelo menos um produto no grid.');return;}
         const itens=selecionados.map(r=>({produto_id:Number(r.dataset.id),quantidade:r.querySelector('.buy-qty').value}));
         if(!itens.every(i=>Number.isInteger(i.produto_id)&&i.produto_id>0&&/^\d{1,9}(?:\.\d{1,3})?$/.test(i.quantidade)&&Number(i.quantidade)>0)){
           alert('Informe quantidades positivas com até três casas decimais.');return;
         }
-        const nome=prompt('Nome da lista de compras:','Lista de compras '+new Date().toLocaleDateString('pt-BR'));
-        if(nome===null)return;
-        const btn=document.getElementById('compras-save');btn.disabled=true;
-        try {
-          const params=new URLSearchParams({action:'create',csrf:<?= json_encode((string)($_SESSION['compras_listas_csrf'] ?? ($_SESSION['compras_listas_csrf']=bin2hex(random_bytes(24))))) ?>,nome,itens:JSON.stringify(itens)});
+        pending=itens;info.textContent=itens.length+(itens.length===1?' produto selecionado.':' produtos selecionados.');
+        if(!nameIn.value)nameIn.value='Lista de compras '+new Date().toLocaleDateString('pt-BR');
+        dlg.showModal();setTimeout(()=>(destOf()==='nova'?nameIn:listSel)?.focus(),30);
+      };
+      document.getElementById('compras-new-list')?.addEventListener('click',openList);
+      document.getElementById('compras-save').addEventListener('click',openList);
+      okBtn.addEventListener('click',async()=>{
+        const dest=destOf();if(!pending.length)return;
+        const params=new URLSearchParams({csrf:<?= json_encode((string)($_SESSION['compras_listas_csrf'] ?? ($_SESSION['compras_listas_csrf']=bin2hex(random_bytes(24))))) ?>,itens:JSON.stringify(pending)});
+        if(dest==='existente'){if(!listSel||!listSel.value){alert('Escolha a lista.');return;}params.set('action','add_items');params.set('lista_id',listSel.value);}
+        else{const nome=nameIn.value.trim();if(!nome){alert('Informe o nome da lista.');nameIn.focus();return;}params.set('action','create');params.set('nome',nome);}
+        okBtn.disabled=true;
+        try{
           const response=await fetch('compras_listas.php',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:params});
           const data=await response.json();if(!response.ok||!data.ok)throw new Error(data.message||'Falha ao salvar.');
-          location.href='compras_listas.php?id='+encodeURIComponent(data.id);
-        }catch(e){alert(e.message)}finally{btn.disabled=false}
+          if(dest==='existente')alert('Produtos enviados para a lista #'+data.id+': '+(data.added||0)+' incluído(s)'+(data.updated?', '+data.updated+' com a quantidade somada':'')+'.');
+          location.href='compras_lista_editar.php?id='+encodeURIComponent(data.id);
+        }catch(e){alert(e.message)}finally{okBtn.disabled=false}
       });
+      document.querySelectorAll('.ca-dialog [data-close]').forEach(b=>b.addEventListener('click',()=>b.closest('dialog').close()));
       document.getElementById('compras-export').addEventListener('click',()=>{
         const rows=checked().map(r=>[r.dataset.codigo,r.dataset.nome,r.dataset.unidade,r.querySelector('.buy-qty').value]);
         if(!rows.length){alert('Selecione pelo menos um produto.');return;}
@@ -412,5 +541,27 @@ require_once __DIR__.'/_compras_ui.php';compras_ui_topbar('Assistente de Compras
     })();
     </script>
   <?php endif; ?>
+<script>
+(()=>{
+  // Ajuda (?)
+  const help=document.getElementById('ca-help');
+  document.getElementById('ca-help-open')?.addEventListener('click',()=>help.showModal());
+  help?.querySelectorAll('[data-close]').forEach(b=>b.addEventListener('click',()=>help.close()));
+  document.querySelectorAll('.ca-dialog').forEach(d=>d.addEventListener('click',e=>{if(e.target===d)d.close()}));
+  // Caixas de várias escolhas (Categorias e Operações), como no Cadastro de Produtos.
+  document.querySelectorAll('.ca-ms').forEach(box=>{
+    const label=box.querySelector('[data-ms-label]'),search=box.querySelector('[data-ms-search]'),all=()=>[...box.querySelectorAll('input[type=checkbox]')];
+    const plural=box.dataset.ms==='op'?' operações':' categorias';
+    const refresh=()=>{const c=all().filter(i=>i.checked);const full=box.dataset.ms==='op'&&c.length===all().length;label.textContent=(!c.length||full)?label.dataset.all:(c.length===1?c[0].closest('label').textContent.replace(/\s*\(\d[\d.]*\)\s*$/,'').trim():c.length+plural)};
+    box.addEventListener('change',refresh);
+    search?.addEventListener('input',()=>{const t=search.value.trim().toLowerCase();box.querySelectorAll('label[data-name]').forEach(l=>{l.style.display=!t||l.dataset.name.includes(t)?'':'none'})});
+    box.querySelector('[data-ms-clear]')?.addEventListener('click',()=>{all().forEach(i=>i.checked=false);refresh()});
+    document.addEventListener('click',e=>{if(box.open&&!box.contains(e.target))box.open=false});
+  });
+  // Filtro do cabeçalho do grid: a caixinha abre por cima da tela (a coluna pode ficar bem estreita).
+  document.querySelectorAll('#compras-grid .grid-filter-menu').forEach(m=>m.addEventListener('toggle',()=>{if(!m.open)return;const p=m.querySelector('.grid-filter-popover'),r=m.getBoundingClientRect();p.style.top=(r.bottom+4)+'px';p.style.left=Math.max(8,Math.min(r.right-230,window.innerWidth-240))+'px';p.style.right='auto'}));
+  window.addEventListener('scroll',()=>document.querySelectorAll('#compras-grid .grid-filter-menu[open]').forEach(m=>m.open=false),{passive:true});
+})();
+</script>
 </div>
 <?php admin_footer(); ?>
