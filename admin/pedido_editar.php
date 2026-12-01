@@ -223,6 +223,20 @@ function admin_edit_time_or_null($value): ?string {
 $id = (int)($_GET['id'] ?? $_POST['id'] ?? 0);
 if ($id <= 0) { header('Location: pedidos.php'); exit; }
 
+// Aberto pelo botão Editar do Kanban Delivery: o "Voltar" leva de volta ao Kanban. Fica lembrado na
+// sessão (2 h) para continuar valendo depois de salvar, imprimir e outras ações da própria tela.
+$kanbanBackPages = ['pedidos.php', 'gestao_pdv_resumido.php'];
+if ((string)($_GET['from'] ?? '') === 'kanban') {
+  $kanbanFrom = (string)($_GET['back'] ?? 'pedidos.php');
+  if (!in_array($kanbanFrom, $kanbanBackPages, true)) $kanbanFrom = 'pedidos.php';
+  $_SESSION['nexa_pedido_kanban_back'][$id] = ['page' => $kanbanFrom, 'at' => time()];
+}
+$kanbanBackUrl = '';
+$kanbanBackInfo = $_SESSION['nexa_pedido_kanban_back'][$id] ?? null;
+if (is_array($kanbanBackInfo) && time() - (int)($kanbanBackInfo['at'] ?? 0) < 7200 && in_array((string)($kanbanBackInfo['page'] ?? ''), $kanbanBackPages, true)) {
+  $kanbanBackUrl = (string)$kanbanBackInfo['page'] . '?kanban=1';
+}
+
 $obsCol = admin_edit_column_name($pdo, 'pedidos', ['observacoes','observacao','obs']) ?: 'observacoes';
 $itemObsCol = admin_edit_column_name($pdo, 'pedido_itens', ['complemento','observacao','obs','observacoes','adicionais','observacao_item'], true);
 $hasBairro = admin_edit_has_column($pdo, 'pedidos', 'bairro');
@@ -678,6 +692,7 @@ admin_topbar('Editar pedido #' . $pedidoNumero, 'pedidos');
 ?>
 <div class="edit-order-shell">
   <div class="actions right edit-order-actions">
+    <?php if ($kanbanBackUrl !== ''): ?><a class="btn btn-primary" href="<?= htmlspecialchars($kanbanBackUrl, ENT_QUOTES, 'UTF-8') ?>">← Voltar ao Kanban</a><?php endif; ?>
     <a class="btn" href="pedidos.php">Lista de pedidos</a>
     <?php if ($pedidoFinalizadoReadOnly): ?><a class="btn" href="pedido_regularizacao.php?id=<?= (int)$id ?>">Verificar correção / situação fiscal</a><?php endif; ?>
     <a class="btn" href="pedido_print.php?id=<?= (int)$id ?>&amp;return_to=<?= rawurlencode('pedido_editar.php?id=' . (int)$id) ?>">🖨️ Imprimir</a>

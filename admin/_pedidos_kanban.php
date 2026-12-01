@@ -65,6 +65,7 @@ foreach (['aberto' => '#2563eb', 'confirmado' => '#4f46e5', 'em_producao' => '#d
 .kb-pbtn svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .kb-pbtn i{position:absolute;right:-4px;bottom:-5px;font-style:normal;font-size:8px;font-weight:900;line-height:1;background:#1e40af;color:#fff;border-radius:4px;padding:1px 2px}
 .kb-pbtn.cz i{background:#b45309}.kb-pbtn.pr i{background:#047857}
+.kb-pbtn.ed{color:#0f766e;border-color:#b7e1d9}.kb-pbtn.ed:hover{background:#d9f3ee;border-color:#7cc9bb}
 .kb-pay{display:inline-block;max-width:100%;font-size:10.5px;font-weight:850;color:#065f46;background:#d1fae5;border-radius:6px;padding:1px 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .kb-empty{font-size:12px;color:#94a3b8;text-align:center;padding:14px 4px}
 .kb-tip{position:fixed;z-index:2100;width:290px;max-height:70vh;overflow:auto;background:#0f172a;color:#e2e8f0;border-radius:12px;padding:10px 12px;font-size:12px;line-height:1.4;box-shadow:0 18px 40px rgba(2,6,23,.45);pointer-events:none;display:none}
@@ -115,9 +116,13 @@ foreach (['aberto' => '#2563eb', 'confirmado' => '#4f46e5', 'em_producao' => '#d
 (function(){
   var COLS = <?= json_encode($kanbanColumns, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP) ?>;
   var KITCHEN = <?= !empty($showKitchenButton) ? 'true' : 'false' ?>;
+  var EDT = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>';
+  // Página que abriu o Kanban (Consulta de Pedidos ou PDV Resumido): o Editar volta para ela com o Kanban aberto.
+  var BACK = /gestao_pdv_resumido\.php$/.test(location.pathname) ? 'gestao_pdv_resumido.php' : 'pedidos.php';
   var PRN = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9V3h12v6M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><path d="M6 14h12v8H6zM18 12h.01"/></svg>';
   function printBtns(p){
-    var h = '<a class="kb-pbtn" draggable="false" target="_blank" rel="noopener" title="Imprimir pedido" href="pedido_print.php?id=' + p.id + '&autoprint=1&return_to=pedidos.php">' + PRN + '</a>'
+    var h = '<a class="kb-pbtn ed" draggable="false" title="Editar pedido" href="pedido_editar.php?id=' + p.id + '&from=kanban&back=' + BACK + '">' + EDT + '</a>'
+      + '<a class="kb-pbtn" draggable="false" target="_blank" rel="noopener" title="Imprimir pedido" href="pedido_print.php?id=' + p.id + '&autoprint=1&return_to=pedidos.php">' + PRN + '</a>'
       + '<a class="kb-pbtn pr" draggable="false" target="_blank" rel="noopener" title="Imprimir produção" href="pedido_print_producao.php?id=' + p.id + '&auto=1">' + PRN + '<i>P</i></a>';
     if (KITCHEN) h += '<a class="kb-pbtn cz" draggable="false" target="_blank" rel="noopener" title="Imprimir cozinha" href="pedido_print_cozinha.php?id=' + p.id + '&auto=1">' + PRN + '<i>C</i></a>';
     return '<span class="kb-prn">' + h + '</span>';
@@ -288,6 +293,18 @@ foreach (['aberto' => '#2563eb', 'confirmado' => '#4f46e5', 'em_producao' => '#d
     modal.classList.remove('open'); document.body.style.overflow = ''; hideTip(); clearInterval(timer); timer = null;
   }
   openBtn.addEventListener('click', open);
+  // Voltando da edição (pedido_editar → "Voltar ao Kanban" = ?kanban=1): abre o Kanban sozinho.
+  // Espera o DOM pronto porque a memória de filtros da Consulta de Pedidos pode recarregar a página antes.
+  document.addEventListener('DOMContentLoaded', function(){
+    try {
+      var qs = new URLSearchParams(location.search);
+      if (qs.get('kanban') !== '1') return;
+      qs.delete('kanban');
+      var rest = qs.toString();
+      history.replaceState(null, '', location.pathname + (rest ? '?' + rest : '') + location.hash);
+      open();
+    } catch (e) {}
+  });
   document.getElementById('kbClose').addEventListener('click', close);
   document.getElementById('kbRefresh').addEventListener('click', function(){ load(false); });
   diasSel.addEventListener('change', function(){ try { localStorage.setItem('nexa.kanban.dias', diasSel.value); } catch(e) {} load(false); });
