@@ -83,8 +83,8 @@ if (!function_exists('access_permissions_catalog')) {
 
       // Compras: autorização individual por submenu e URL (sem liberação implícita).
       'compras_assistente' => ['label' => 'Assistente de Compras', 'group' => 'Compras', 'module' => 'compras', 'pages' => ['compras_assistente.php'], 'nav' => ['compras_assistente']],
-      'compras_listas' => ['label' => 'Listas de Compras', 'group' => 'Compras', 'module' => 'compras', 'pages' => ['compras_listas.php','compras_lista_editar.php'], 'nav' => ['compras_listas']],
-      'compras_cotacoes' => ['label' => 'Cotações de Compras', 'group' => 'Compras', 'module' => 'compras', 'pages' => ['compras_cotacoes.php','compras_cotacoes_matriz.php'], 'nav' => ['compras_cotacoes']],
+      'compras_listas' => ['label' => 'Listas de Compras', 'group' => 'Compras', 'module' => 'compras', 'pages' => ['compras_listas.php','compras_lista_editar.php','compras_lista_enviar.php'], 'nav' => ['compras_listas']],
+      'compras_cotacoes' => ['label' => 'Cotações de Compras', 'group' => 'Compras', 'module' => 'compras', 'pages' => ['compras_cotacoes.php','compras_cotacoes_matriz.php','compras_lista_enviar.php'], 'nav' => ['compras_cotacoes']],
       'compras_pedidos' => ['label' => 'Pedidos de Compra', 'group' => 'Compras', 'module' => 'compras', 'pages' => ['compras_pedidos.php','compras_pedido_enviar.php'], 'nav' => ['compras_pedidos']],
       'compras_painel' => ['label' => 'Painel de Compras', 'group' => 'Compras', 'module' => 'compras', 'pages' => ['compras_painel.php'], 'nav' => ['compras_painel']],
       'compras_alertas' => ['label' => 'Alertas de Compras', 'group' => 'Compras', 'module' => 'compras', 'pages' => ['compras_alertas.php'], 'nav' => ['compras_alertas']],

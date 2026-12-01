@@ -302,7 +302,7 @@ require_once __DIR__.'/_compras_ui.php';compras_ui_topbar('Listas de Compras','p
 <td><?= (int)$l['id']?></td><td><?=cl_h($l['nome'])?></td>
 <td><span class="cl-st" style="color:<?=$st[1]?>;background:<?=$st[2]?>"><?=cl_h($st[0])?></span><?php if($pg['detail']!==''):?><small class="cl-st-det"><?=cl_h($pg['detail'])?></small><?php endif;?></td>
 <td><?= (int)$l['itens']?></td>
-<td><?=$ts?cl_h(date('d/m/Y H:i',$ts)):''?></td><td class="cl-actions"><a href="compras_lista_editar.php?id=<?= (int)$l['id']?>">Visualizar</a></td>
+<td><?=$ts?cl_h(date('d/m/Y H:i',$ts)):''?></td><td class="cl-actions"><a href="compras_lista_editar.php?id=<?= (int)$l['id']?>">Visualizar</a> <a href="compras_lista_enviar.php?lista=<?= (int)$l['id']?>&amp;canal=pdf" target="_blank" rel="noopener" title="Imprimir a lista (PDF)">Imprimir</a> <a href="compras_lista_enviar.php?lista=<?= (int)$l['id']?>&amp;canal=email&amp;voltar=listas" title="Enviar a lista por e-mail">E-mail</a> <a href="compras_lista_enviar.php?lista=<?= (int)$l['id']?>&amp;canal=whatsapp&amp;voltar=listas" title="Enviar a lista por WhatsApp">WhatsApp</a></td>
 </tr><?php endforeach;?>
 <?php if(!$lists):?><tr><td colspan="6">Nenhuma lista encontrada para os filtros informados.</td></tr><?php endif;?></tbody></table></div>
 </div>
