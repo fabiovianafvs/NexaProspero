@@ -4,6 +4,7 @@ require __DIR__ . '/_bootstrap.php';
 require __DIR__ . '/_chrome.php';
 require __DIR__ . '/_gestao.php';
 require_once __DIR__ . '/../config/commercial_rules.php';
+require_once __DIR__ . '/../config/company_sequences.php';
 require_once __DIR__ . '/../config/os_commission.php';
 
 $cid=(int)COMPANY_ID;
@@ -15,6 +16,7 @@ $origin=strtoupper(trim((string)($_GET['origem'] ?? '')));
 if(!in_array($origin,['','VENDAS','OS'],true))$origin='';
 $itemType=strtoupper(trim((string)($_GET['tipo'] ?? '')));
 if(!in_array($itemType,['','PRODUTO','SERVICO'],true))$itemType='';
+$mode=($_GET['modo'] ?? '')==='detalhado'?'detalhado':'resumido';
 if(!preg_match('/^\d{4}-\d{2}-\d{2}$/',$from))$from=date('Y-m-01');
 if(!preg_match('/^\d{4}-\d{2}-\d{2}$/',$to))$to=date('Y-m-d');
 
@@ -22,6 +24,8 @@ function rcv_h($v):string{return htmlspecialchars((string)$v,ENT_QUOTES,'UTF-8')
 function rcv_money($v):string{return 'R$ '.number_format((float)$v,2,',','.');}
 function rcv_pct($v):string{return $v===null?'—':number_format((float)$v,2,',','.').'%';}
 function rcv_qty($v):string{$v=(float)$v;return abs($v-round($v))<0.00005?number_format($v,0,',','.'):rtrim(rtrim(number_format($v,4,',','.'),'0'),',');}
+function rcv_date($v):string{$t=strtotime((string)$v);return $t?date('d/m/Y',$t):'';}
+function rcv_num6($n):string{return str_pad((string)$n,6,'0',STR_PAD_LEFT);}
 
 $hasOs=false;
 try{$st=$pdo->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name IN ('os_orders','os_order_items')");$hasOs=(int)$st->fetchColumn()===2;}catch(Throwable $e){$hasOs=false;}
@@ -30,73 +34,134 @@ try{$st=$pdo->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_
 $people=[];
 try{$st=$pdo->prepare("SELECT id,name FROM finance_people WHERE company_id=? AND active=1 AND (COALESCE(is_seller,0)=1 OR COALESCE(is_employee,0)=1) ORDER BY name,id");$st->execute([$cid]);$people=$st->fetchAll(PDO::FETCH_ASSOC)?:[];}catch(Throwable $e){$people=[];}
 
-$summary=[];// person_id => linha do resumo
-$sumRow=static function(array &$summary,int $pid,string $name):void{
-  if(!isset($summary[$pid]))$summary[$pid]=['name'=>$name,'orders'=>0,'sales'=>0.0,'sales_base'=>0.0,'sales_commission'=>0.0,'min_pct'=>null,'max_pct'=>null,'os'=>[],'os_items'=>0,'os_base'=>0.0,'os_commission'=>0.0];
-  elseif($summary[$pid]['name']==='' && $name!=='')$summary[$pid]['name']=$name;
-};
 $errors=[];
+$summary=[];// person_id => totais
+$docs=[];// person_id => [chave => documento (O.S. ou venda)]
+$ensure=static function(int $pid,string $name)use(&$summary,&$docs):void{
+  if(!isset($summary[$pid])){$summary[$pid]=['name'=>$name,'orders'=>0,'os'=>0,'value'=>0.0,'base'=>0.0,'base_nopct'=>0.0,'commission'=>0.0];$docs[$pid]=[];}
+  elseif($summary[$pid]['name']===''&&$name!=='')$summary[$pid]['name']=$name;
+};
 
-// 1) Vendas (PDV e pedidos): comissão gravada na própria venda. Pedidos gerados pelo faturamento
-//    da O.S. ficam de fora aqui: a comissão deles sai por item, na parte das O.S.
+// 1) Vendas (PDV e pedidos): comissão gravada na própria venda, sobre a venda inteira. Pedidos gerados
+//    pelo faturamento da O.S. ficam de fora aqui: a comissão deles sai por item, na O.S.
+$salePedidoIds=[];
 if($origin!=='OS'){
   $where=["p.company_id=?","DATE(COALESCE(p.created_at,NOW())) BETWEEN ? AND ?","LOWER(COALESCE(p.status,'')) = 'finalizado'","COALESCE(p.seller_id,0)>0","COALESCE(p.source,'') NOT IN ('ordem_servico','ordem_servico_lote')"];
   $params=[$cid,$from,$to];
   if($hasOs){$where[]="NOT EXISTS (SELECT 1 FROM os_orders o WHERE o.company_id=p.company_id AND o.pedido_id=p.id AND o.billing_status='FATURADA')";}
   if($sellerId>0){$where[]='p.seller_id=?';$params[]=$sellerId;}
   try{
-    $sql="SELECT p.seller_id, fp.name seller_name, COUNT(*) orders_count, COALESCE(SUM(p.total),0) sales_total, COALESCE(SUM(p.seller_commission_base),0) commission_base, COALESCE(SUM(p.seller_commission_amount),0) commission_amount, MIN(p.seller_commission_percent) min_pct, MAX(p.seller_commission_percent) max_pct FROM pedidos p LEFT JOIN finance_people fp ON fp.company_id=p.company_id AND fp.id=p.seller_id WHERE ".implode(' AND ',$where)." GROUP BY p.seller_id,fp.name";
-    $st=$pdo->prepare($sql);$st->execute($params);
-    foreach($st->fetchAll(PDO::FETCH_ASSOC)?:[] as $r){
-      $pid=(int)$r['seller_id'];$sumRow($summary,$pid,(string)($r['seller_name']??''));
-      $s=&$summary[$pid];
-      $s['orders']+=(int)$r['orders_count'];$s['sales']+=(float)$r['sales_total'];$s['sales_base']+=(float)$r['commission_base'];$s['sales_commission']+=(float)$r['commission_amount'];
-      $s['min_pct']=$r['min_pct'];$s['max_pct']=$r['max_pct'];
-      unset($s);
+    $st=$pdo->prepare("SELECT p.*, fp.name AS seller_name FROM pedidos p LEFT JOIN finance_people fp ON fp.company_id=p.company_id AND fp.id=p.seller_id WHERE ".implode(' AND ',$where)." ORDER BY p.created_at, p.id");
+    $st->execute($params);
+    foreach($st->fetchAll(PDO::FETCH_ASSOC)?:[] as $p){
+      $pid=(int)$p['seller_id'];$ensure($pid,(string)($p['seller_name']??''));
+      $total=(float)$p['total'];
+      $pct=os_commission_pct_or_null($p['seller_commission_percent']??null);
+      $base=(float)($p['seller_commission_base']??0);
+      if($base<=0)$base=$total;// vendas antigas sem a base gravada: base = valor da venda
+      $amount=$pct===null?0.0:(float)($p['seller_commission_amount']??0);
+      $salePedidoIds[(int)$p['id']]=true;
+      $docs[$pid]['P'.(int)$p['id']]=['kind'=>'PED','id'=>(int)$p['id'],'pedido_id'=>(int)$p['id'],'number'=>company_sequence_display($p,'pedidos'),'date'=>(string)$p['created_at'],'customer'=>trim((string)($p['nome_cliente']??'')),'doc_total'=>$total,'value'=>$total,'discount'=>0.0,'base'=>$base,'pct'=>$pct,'pct_label'=>rcv_pct($pct),'amount'=>$amount,'items'=>[]];
+      $s=&$summary[$pid];$s['orders']++;$s['value']+=$total;$s['base']+=$base;if($pct===null)$s['base_nopct']+=$base;$s['commission']+=$amount;unset($s);
     }
   }catch(Throwable $e){$errors[]='Vendas: '.$e->getMessage();}
+  // Itens das vendas (só no detalhado).
+  if($mode==='detalhado' && $salePedidoIds){
+    try{
+      $byPed=[];
+      foreach(array_chunk(array_keys($salePedidoIds),300) as $chunk){
+        $ph=implode(',',array_fill(0,count($chunk),'?'));
+        $st=$pdo->prepare("SELECT pi.pedido_id, pi.qtd, pi.preco_unit, pi.total, pr.nome FROM pedido_itens pi LEFT JOIN produtos pr ON pr.company_id=pi.company_id AND pr.id=pi.produto_id WHERE pi.company_id=? AND pi.pedido_id IN ($ph) ORDER BY pi.pedido_id, pi.id");
+        $st->execute(array_merge([$cid],$chunk));
+        foreach($st->fetchAll(PDO::FETCH_ASSOC)?:[] as $it)$byPed[(int)$it['pedido_id']][]=['description'=>(string)($it['nome']??'Item'),'quantity'=>(float)$it['qtd'],'unit_price'=>(float)$it['preco_unit'],'line_total'=>(float)$it['total']];
+      }
+      foreach($docs as $pid=>&$list)foreach($list as &$d)if($d['kind']==='PED')$d['items']=$byPed[$d['id']]??[];
+      unset($list,$d);
+    }catch(Throwable $e){$errors[]='Itens das vendas: '.$e->getMessage();}
+  }
 }
 
 // 2) O.S. faturadas: comissão por item, para o Vendedor/Técnico de cada item.
-$osRows=[];$osWithout=0;
+$osWithout=0;$liveCount=0;
 if($origin!=='VENDAS' && $hasOs){
   try{
     $res=os_commission_report_items($pdo,$cid,$from,$to,$sellerId,$itemType);
-    $osRows=$res['rows'];$osWithout=(int)$res['without_responsible'];
-    foreach($osRows as $r){
-      $pid=$r['person_id'];$sumRow($summary,$pid,$r['person_name']);
-      $summary[$pid]['os'][$r['order_id']]=true;$summary[$pid]['os_items']++;
-      $summary[$pid]['os_base']+=$r['base'];$summary[$pid]['os_commission']+=$r['amount'];
+    $osWithout=(int)$res['without_responsible'];
+    foreach($res['rows'] as $r){
+      if(!$r['frozen'])$liveCount++;
+      $pid=$r['person_id'];$ensure($pid,$r['person_name']);
+      $key='O'.$r['order_id'];
+      if(!isset($docs[$pid][$key])){
+        $docs[$pid][$key]=['kind'=>'OS','id'=>$r['order_id'],'pedido_id'=>$r['pedido_id'],'number'=>$r['os_number'],'date'=>$r['billed_at'],'customer'=>$r['customer'],'doc_total'=>$r['os_total'],'value'=>0.0,'discount'=>0.0,'base'=>0.0,'pct'=>null,'pcts'=>[],'amount'=>0.0,'items'=>[]];
+        $summary[$pid]['os']++;
+      }
+      $d=&$docs[$pid][$key];
+      $d['value']+=$r['line_total'];$d['discount']+=$r['discount'];$d['base']+=$r['base'];$d['amount']+=$r['amount'];
+      $d['pcts'][$r['percent']===null?'sem':number_format((float)$r['percent'],2,'.','')]=true;
+      $d['items'][]=$r;unset($d);
+      $s=&$summary[$pid];$s['value']+=$r['line_total'];$s['base']+=$r['base'];if($r['percent']===null)$s['base_nopct']+=$r['base'];$s['commission']+=$r['amount'];unset($s);
     }
   }catch(Throwable $e){$errors[]='O.S.: '.$e->getMessage();}
 }
+
+// Número do pedido gerado pelo faturamento da O.S. (pela numeração da empresa).
+$pedidoNumbers=[];
+$osPedIds=[];foreach($docs as $list)foreach($list as $d)if($d['kind']==='OS'&&$d['pedido_id']>0)$osPedIds[$d['pedido_id']]=true;
+if($osPedIds){
+  try{foreach(array_chunk(array_keys($osPedIds),300) as $chunk){$ph=implode(',',array_fill(0,count($chunk),'?'));$st=$pdo->prepare("SELECT * FROM pedidos WHERE company_id=? AND id IN ($ph)");$st->execute(array_merge([$cid],$chunk));foreach($st->fetchAll(PDO::FETCH_ASSOC)?:[] as $p)$pedidoNumbers[(int)$p['id']]=company_sequence_display($p,'pedidos');}}catch(Throwable $e){}
+}
+foreach($docs as $pid=>&$list){
+  foreach($list as &$d){
+    if($d['kind']!=='OS')continue;
+    $p=array_keys($d['pcts']);
+    $d['pct']=count($p)===1&&$p[0]!=='sem'?(float)$p[0]:null;
+    $d['pct_label']=count($p)===1?($p[0]==='sem'?'sem':rcv_pct((float)$p[0])):'vários';
+  }
+  unset($d);
+  uasort($list,static fn($a,$b)=>strcmp((string)$a['date'],(string)$b['date']) ?: ((int)$a['number']<=>(int)$b['number']));
+}
+unset($list);
 foreach($summary as $pid=>&$s){if($s['name']==='')$s['name']='Vendedor #'.$pid;}unset($s);
-uasort($summary,static function($a,$b){$ca=$a['sales_commission']+$a['os_commission'];$cb=$b['sales_commission']+$b['os_commission'];return $cb<=>$ca ?: strcasecmp($a['name'],$b['name']);});
+uasort($summary,static fn($a,$b)=>($b['commission']<=>$a['commission']) ?: strcasecmp($a['name'],$b['name']));
 
-$totals=['orders'=>0,'sales'=>0.0,'os'=>0,'base'=>0.0,'commission'=>0.0];
-$allOs=[];
-foreach($summary as $s){$totals['orders']+=$s['orders'];$totals['sales']+=$s['sales'];$totals['base']+=$s['sales_base']+$s['os_base'];$totals['commission']+=$s['sales_commission']+$s['os_commission'];foreach(array_keys($s['os']) as $o)$allOs[$o]=true;}
-$totals['os']=count($allOs);
-
-// Detalhe das O.S. agrupado por pessoa (na ordem do resumo).
-$osByPerson=[];foreach($osRows as $r)$osByPerson[$r['person_id']][]=$r;
+$totals=['orders'=>0,'os'=>0,'value'=>0.0,'base'=>0.0,'base_nopct'=>0.0,'commission'=>0.0];
+$osDistinct=[];
+foreach($summary as $pid=>$s){$totals['orders']+=$s['orders'];$totals['value']+=$s['value'];$totals['base']+=$s['base'];$totals['base_nopct']+=$s['base_nopct'];$totals['commission']+=$s['commission'];foreach($docs[$pid] as $d)if($d['kind']==='OS')$osDistinct[$d['id']]=true;}
+$totals['os']=count($osDistinct);
 $cols=os_commission_columns($pdo);
-$liveCount=0;foreach($osRows as $r)if(!$r['frozen'])$liveCount++;
+
+$docLabel=static function(array $d)use($pedidoNumbers):string{
+  if($d['kind']==='PED')return 'Venda · Pedido #'.rcv_h(rcv_num6($d['number']));
+  $s='<a href="os_editar.php?id='.(int)$d['id'].'">O.S. #'.rcv_h(rcv_num6($d['number'])).'</a>';
+  if($d['pedido_id']>0)$s.='<div class="rcv-muted" style="font-size:12px;font-weight:600">Pedido #'.rcv_h(rcv_num6($pedidoNumbers[$d['pedido_id']]??$d['pedido_id'])).'</div>';
+  return $s;
+};
+$pctCell=static function($pct,string $label,string $source=''):string{
+  if($label==='sem')return '<span class="rcv-tag none">sem %</span>';
+  if($pct===null)return rcv_h($label);
+  if($source==='PRODUTO')return '<span class="rcv-tag prod" title="% do produto/serviço">'.rcv_h(rcv_pct($pct)).'</span>';
+  if($source==='VENDEDOR')return '<span class="rcv-tag vend" title="% do vendedor/técnico">'.rcv_h(rcv_pct($pct)).'</span>';
+  return rcv_h(rcv_pct($pct));
+};
+$qs=static function(array $over)use($from,$to,$sellerId,$origin,$itemType,$mode):string{return http_build_query(array_merge(['from'=>$from,'to'=>$to,'seller_id'=>$sellerId?:'','origem'=>$origin,'tipo'=>$itemType,'modo'=>$mode],$over));};
+$sellerLabel='';if($sellerId>0){foreach($people as $pp)if((int)$pp['id']===$sellerId)$sellerLabel=(string)$pp['name'];}
 
 $GLOBALS['ADMIN_LAYOUT_WIDE']=true;
 admin_topbar('Comissão de vendedores','relatorio_comissao_vendedores');
 ?>
 <style>
-.rcv-filter{display:grid;grid-template-columns:150px 150px minmax(200px,1fr) 170px 150px auto;gap:10px;align-items:end}.rcv-cards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:14px 0}.rcv-card{border:1px solid #dbe4f0;background:#fff;border-radius:18px;padding:14px}.rcv-card span{display:block;color:#64748b;font-size:12px;font-weight:850}.rcv-card strong{display:block;color:#0b1f5b;font-size:22px;margin-top:4px}
-.rcv-table{width:100%;border-collapse:collapse;min-width:900px}.rcv-table th,.rcv-table td{padding:8px 10px;border-bottom:1px solid #e5edf6;vertical-align:top}.rcv-table th{background:#f8fbff;text-align:left;font-size:12px;white-space:nowrap}.rcv-num,.rcv-table .rcv-num{text-align:right;white-space:nowrap}.rcv-muted{color:#64748b}
-.rcv-group td{background:#eef4ff;font-weight:900;color:#0b1f5b;border-top:2px solid #c7d7f3}.rcv-sub td{background:#f8fbff;font-weight:850}.rcv-tag{display:inline-block;font-size:11px;font-weight:850;border-radius:999px;padding:1px 8px;background:#eef2f7;color:#475569;white-space:nowrap}.rcv-tag.prod{background:#ecfdf5;color:#047857}.rcv-tag.vend{background:#eff6ff;color:#1d4ed8}.rcv-tag.none{background:#fef2f2;color:#b91c1c}
-.rcv-note{margin-top:10px;font-size:13px;color:#475569;line-height:1.45}.rcv-h2{margin:0 0 10px;color:var(--admin-primary);font-size:18px}
-@media(max-width:1100px){.rcv-filter{grid-template-columns:1fr 1fr}.rcv-cards{grid-template-columns:1fr 1fr}}
+.rcv-filter{display:grid;grid-template-columns:140px 140px minmax(190px,1fr) 165px 160px 130px auto;gap:10px;align-items:end}.rcv-cards{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;margin:14px 0}.rcv-card{border:1px solid #dbe4f0;background:#fff;border-radius:18px;padding:14px}.rcv-card span{display:block;color:#64748b;font-size:12px;font-weight:850}.rcv-card strong{display:block;color:#0b1f5b;font-size:22px;margin-top:4px}
+.rcv-table{width:100%;border-collapse:collapse;min-width:980px}.rcv-table th,.rcv-table td{padding:7px 9px;border-bottom:1px solid #e5edf6;vertical-align:top}.rcv-table th{background:#f8fbff;text-align:left;font-size:12px;white-space:nowrap}.rcv-num,.rcv-table .rcv-num{text-align:right;white-space:nowrap}.rcv-muted{color:#64748b}
+.rcv-group td{background:#e8f0ff;font-weight:900;color:#0b1f5b;border-top:2px solid #c7d7f3;font-size:15px}.rcv-detail .rcv-doc td{background:#f8fbff;font-weight:800;border-top:1px solid #cfdcef}.rcv-item td{font-size:13px;color:#334155}.rcv-sub td{background:#f1f5fb;font-weight:900}
+.rcv-tag{display:inline-block;font-size:11px;font-weight:850;border-radius:999px;padding:1px 8px;background:#eef2f7;color:#475569;white-space:nowrap}.rcv-tag.prod{background:#ecfdf5;color:#047857}.rcv-tag.vend{background:#eff6ff;color:#1d4ed8}.rcv-tag.none{background:#fff7ed;color:#c2410c}
+.rcv-note{margin-top:10px;font-size:13px;color:#475569;line-height:1.45}.rcv-h2{margin:0 0 10px;color:var(--admin-primary);font-size:18px}.rcv-modes{display:inline-flex;border:1px solid #cbd5e1;border-radius:10px;overflow:hidden}.rcv-modes a{padding:7px 14px;font-weight:800;text-decoration:none;color:#334155;background:#fff}.rcv-modes a.on{background:var(--admin-primary,#1d4ed8);color:#fff}
+@media(max-width:1200px){.rcv-filter{grid-template-columns:1fr 1fr 1fr}.rcv-cards{grid-template-columns:1fr 1fr}}
 @media(max-width:700px){.rcv-filter,.rcv-cards{grid-template-columns:1fr}}
-@media print{.admin-topbar,.admin-side-menu,.rcv-filter,.rcv-noprint,header,nav{display:none!important}.mg-card,.rcv-card{box-shadow:none!important;border-color:#cbd5e1!important}.rcv-table{min-width:0;font-size:11px}.rcv-table th,.rcv-table td{padding:4px 6px}body{background:#fff!important}}
+@media print{.admin-topbar,.admin-side-menu,.rcv-filter,.rcv-noprint,header,nav{display:none!important}.mg-card,.rcv-card{box-shadow:none!important;border-color:#cbd5e1!important}.rcv-table{min-width:0;font-size:10.5px}.rcv-table th,.rcv-table td{padding:3px 5px}.rcv-card strong{font-size:16px}body{background:#fff!important}a{color:inherit;text-decoration:none}@page{size:A4 landscape;margin:10mm}}
 </style>
 <div class="mg-card">
-  <div style="display:flex;justify-content:space-between;gap:12px;align-items:flex-start;flex-wrap:wrap"><div><h1 style="margin:0;color:var(--admin-primary)">Comissão de vendedores</h1><p class="rcv-muted" style="margin:5px 0 0">Vendas: comissão gravada na própria venda. O.S.: comissão de cada item para o <b>Vendedor/Técnico do item</b>, com o % do produto/serviço (ou, em branco, o % do vendedor), na data do faturamento.</p><p class="rcv-muted" style="margin:3px 0 0;font-size:13px">Período de <?=rcv_h(date('d/m/Y',strtotime($from)))?> a <?=rcv_h(date('d/m/Y',strtotime($to)))?></p></div><button type="button" class="btn rcv-noprint" onclick="window.print()">🖨 Imprimir</button></div>
+  <div style="display:flex;justify-content:space-between;gap:12px;align-items:flex-start;flex-wrap:wrap"><div><h1 style="margin:0;color:var(--admin-primary)">Comissão de vendedores — <?=$mode==='detalhado'?'detalhado':'resumido'?></h1><p class="rcv-muted" style="margin:5px 0 0">Vendas: comissão gravada na própria venda. O.S.: comissão de cada item para o <b>Vendedor/Técnico do item</b>, com o % do produto/serviço (ou, em branco, o % do vendedor), na data do faturamento. Sem percentual, aparece a base de cálculo (valores lançados) com comissão zero.</p><p class="rcv-muted" style="margin:3px 0 0;font-size:13px">Período de <?=rcv_h(rcv_date($from))?> a <?=rcv_h(rcv_date($to))?><?=$sellerLabel!==''?' · '.rcv_h($sellerLabel):''?><?=$origin==='VENDAS'?' · só vendas':($origin==='OS'?' · só O.S.':'')?><?=$itemType==='SERVICO'?' · só serviços da O.S.':($itemType==='PRODUTO'?' · só produtos da O.S.':'')?></p></div>
+  <div class="rcv-noprint" style="display:flex;gap:8px;align-items:center"><div class="rcv-modes"><a href="?<?=rcv_h($qs(['modo'=>'resumido']))?>" class="<?=$mode==='resumido'?'on':''?>">Resumido</a><a href="?<?=rcv_h($qs(['modo'=>'detalhado']))?>" class="<?=$mode==='detalhado'?'on':''?>">Detalhado</a></div><button type="button" class="btn" onclick="window.print()">🖨 Imprimir</button></div></div>
   <?php foreach($errors as $err): ?><div class="msg" style="margin-top:12px;background:#fef2f2;color:#b91c1c;border:1px solid #fecaca"><?=rcv_h($err)?></div><?php endforeach; ?>
   <form method="get" class="rcv-filter" style="margin-top:14px">
     <label>De<input type="date" name="from" value="<?=rcv_h($from)?>"></label>
@@ -104,39 +169,43 @@ admin_topbar('Comissão de vendedores','relatorio_comissao_vendedores');
     <label>Vendedor/Técnico<select name="seller_id"><option value="">Todos</option><?php foreach($people as $s): ?><option value="<?=(int)$s['id']?>" <?= $sellerId===(int)$s['id']?'selected':'' ?>><?=rcv_h($s['name'])?></option><?php endforeach; ?></select></label>
     <label>Origem<select name="origem"><option value="">Vendas e O.S.</option><option value="VENDAS" <?=$origin==='VENDAS'?'selected':''?>>Só vendas (PDV/pedidos)</option><option value="OS" <?=$origin==='OS'?'selected':''?>>Só O.S.</option></select></label>
     <label>Itens da O.S.<select name="tipo"><option value="">Produtos e serviços</option><option value="SERVICO" <?=$itemType==='SERVICO'?'selected':''?>>Só serviços</option><option value="PRODUTO" <?=$itemType==='PRODUTO'?'selected':''?>>Só produtos</option></select></label>
+    <label>Relatório<select name="modo"><option value="resumido" <?=$mode==='resumido'?'selected':''?>>Resumido</option><option value="detalhado" <?=$mode==='detalhado'?'selected':''?>>Detalhado</option></select></label>
     <div style="display:flex;gap:8px"><button class="btn btn-primary">Filtrar</button><a class="btn" href="relatorio_comissao_vendedores.php">Limpar</a></div>
   </form>
 </div>
 <div class="rcv-cards">
   <div class="rcv-card"><span>Vendas</span><strong><?=number_format((int)$totals['orders'],0,',','.')?></strong></div>
   <div class="rcv-card"><span>O.S. faturadas</span><strong><?=number_format((int)$totals['os'],0,',','.')?></strong></div>
-  <div class="rcv-card"><span>Base de comissão</span><strong><?=rcv_money($totals['base'])?></strong></div>
+  <div class="rcv-card"><span>Base de cálculo</span><strong><?=rcv_money($totals['base'])?></strong></div>
+  <div class="rcv-card"><span>Base sem percentual</span><strong><?=rcv_money($totals['base_nopct'])?></strong></div>
   <div class="rcv-card"><span>Comissão</span><strong><?=rcv_money($totals['commission'])?></strong></div>
 </div>
 
-<div class="mg-card"><h2 class="rcv-h2">Resumo por vendedor/técnico</h2><div class="table-wrap"><table class="rcv-table"><thead><tr><th>Vendedor/Técnico</th><th class="rcv-num">Vendas</th><th class="rcv-num">Total vendido</th><th class="rcv-num">% vendas</th><th class="rcv-num">Comissão vendas</th><th class="rcv-num">O.S.</th><th class="rcv-num">Itens O.S.</th><th class="rcv-num">Base O.S.</th><th class="rcv-num">Comissão O.S.</th><th class="rcv-num">Comissão total</th></tr></thead><tbody>
-<?php if(!$summary): ?><tr><td colspan="10" class="rcv-muted">Nenhuma venda ou O.S. faturada com vendedor/técnico no período.</td></tr><?php endif; ?>
-<?php foreach($summary as $pid=>$r): $min=$r['min_pct'];$max=$r['max_pct'];$pctLabel=($min===null&&$max===null)?'—':(abs((float)$min-(float)$max)<0.0001?rcv_pct($min):rcv_pct($min).' a '.rcv_pct($max)); ?>
-<tr><td><strong><?=rcv_h($r['name'])?></strong></td><td class="rcv-num"><?=(int)$r['orders']?></td><td class="rcv-num"><?=rcv_money($r['sales'])?></td><td class="rcv-num"><?=rcv_h($pctLabel)?></td><td class="rcv-num"><?=rcv_money($r['sales_commission'])?></td><td class="rcv-num"><?=count($r['os'])?></td><td class="rcv-num"><?=(int)$r['os_items']?></td><td class="rcv-num"><?=rcv_money($r['os_base'])?></td><td class="rcv-num"><?=rcv_money($r['os_commission'])?></td><td class="rcv-num"><strong><?=rcv_money($r['sales_commission']+$r['os_commission'])?></strong></td></tr>
+<div class="mg-card"><h2 class="rcv-h2">Resumo por vendedor/técnico</h2><div class="table-wrap"><table class="rcv-table"><thead><tr><th>Vendedor/Técnico</th><th class="rcv-num">Vendas</th><th class="rcv-num">O.S.</th><th class="rcv-num">Valor lançado</th><th class="rcv-num">Base de cálculo</th><th class="rcv-num">Base sem %</th><th class="rcv-num">Comissão</th></tr></thead><tbody>
+<?php if(!$summary): ?><tr><td colspan="7" class="rcv-muted">Nenhuma venda ou O.S. faturada com vendedor/técnico no período.</td></tr><?php endif; ?>
+<?php foreach($summary as $r): ?>
+<tr><td><strong><?=rcv_h($r['name'])?></strong></td><td class="rcv-num"><?=(int)$r['orders']?></td><td class="rcv-num"><?=(int)$r['os']?></td><td class="rcv-num"><?=rcv_money($r['value'])?></td><td class="rcv-num"><?=rcv_money($r['base'])?></td><td class="rcv-num"><?=$r['base_nopct']>0.004?rcv_money($r['base_nopct']):'—'?></td><td class="rcv-num"><strong><?=rcv_money($r['commission'])?></strong></td></tr>
 <?php endforeach; ?>
-<?php if(count($summary)>1): ?><tr class="rcv-sub"><td>Total</td><td class="rcv-num"><?=(int)$totals['orders']?></td><td class="rcv-num"><?=rcv_money($totals['sales'])?></td><td></td><td class="rcv-num"><?=rcv_money(array_sum(array_column($summary,'sales_commission')))?></td><td class="rcv-num"><?=(int)$totals['os']?></td><td class="rcv-num"><?=count($osRows)?></td><td class="rcv-num"><?=rcv_money(array_sum(array_column($summary,'os_base')))?></td><td class="rcv-num"><?=rcv_money(array_sum(array_column($summary,'os_commission')))?></td><td class="rcv-num"><?=rcv_money($totals['commission'])?></td></tr><?php endif; ?>
+<?php if(count($summary)>1): ?><tr class="rcv-sub"><td>Total</td><td class="rcv-num"><?=(int)$totals['orders']?></td><td class="rcv-num"><?=(int)$totals['os']?></td><td class="rcv-num"><?=rcv_money($totals['value'])?></td><td class="rcv-num"><?=rcv_money($totals['base'])?></td><td class="rcv-num"><?=$totals['base_nopct']>0.004?rcv_money($totals['base_nopct']):'—'?></td><td class="rcv-num"><?=rcv_money($totals['commission'])?></td></tr><?php endif; ?>
 </tbody></table></div></div>
 
-<?php if($origin!=='VENDAS' && $hasOs): ?>
-<div class="mg-card" style="margin-top:14px"><h2 class="rcv-h2">Ordens de Serviço — comissão por item</h2><div class="table-wrap"><table class="rcv-table"><thead><tr><th>O.S.</th><th>Faturada em</th><th>Cliente</th><th>Item</th><th>Tipo</th><th class="rcv-num">Qtd.</th><th class="rcv-num">Valor</th><th class="rcv-num">Desconto</th><th class="rcv-num">Base</th><th class="rcv-num">%</th><th>% de onde</th><th class="rcv-num">Comissão</th></tr></thead><tbody>
-<?php if(!$osRows): ?><tr><td colspan="12" class="rcv-muted">Nenhum item de O.S. faturada com Vendedor/Técnico no período.</td></tr><?php endif; ?>
-<?php foreach($summary as $pid=>$s): if(empty($osByPerson[$pid]))continue; $list=$osByPerson[$pid]; $g=['line'=>0.0,'disc'=>0.0,'base'=>0.0,'amount'=>0.0]; ?>
-<tr class="rcv-group"><td colspan="12"><?=rcv_h($s['name'])?> — <?=count($list)?> item(ns) em <?=count($s['os'])?> O.S.</td></tr>
-<?php foreach($list as $r): $g['line']+=$r['line_total'];$g['disc']+=$r['discount'];$g['base']+=$r['base'];$g['amount']+=$r['amount'];
-  $src=$r['percent']===null?'<span class="rcv-tag none">sem %</span>':($r['source']==='PRODUTO'?'<span class="rcv-tag prod">produto/serviço</span>':'<span class="rcv-tag vend">vendedor</span>'); ?>
-<tr><td><a href="os_editar.php?id=<?=(int)$r['order_id']?>">#<?=rcv_h(str_pad((string)$r['os_number'],6,'0',STR_PAD_LEFT))?></a></td><td><?=rcv_h($r['billed_at']!==''?date('d/m/Y',strtotime($r['billed_at'])):'')?></td><td><?=rcv_h($r['customer']?:'—')?></td><td><?=rcv_h($r['description'])?></td><td><?=$r['item_type']==='PRODUTO'?'Produto':'Serviço'?></td><td class="rcv-num"><?=rcv_h(rcv_qty($r['quantity']))?></td><td class="rcv-num"><?=rcv_money($r['line_total'])?></td><td class="rcv-num"><?=$r['discount']>0?rcv_money($r['discount']):'—'?></td><td class="rcv-num"><?=rcv_money($r['base'])?></td><td class="rcv-num"><?=rcv_h(rcv_pct($r['percent']))?></td><td><?=$src?></td><td class="rcv-num"><strong><?=rcv_money($r['amount'])?></strong></td></tr>
+<?php if($summary): $det=$mode==='detalhado'; $span=$det?11:9; ?>
+<div class="mg-card <?=$mode==='detalhado'?'rcv-detail':''?>" style="margin-top:14px"><h2 class="rcv-h2"><?=$mode==='detalhado'?'O.S. faturadas e vendas, com os itens':'O.S. faturadas e vendas'?></h2><div class="table-wrap"><table class="rcv-table"><thead><tr><th>Documento</th><th>Data</th><th>Cliente</th><th><?=$det?'Item':'Itens'?></th><?php if($det): ?><th class="rcv-num">Qtd.</th><th class="rcv-num">Unitário</th><?php endif; ?><th class="rcv-num">Valor</th><th class="rcv-num">Desconto</th><th class="rcv-num">Base</th><th class="rcv-num">%</th><th class="rcv-num">Comissão</th></tr></thead><tbody>
+<?php foreach($summary as $pid=>$s): if(empty($docs[$pid]))continue; ?>
+<tr class="rcv-group"><td colspan="<?=$span?>"><?=rcv_h($s['name'])?> — <?=(int)$s['os']?> O.S. · <?=(int)$s['orders']?> venda(s)</td></tr>
+<?php foreach($docs[$pid] as $d): $isOs=$d['kind']==='OS'; $nItems=count($d['items']); ?>
+<tr class="rcv-doc"><td><?=$docLabel($d)?></td><td><?=rcv_h(rcv_date($d['date']))?></td><td><?=rcv_h($d['customer']?:'—')?><?php if($isOs && abs($d['doc_total']-$d['value'])>0.009): ?><div class="rcv-muted" style="font-size:12px;font-weight:600">Total da O.S.: <?=rcv_money($d['doc_total'])?></div><?php endif; ?></td><td class="rcv-muted"><?=$isOs?$nItems.' item(ns) do vendedor/técnico':'Comissão sobre a venda inteira'?></td><?php if($det): ?><td></td><td></td><?php endif; ?><td class="rcv-num"><?=rcv_money($d['value'])?></td><td class="rcv-num"><?=$d['discount']>0.004?rcv_money($d['discount']):'—'?></td><td class="rcv-num"><?=rcv_money($d['base'])?></td><td class="rcv-num"><?=$pctCell($d['pct'],$isOs?$d['pct_label']:($d['pct']===null?'sem':rcv_pct($d['pct'])))?></td><td class="rcv-num"><?=rcv_money($d['amount'])?></td></tr>
+<?php if($mode==='detalhado'): foreach($d['items'] as $it): ?>
+<tr class="rcv-item"><td></td><td></td><td class="rcv-muted"><?=$isOs?($it['item_type']==='PRODUTO'?'Produto':'Serviço'):''?></td><td><?=rcv_h($it['description'])?></td><td class="rcv-num"><?=rcv_h(rcv_qty($it['quantity']))?></td><td class="rcv-num"><?=rcv_money($it['unit_price'])?></td><td class="rcv-num"><?=rcv_money($it['line_total'])?></td>
+<?php if($isOs): ?><td class="rcv-num"><?=$it['discount']>0.004?rcv_money($it['discount']):'—'?></td><td class="rcv-num"><?=rcv_money($it['base'])?></td><td class="rcv-num"><?=$pctCell($it['percent'],$it['percent']===null?'sem':rcv_pct($it['percent']),$it['source'])?></td><td class="rcv-num"><?=rcv_money($it['amount'])?></td><?php else: ?><td></td><td></td><td></td><td></td><?php endif; ?></tr>
+<?php endforeach; endif; ?>
 <?php endforeach; ?>
-<tr class="rcv-sub"><td colspan="6">Total de <?=rcv_h($s['name'])?></td><td class="rcv-num"><?=rcv_money($g['line'])?></td><td class="rcv-num"><?=$g['disc']>0?rcv_money($g['disc']):'—'?></td><td class="rcv-num"><?=rcv_money($g['base'])?></td><td></td><td></td><td class="rcv-num"><?=rcv_money($g['amount'])?></td></tr>
+<tr class="rcv-sub"><td colspan="<?=$span-5?>">Total de <?=rcv_h($s['name'])?></td><td class="rcv-num"><?=rcv_money($s['value'])?></td><td></td><td class="rcv-num"><?=rcv_money($s['base'])?></td><td></td><td class="rcv-num"><?=rcv_money($s['commission'])?></td></tr>
 <?php endforeach; ?>
 </tbody></table></div>
 <div class="rcv-note">
-  Base = valor do item menos a parte proporcional do desconto geral da O.S. (acréscimos não entram). O % vem do campo <b>Comissão (%)</b> do produto/serviço; em branco, vale o <b>Comissão do vendedor (%)</b> do cadastro da pessoa. "sem %" = nenhum dos dois informado.
-  <?php if($osWithout>0): ?><br><b><?=(int)$osWithout?> item(ns)</b> de O.S. faturadas no período estão sem Vendedor/Técnico e não geram comissão.<?php endif; ?>
+  O.S.: base = valor do item menos a parte proporcional do desconto geral da O.S. (acréscimos não entram). O % vem do campo <b>Comissão (%)</b> do produto/serviço (<span class="rcv-tag prod">verde</span>); em branco, vale o <b>Comissão do vendedor (%)</b> do cadastro da pessoa (<span class="rcv-tag vend">azul</span>). <span class="rcv-tag none">sem %</span> = nenhum dos dois informado: aparece a base de cálculo e a comissão fica zero. Na O.S. com vários técnicos, cada um vê só os itens dele (o total da O.S. aparece abaixo do cliente).
+  <?php if($osWithout>0): ?><br><b><?=(int)$osWithout?> item(ns)</b> de O.S. faturadas no período estão sem Vendedor/Técnico e não entram no relatório.<?php endif; ?>
   <?php if(!$cols['items']): ?><br>Para gravar a comissão no faturamento (e o campo Comissão (%) aparecer no produto), aplique a atualização "Comissão por produto/serviço e por item da O.S. v1" no Atualizador do Banco.<?php elseif($liveCount>0): ?><br><?=(int)$liveCount?> item(ns) foram faturados antes desta atualização: a comissão deles é calculada com os percentuais atuais.<?php endif; ?>
 </div></div>
 <?php endif; ?>

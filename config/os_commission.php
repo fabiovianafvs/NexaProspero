@@ -33,6 +33,7 @@ if (!function_exists('os_commission_columns')) {
             'product' => $has('produtos', 'commission_percent'),
             'items' => $has('os_order_items', 'commission_at'),
             'seller' => $has('finance_people', 'seller_commission_percent'),
+            'batch' => $has('os_orders', 'batch_invoice_id') && $has('os_batch_invoices', 'pedido_id'),
         ];
         return $cache;
     }
@@ -168,16 +169,19 @@ if (!function_exists('os_commission_report_items')) {
     {
         $cols = os_commission_columns($pdo);
         $snap = $cols['items'] ? ', oi.commission_percent, oi.commission_base, oi.commission_amount, oi.commission_source, oi.commission_at' : '';
+        // Pedido gerado no faturamento: o da própria O.S. ou, na fatura de várias O.S., o da fatura.
+        $snap .= $cols['batch'] ? ', COALESCE(NULLIF(o.pedido_id,0), bi.pedido_id) AS billed_pedido_id' : ', o.pedido_id AS billed_pedido_id';
+        $batchJoin = $cols['batch'] ? ' LEFT JOIN os_batch_invoices bi ON bi.company_id=o.company_id AND bi.id=o.batch_invoice_id' : '';
         $where = ["o.company_id=?", "o.billing_status='FATURADA'", "o.billed_at IS NOT NULL", "DATE(o.billed_at) BETWEEN ? AND ?", "oi.produto_id>0", "oi.quantity>0"];
         $params = [$companyId, $from, $to];
         if ($itemType === 'PRODUTO') $where[] = "UPPER(oi.item_type)='PRODUTO'";
         elseif ($itemType === 'SERVICO') $where[] = "UPPER(oi.item_type)<>'PRODUTO'";
         $sql = "SELECT oi.id, oi.order_id, oi.item_type, oi.description_snapshot, oi.quantity, oi.unit_price,
                        oi.seller_person_id, oi.seller_name_snapshot, oi.technician_person_id, oi.technician_name_snapshot,
-                       o.os_number, o.billed_at, o.person_name_snapshot, fp.name AS customer_name $snap
+                       o.os_number, o.billed_at, o.person_name_snapshot, o.total_general AS os_total, fp.name AS customer_name $snap
                 FROM os_order_items oi
                 INNER JOIN os_orders o ON o.company_id=oi.company_id AND o.id=oi.order_id
-                LEFT JOIN finance_people fp ON fp.company_id=o.company_id AND fp.id=o.person_id
+                LEFT JOIN finance_people fp ON fp.company_id=o.company_id AND fp.id=o.person_id$batchJoin
                 WHERE " . implode(' AND ', $where) . " ORDER BY o.billed_at, o.os_number, oi.id";
         $st = $pdo->prepare($sql);
         $st->execute($params);
@@ -214,6 +218,9 @@ if (!function_exists('os_commission_report_items')) {
                 'item_id' => (int)$it['id'],
                 'order_id' => (int)$it['order_id'],
                 'os_number' => (int)$it['os_number'],
+                'os_total' => (float)($it['os_total'] ?? 0),
+                'pedido_id' => (int)($it['billed_pedido_id'] ?? 0),
+                'unit_price' => (float)$it['unit_price'],
                 'billed_at' => (string)$it['billed_at'],
                 'customer' => trim((string)($it['customer_name'] ?? '')) ?: trim((string)($it['person_name_snapshot'] ?? '')),
                 'person_id' => $pid,
