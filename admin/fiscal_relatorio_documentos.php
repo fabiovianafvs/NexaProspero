@@ -314,6 +314,7 @@ $ie = (string)($cfg['state_registration'] ?? $cfg['ie'] ?? '');
 $periodLabel = date('d/m/Y', strtotime($ini)) . ' - ' . date('d/m/Y', strtotime($fim));
 $typeLabel = $model === '55' ? 'NF-e' : ($model === '65' ? 'NFC-e' : 'NF-e e NFC-e');
 
+$GLOBALS['ADMIN_LAYOUT_WIDE'] = true; // tela larga: filtros numa linha e mais documentos visíveis
 fiscal_admin_start('Relatórios de Documentos Fiscais', 'fiscal_relatorios_documentos');
 fiscal_page_header('Documentos fiscais por período', 'Relação de documentos autorizados e cancelados. Os agrupamentos fiscais e financeiros consideram somente documentos autorizados.', [
   ['label'=>'Relatório de inutilizações','href'=>'fiscal_relatorio_inutilizacoes.php','class'=>'btn'],
@@ -324,7 +325,7 @@ fiscal_report_tabs('fiscal_relatorios_documentos');
 fiscal_flash();
 if ($loadError !== '') echo '<div class="msg err">' . fiscal_h($loadError) . '</div>';
 ?>
-<form method="get" class="fiscal-card fiscal-form no-print">
+<form method="get" class="fiscal-card fiscal-form no-print frd-filters">
   <div class="frd-filter-grid">
     <div><label>Relatório</label><select name="relatorio">
       <option value="documentos" <?= $report==='documentos'?'selected':'' ?>>Relação de documentos fiscais</option>
@@ -351,7 +352,7 @@ if ($loadError !== '') echo '<div class="msg err">' . fiscal_h($loadError) . '</
     <div><label>Destino</label><select name="destino">
       <?php foreach ($destOptions as $dv => $dl): ?><option value="<?= fiscal_h($dv) ?>" <?= $destFilter===$dv?'selected':'' ?>><?= fiscal_h($dl) ?></option><?php endforeach; ?>
     </select></div>
-    <div><label>UF do destinatário</label><select name="uf"><option value="">Todas</option>
+    <div><label>UF destino</label><select name="uf"><option value="">Todas</option>
       <?php foreach ($ufRows as $uv): ?><option value="<?= fiscal_h($uv) ?>" <?= $ufFilter===$uv?'selected':'' ?>><?= fiscal_h($uv) ?></option><?php endforeach; ?>
     </select></div>
     <div class="fiscal-filter-actions"><button class="btn btn-primary" type="submit">Emitir relatório</button><a class="btn" href="fiscal_relatorio_documentos.php">Hoje</a></div>
@@ -421,6 +422,22 @@ if ($loadError !== '') echo '<div class="msg err">' . fiscal_h($loadError) . '</
 </section>
 <style>
 .frd-filter-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px;align-items:end}.frd-filter-grid>div:first-child{grid-column:span 2}.frd-filter-grid .fiscal-filter-actions{grid-column:1/-1;display:flex;gap:8px}.frd-table td.frd-city{white-space:nowrap}.frd-table td.frd-city.out{font-weight:800}.frd-report{background:#fff;border:1px solid #cbd5e1;border-radius:16px;padding:16px;color:#111;overflow:auto}.frd-report-head{display:grid;grid-template-columns:1fr 1.4fr 1fr;gap:12px;align-items:center;border-top:2px solid #111;border-bottom:2px solid #111;padding:9px 4px}.frd-report-head>div{display:flex;flex-direction:column;gap:3px}.frd-report-head>div:last-child{text-align:right}.frd-report-title{text-align:center;font-size:20px;font-weight:950}.frd-filter-summary{text-align:right;font-size:12px;padding:6px 2px 8px}.frd-table{width:100%;border-collapse:collapse;font-size:12px}.frd-table th,.frd-table td{border:1px solid #777;padding:5px 6px;vertical-align:middle}.frd-table th{background:#e5e7eb;font-weight:950}.frd-table th,.frd-table td{white-space:normal;overflow-wrap:break-word}.frd-table td:first-child,.frd-table .num,.frd-table:not(.frd-payment-table) tr>:nth-child(-n+5){white-space:nowrap}.frd-table .num{text-align:right}.frd-table .empty,.frd-report>.empty{text-align:center;padding:24px;color:#64748b}.cfop-row td{background:#e5e7eb}.frd-total-box{width:min(480px,100%);margin:10px 0 0 auto}.frd-total-box h3{margin:0;background:#d1d5db;text-align:center;padding:6px}.frd-total-box>div{display:flex;justify-content:space-between;gap:14px;background:#e5e7eb;padding:6px 10px;margin-top:3px}.frd-total-box .grand{background:#fff;font-size:16px}.frd-day-title{font-weight:950;margin:11px 0 4px}.frd-payment-table{min-width:1500px;font-size:10px}.frd-payment-table th,.frd-payment-table td{padding:4px}.frd-summary-table{margin-top:12px}.frd-summary-table thead tr:first-child th{background:#111;color:#fff;text-align:center}.frd-footer{border-bottom:1px solid #111;text-align:right;font-size:9px;font-style:italic;margin-top:28px;padding-bottom:2px}@media screen and (max-width:1150px){.frd-filter-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.frd-filter-actions{grid-column:1/-1}.frd-report-head{grid-template-columns:1fr}.frd-report-head>div,.frd-report-head>div:last-child{text-align:center}}@media print{.topbar,.admin-topbar,.admin-sidebar,.nexa-chat-btn,.nexa-chat-panel,.admin-menu-overlay,.admin-footer,.fiscal-hero,.fiscal-tabs,.no-print{display:none!important}.admin-main,.mg-page,.fiscal-page,.container{margin:0!important;padding:0!important;max-width:none!important;width:auto!important}body{background:#fff!important}html{zoom:1!important}html,body{height:auto!important;min-height:0!important;overflow:visible!important}body>*:not(.container),.container>*:not(.frd-report):not(:has(.frd-report)),.frd-report~*{display:none!important}.frd-report{margin:0!important}.frd-footer{break-before:avoid;margin-bottom:0!important}.frd-report{border:0;border-radius:0;padding:0;overflow:visible}.frd-report-head{break-inside:avoid}.frd-table{break-inside:auto}.frd-table tr{break-inside:avoid}.frd-footer{position:relative;margin-top:14px}@page{size:A4 landscape;margin:7mm}.frd-payment-table{min-width:0;font-size:7px}.frd-payment-table th,.frd-payment-table td{padding:2px}.frd-report-title{font-size:16px}.frd-report-head{font-size:10px}.frd-filter-summary{font-size:9px}.frd-table:not(.frd-payment-table) th,.frd-table:not(.frd-payment-table) td{font-size:8pt;padding:2px 4px;line-height:1.25}.frd-table thead{display:table-header-group}.frd-hp{display:none}.frd-report-head{grid-template-columns:1fr 1.4fr 1fr;padding:5px 2px}.frd-report-head>div:last-child{text-align:right}.frd-total-box{break-inside:avoid;font-size:9pt}.frd-total-box .grand{font-size:11pt}}
-.frd-canceled-row td{background:#fff1f2!important;color:#991b1b}.frd-canceled-row td strong{color:#991b1b}
+.frd-canceled-row td{background:#fff1f2!important;color:#991b1b}
+/* Tela compacta (como Monitor de O.S./Orçamentos): cabeçalho, abas e filtros com menos espaço. */
+@media screen{
+.fiscal-hero{margin:0 0 4px!important;gap:10px!important;align-items:center!important}.fiscal-hero h1{font-size:26px!important}.fiscal-hero p{margin:2px 0 0!important;font-size:13px!important;line-height:1.35!important}
+.fiscal-hero .btn{min-height:34px!important;padding:6px 12px!important;font-size:13px!important}
+.fiscal-tabs{margin:4px 0 8px!important;gap:6px!important}.fiscal-tabs a{min-height:30px!important;padding:5px 11px!important;font-size:12.5px!important}
+.frd-filters{padding:10px 12px!important;margin-bottom:8px!important;border-radius:16px!important}
+.frd-filters .frd-filter-grid{gap:8px}
+.frd-filters label{display:block;font-size:11px!important;margin:0 0 3px!important}
+.frd-filters input,.frd-filters select{min-height:36px!important;height:36px;padding:5px 9px!important;border-radius:10px!important;font-size:13px!important}
+.frd-filters .btn{min-height:36px!important;padding:6px 12px!important;white-space:nowrap;font-size:13px!important}.frd-filters .fiscal-filter-actions{display:flex;flex-wrap:nowrap;gap:6px;align-items:flex-end}
+.frd-report{padding:10px 12px!important}
+}
+@media screen and (min-width:1300px){
+.frd-filters .frd-filter-grid{grid-template-columns:minmax(170px,1.4fr) repeat(2,minmax(124px,.9fr)) minmax(118px,.85fr) minmax(128px,.9fr) minmax(170px,1.2fr) minmax(150px,1fr) minmax(72px,.5fr) auto}
+.frd-filters .frd-filter-grid>div:first-child,.frd-filters .frd-filter-grid .fiscal-filter-actions{grid-column:auto}
+}.frd-canceled-row td strong{color:#991b1b}
 </style>
 <?php fiscal_admin_end(); ?>
