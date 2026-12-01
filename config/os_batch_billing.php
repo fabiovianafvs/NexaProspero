@@ -312,6 +312,8 @@ if (!function_exists('os_batch_finalize_invoice')) {
             try{$pdo->prepare('INSERT IGNORE INTO pedidos_exportacao (company_id,pedido_id) VALUES (?,?)')->execute([$companyId,$pedidoId]);}catch(Throwable $ignore){}
             foreach($osIds as $oid)os_release_order_reservations($pdo,$companyId,$oid);
             $up=$pdo->prepare("UPDATE os_orders SET status_id=?,billing_status='FATURADA',batch_invoice_id=?,billed_at=NOW(),updated_at=NOW() WHERE company_id=? AND id=?");foreach($osIds as $oid)$up->execute([$billedStatusId,$invoiceId,$companyId,$oid]);
+            // Comissão de cada item das O.S. da fatura (vendedor/técnico do item; % do produto ou do vendedor).
+            require_once __DIR__ . '/os_commission.php';os_commission_freeze($pdo,$companyId,$osIds);
             $pdo->prepare("UPDATE os_batch_invoices SET status='FATURADA',payment_method_id=?,due_date=?,pedido_id=?,billed_at=NOW(),billed_by=?,updated_by=?,updated_at=NOW() WHERE company_id=? AND id=?")->execute([$paymentMethodId,$dueDate,$pedidoId,$userId?:null,$userId?:null,$companyId,$invoiceId]);
             $pdo->commit();return$pedidoId;
         }catch(Throwable $e){if($pdo->inTransaction())$pdo->rollBack();throw$e;}

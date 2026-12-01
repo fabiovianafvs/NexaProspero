@@ -628,6 +628,9 @@ if (!function_exists('os_billing_finalize_order')) {
             os_release_order_reservations($pdo,$companyId,$osOrderId);
             $pdo->prepare("UPDATE os_orders SET billing_status='FATURADA',pedido_id=?,billed_at=NOW(),updated_at=NOW() WHERE company_id=? AND id=?")
                 ->execute(array($pedidoId,$companyId,$osOrderId));
+            // Comissão de cada item (vendedor/técnico do item; % do produto ou do vendedor).
+            require_once __DIR__ . '/os_commission.php';
+            os_commission_freeze($pdo,$companyId,array($osOrderId));
             $pdo->commit();
             return $pedidoId;
         }catch(Throwable $e){

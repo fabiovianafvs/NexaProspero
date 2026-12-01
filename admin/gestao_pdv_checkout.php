@@ -423,6 +423,9 @@ function pdv_checkout_finalize_os_sources_after_order(PDO $pdo, int $companyId, 
       $pdo->prepare("UPDATE os_orders SET billing_status='FATURADA',pedido_id=?,billed_at=NOW(),product_document_type=?,service_document_type=?,updated_at=NOW() WHERE company_id=? AND id=?")
           ->execute([$pedidoId,$productDocument!==''?$productDocument:null,$serviceDocument!==''?$serviceDocument:null,$companyId,(int)$osId]);
     }
+    // Comissão de cada item das O.S. (vendedor/técnico do item; % do produto ou do vendedor).
+    require_once __DIR__ . '/../config/os_commission.php';
+    os_commission_freeze($pdo,$companyId,array_map('intval',array_keys($sources)));
     $pdo->commit();
   } catch(Throwable $e){ if($pdo->inTransaction())$pdo->rollBack(); throw $e; }
   $queueIds=[]; $warnings=[];

@@ -790,6 +790,8 @@ if (!function_exists('os_mark_billed_by_pedido')) {
                 os_release_order_reservations($pdo, $companyId, $orderId);
                 $u = $pdo->prepare("UPDATE os_orders SET billing_status='FATURADA', billed_at=NOW(), updated_at=NOW() WHERE company_id=? AND id=?");
                 $u->execute(array((int)$companyId,$orderId));
+                require_once __DIR__ . '/os_commission.php';
+                os_commission_freeze($pdo, (int)$companyId, array($orderId));
             }
             $pdo->commit();
             return $orderId;

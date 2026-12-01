@@ -421,6 +421,7 @@ function produto_form_duplicate_product(PDO $pdo, int $companyId, int $sourceId,
   if (mysql_has_column($pdo, 'produtos', 'gtin_tributavel')) $copy['gtin_tributavel'] = (string)($source['gtin_tributavel'] ?? '');
   if (product_menu_code_column_exists($pdo)) $copy['codigo_cardapio'] = null;
   if (mysql_has_column($pdo, 'produtos', 'referencia')) $copy['referencia'] = null;
+  if (mysql_has_column($pdo, 'produtos', 'commission_percent')) $copy['commission_percent'] = $source['commission_percent'] ?? null;
 
   foreach ($copy as $col => $val) {
     if (!mysql_has_column($pdo, 'produtos', $col)) continue;
@@ -484,6 +485,8 @@ $hasCodigoBarras = produto_form_ensure_barcode_column($pdo);
 $hasGtinTributavel = produto_form_ensure_gtin_tributavel_column($pdo);
 $hasCodigoCardapio = product_menu_code_ensure_schema($pdo, true);
 $hasReferencia = mysql_has_column($pdo, 'produtos', 'referencia');
+// Comissão (%) do produto/serviço (migração "Comissão por produto/serviço e por item da O.S. v1").
+$hasCommissionPercent = mysql_has_column($pdo, 'produtos', 'commission_percent');
 $hasServiceProductColumn = produto_form_ensure_service_column($pdo);
 $orderColumns = produto_form_ensure_order_columns($pdo);
 try {
@@ -777,6 +780,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && (string)($_POST['action'] ?? '') ==
   if ($gtinTributavel === 'SEM GTIN' && $codigoBarras === '') $codigoBarras = 'SEM GTIN';
   $codigoCardapio = $hasCodigoCardapio ? product_menu_code_normalize($_POST['codigo_cardapio'] ?? '') : '';
   $referencia = $hasReferencia ? trim((string)($_POST['referencia'] ?? '')) : '';
+  // Só grava quando o formulário traz o campo (outros cadastros rápidos não zeram). Vazio = usa o % do vendedor.
+  $commissionPercentPosted = $hasCommissionPercent && array_key_exists('commission_percent', $_POST);
+  $commissionPercent = null;
+  if ($commissionPercentPosted) {
+    $rawPct = trim((string)$_POST['commission_percent']);
+    if ($rawPct !== '') {
+      if (strpos($rawPct, ',') !== false) $rawPct = str_replace(['.', ','], ['', '.'], $rawPct);
+      $commissionPercent = is_numeric($rawPct) ? max(0.0, min(100.0, round((float)$rawPct, 2))) : null;
+    }
+  }
   $unidadeEstoque = stock_unit_clean($_POST['unidade_estoque'] ?? ($produto['unidade_estoque'] ?? 'UN'));
   if ($unidadeEstoque === '') $unidadeEstoque = 'UN';
   $estoqueAtual = stock_parse_decimal($_POST['estoque_atual'] ?? ($produto['estoque_atual'] ?? 0));
@@ -888,6 +901,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && (string)($_POST['action'] ?? '') ==
         if ($hasGtinTributavel) $updateData['gtin_tributavel'] = $gtinTributavel !== '' ? $gtinTributavel : null;
         if ($hasCodigoCardapio) $updateData['codigo_cardapio'] = $codigoCardapio !== '' ? $codigoCardapio : null;
         if ($hasReferencia) $updateData['referencia'] = $referencia !== '' ? mb_substr($referencia, 0, 180) : null;
+        if ($commissionPercentPosted) $updateData['commission_percent'] = $commissionPercent;
         if ($hasServiceProductColumn) $updateData['is_service'] = $isService;
         if ($technicalConfigEnabled) $updateData['is_materia_prima'] = $isMateriaPrima;
         if ($compositionEnabled) {
@@ -981,6 +995,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && (string)($_POST['action'] ?? '') ==
         if ($hasReferencia) {
           $insertCols[] = 'referencia';
           $insertVals[] = $referencia !== '' ? mb_substr($referencia, 0, 180) : null;
+        }
+        if ($commissionPercentPosted) {
+          $insertCols[] = 'commission_percent';
+          $insertVals[] = $commissionPercent;
         }
         $ph = implode(',', array_fill(0, count($insertCols), '?'));
         $st = $pdo->prepare('INSERT INTO produtos (`' . implode('`,`', $insertCols) . '`) VALUES (' . $ph . ')');
@@ -1361,6 +1379,12 @@ $imgUrl = $img !== '' ? ('/uploads/products/' . rawurlencode($img)) : '';
           <label>Preço</label>
           <input class="field" id="productPriceField" name="preco" data-required data-mask="money" value="<?= htmlspecialchars((string)$produto['preco']) ?>" inputmode="decimal" placeholder="Ex: 39,90">
         </div>
+        <?php if ($hasCommissionPercent): ?>
+        <div class="row product-code-compact">
+          <label>Comissão (%)</label>
+          <input class="field" name="commission_percent" value="<?= ($produto['commission_percent'] ?? null) === null || ($produto['commission_percent'] ?? '') === '' ? '' : htmlspecialchars(number_format((float)$produto['commission_percent'], 2, ',', '')) ?>" inputmode="decimal" placeholder="Do vendedor" maxlength="6" autocomplete="off" title="Comissão de quem vende/executa este item (Vendedor/Técnico da O.S.). Em branco = usa o percentual do cadastro do vendedor/técnico. 0 = sem comissão.">
+        </div>
+        <?php endif; ?>
         <?php if ($hasCodigoCardapio): ?>
         <div class="row product-code-compact">
           <label>Cód. cardápio</label>
@@ -1858,7 +1882,7 @@ $imgUrl = $img !== '' ? ('/uploads/products/' . rawurlencode($img)) : '';
 .product-main-line,.product-secondary-line,.product-commercial-line,.product-flags-panel,.product-stock-panel{grid-column:1/-1}
 .product-main-line{display:grid;grid-template-columns:minmax(110px,.55fr) minmax(290px,1.45fr) minmax(240px,2fr) minmax(90px,.55fr) minmax(120px,.65fr);gap:10px;align-items:end}
 .product-secondary-line{display:grid;grid-template-columns:minmax(110px,.55fr) minmax(260px,1.6fr) minmax(130px,.7fr) minmax(280px,1.6fr);gap:10px;align-items:end}
-.product-commercial-line{display:grid;grid-template-columns:repeat(7,minmax(105px,1fr));gap:8px;align-items:end}.product-commercial-line .product-code-compact label{white-space:nowrap}.product-commercial-line .product-code-compact .field{min-width:0}
+.product-commercial-line{display:grid;grid-template-columns:repeat(8,minmax(96px,1fr));gap:8px;align-items:end}.product-commercial-line .product-code-compact label{white-space:nowrap}.product-commercial-line .product-code-compact .field{min-width:0}
 .product-lookup-field{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px;align-items:center}.product-lookup-button{white-space:nowrap;min-height:42px}
 .product-category-with-half{display:grid;grid-template-columns:minmax(0,1fr) 132px;gap:8px;align-items:center}.product-half-pizza-check{justify-content:center;white-space:nowrap}.product-half-pizza-check input{margin:0}
 .product-inline-check{min-height:42px;border:1px solid #dbe4f0;border-radius:12px;background:#f8fbff;padding:0 12px;display:flex;align-items:center;gap:8px;font-weight:800;color:#0f172a}

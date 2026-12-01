@@ -940,6 +940,16 @@ if (!function_exists('nexa_schema_updater_registry')) {
         'sha256' => '0812a2fc9ae7b734b59835482a550942672c05f2036721e08b04a749e8ba2912',
         'order' => 202612010200,
       ],
+      [
+        'id' => '20261201_comissao_produto_os_v1',
+        'module' => 'comissao_produto_os',
+        'version' => 202612010300,
+        'label' => 'Comissão por produto/serviço e por item da O.S. v1',
+        'description' => 'Cria o campo "Comissão (%)" no cadastro de produtos/serviços e grava a comissão de cada item da O.S. no faturamento (vendedor/técnico do item, base, percentual e valor). Usado no relatório Comissão de vendedores.',
+        'file' => __DIR__ . '/../db/20261201_comissao_produto_os_v1.sql',
+        'sha256' => 'c93d124c2113d4c2d2b04553478b0c6533102f2f68f7ef91a37ccac576eee9f2',
+        'order' => 202612010300,
+      ],
     ];
   }
 }
