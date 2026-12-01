@@ -22,6 +22,76 @@ function cl_ready(PDO $pdo): bool {
     catch(Throwable $e){return false;}
 }
 $ready=cl_ready($pdo);
+/** Etapas do andamento da lista (ordem = andamento). */
+function cl_stages(): array {
+    return [
+        'lista'=>['Lista criada','#64748b','#f1f5f9'],
+        'cotacao'=>['Em cotação','#0369a1','#e0f2fe'],
+        'fornecedores'=>['Fornecedores incluídos','#4338ca','#e0e7ff'],
+        'incompletos'=>['Preços incompletos','#b45309','#fef3c7'],
+        'precos'=>['Preços preenchidos','#0f766e','#ccfbf1'],
+        'pedido'=>['Pedido gerado','#1d4ed8','#dbeafe'],
+        'aprovado'=>['Pedido aprovado','#15803d','#dcfce7'],
+        'parcial'=>['Recebimento parcial','#c2410c','#ffedd5'],
+        'recebido'=>['Recebido','#166534','#bbf7d0'],
+    ];
+}
+/** Andamento de cada lista (cotação → fornecedores → preços → pedidos → recebimento), só leitura e só da empresa. */
+function cl_progress(PDO $pdo, int $cid, array $lists): array {
+    $out=[];$items=[];
+    foreach($lists as $l){$out[(int)$l['id']]=['key'=>'lista','detail'=>''];$items[(int)$l['id']]=(int)$l['itens'];}
+    if(!$out) return $out;
+    $ids=array_keys($out);$in=implode(',',array_fill(0,count($ids),'?'));
+    $q=static function(string $sql,array $args) use($pdo):array{try{$s=$pdo->prepare($sql);$s->execute($args);return $s->fetchAll(PDO::FETCH_ASSOC);}catch(Throwable $e){return [];}};
+    $cot=[];
+    foreach($q("SELECT lista_id,COUNT(*) n FROM compras_cotacoes WHERE company_id=? AND lista_id IN ($in) GROUP BY lista_id",array_merge([$cid],$ids)) as $r) $cot[(int)$r['lista_id']]=(int)$r['n'];
+    if(!$cot) return $out;
+    $forn=[];
+    foreach($q("SELECT c.lista_id,COUNT(DISTINCT f.nome) n FROM compras_cotacao_fornecedores f JOIN compras_cotacoes c ON c.id=f.cotacao_id AND c.company_id=f.company_id
+                WHERE f.company_id=? AND c.lista_id IN ($in) GROUP BY c.lista_id",array_merge([$cid],$ids)) as $r) $forn[(int)$r['lista_id']]=(int)$r['n'];
+    $price=[];
+    foreach($q("SELECT c.lista_id,COUNT(DISTINCT o.lista_item_id) itens,COUNT(DISTINCT o.fornecedor_nome) forn FROM compras_cotacao_ofertas o
+                JOIN compras_cotacoes c ON c.id=o.cotacao_id AND c.company_id=o.company_id
+                WHERE o.company_id=? AND o.preco_unitario>0 AND c.lista_id IN ($in) GROUP BY c.lista_id",array_merge([$cid],$ids)) as $r) $price[(int)$r['lista_id']]=$r;
+    $ped=[];$pedIds=[];
+    foreach($q("SELECT c.lista_id,p.id,p.status FROM compras_pedidos p JOIN compras_cotacoes c ON c.id=p.cotacao_id AND c.company_id=p.company_id
+                WHERE p.company_id=? AND c.lista_id IN ($in) AND p.status NOT IN ('cancelado','cancelada')",array_merge([$cid],$ids)) as $r){
+        $ped[(int)$r['lista_id']][(int)$r['id']]=strtolower((string)$r['status']);$pedIds[]=(int)$r['id'];
+    }
+    $rec=[];
+    if($pedIds){
+        $pin=implode(',',array_fill(0,count($pedIds),'?'));
+        foreach($q("SELECT pi.pedido_id,COUNT(*) itens,SUM(CASE WHEN COALESCE(r.q,0)+0.0005>=pi.quantidade THEN 1 ELSE 0 END) completos,SUM(CASE WHEN COALESCE(r.q,0)>0 THEN 1 ELSE 0 END) com_receb
+                    FROM compras_pedido_itens pi
+                    LEFT JOIN (SELECT pedido_item_id,SUM(quantidade) q FROM compras_pedido_recebimentos WHERE company_id=? AND pedido_id IN ($pin) GROUP BY pedido_item_id) r ON r.pedido_item_id=pi.id
+                    WHERE pi.company_id=? AND pi.pedido_id IN ($pin) GROUP BY pi.pedido_id",array_merge([$cid],$pedIds,[$cid],$pedIds)) as $r) $rec[(int)$r['pedido_id']]=$r;
+    }
+    foreach($out as $id=>&$o){
+        if(empty($cot[$id])) continue;
+        if(!empty($ped[$id])){
+            $n=count($ped[$id]);$aprov=0;$itens=0;$comp=0;$algum=0;
+            foreach($ped[$id] as $pid=>$st){
+                if(in_array($st,['aprovado','finalizado'],true))$aprov++;
+                if(isset($rec[$pid])){$itens+=(int)$rec[$pid]['itens'];$comp+=(int)$rec[$pid]['completos'];$algum+=(int)$rec[$pid]['com_receb'];}
+            }
+            $txt=$n===1?'1 pedido':$n.' pedidos';
+            if($itens>0&&$comp>=$itens) $o=['key'=>'recebido','detail'=>$txt.' · tudo recebido'];
+            elseif($algum>0) $o=['key'=>'parcial','detail'=>$txt.' · '.$comp.' de '.$itens.' itens recebidos'];
+            elseif($aprov===$n) $o=['key'=>'aprovado','detail'=>$txt.($n>1?' aprovados':' aprovado')];
+            else $o=['key'=>'pedido','detail'=>$txt.($aprov?' · '.$aprov.' aprovado'.($aprov>1?'s':''):' · aguardando aprovação')];
+            continue;
+        }
+        $nf=max((int)($forn[$id]??0),(int)($price[$id]['forn']??0));
+        $comPreco=(int)($price[$id]['itens']??0);$tot=$items[$id];
+        $fTxt=$nf===1?'1 fornecedor':$nf.' fornecedores';
+        if($comPreco>0&&$comPreco>=$tot) $o=['key'=>'precos','detail'=>$fTxt.' · todos os itens com preço'];
+        elseif($comPreco>0) $o=['key'=>'incompletos','detail'=>$comPreco.' de '.$tot.' itens com preço'];
+        elseif($nf>0) $o=['key'=>'fornecedores','detail'=>$fTxt.' · sem preços'];
+        else $o=['key'=>'cotacao','detail'=>'sem fornecedores'];
+    }
+    unset($o);
+    return $out;
+}
 if ($_SERVER['REQUEST_METHOD']==='POST') {
     header('Content-Type: application/json; charset=utf-8');
     try {
@@ -144,7 +214,11 @@ $validDate=static function(string $d):bool {
 if (!$validDate($inicio)) $inicio='';
 if (!$validDate($fim)) $fim='';
 if ($inicio!=='' && $fim!=='' && $inicio>$fim) { $tmp=$inicio; $inicio=$fim; $fim=$tmp; }
-$lists=[];
+$stages=cl_stages();
+$stFilter=[];
+if (isset($_GET['st']) && is_array($_GET['st'])) foreach($_GET['st'] as $k){$k=(string)$k;if(isset($stages[$k])&&!in_array($k,$stFilter,true))$stFilter[]=$k;}
+if (count($stFilter)===count($stages)) $stFilter=[];
+$lists=[];$progress=[];$stCount=[];
 if ($ready) {
     $where=['l.company_id=?'];$args=[$companyId];
     if ($inicio!=='') {$where[]='l.created_at >= ?';$args[]=$inicio.' 00:00:00';}
@@ -153,12 +227,19 @@ if ($ready) {
         $where[]="l.nome LIKE ? ESCAPE '!'";
         $args[]='%'.str_replace(['!','%','_'],['!!','!%','!_'],$nomeFiltro).'%';
     }
+    // Com filtro de andamento lê mais listas, filtra e mostra até 200.
     $sql='SELECT l.id,l.nome,l.status,l.created_at,l.updated_at,COUNT(i.id) itens
           FROM compras_listas l LEFT JOIN compras_lista_itens i ON i.lista_id=l.id AND i.company_id=l.company_id
           WHERE '.implode(' AND ',$where).'
           GROUP BY l.id,l.nome,l.status,l.created_at,l.updated_at
-          ORDER BY l.id DESC LIMIT 200';
+          ORDER BY l.id DESC LIMIT '.($stFilter?1000:200);
     $stmt=$pdo->prepare($sql);$stmt->execute($args);$lists=$stmt->fetchAll(PDO::FETCH_ASSOC);
+    $progress=cl_progress($pdo,$companyId,$lists);
+    foreach($progress as $p)$stCount[$p['key']]=($stCount[$p['key']]??0)+1;
+    if($stFilter){
+        $lists=array_values(array_filter($lists,static fn($l)=>in_array($progress[(int)$l['id']]['key']??'lista',$stFilter,true)));
+        $lists=array_slice($lists,0,200);
+    }
 }
 require_once __DIR__.'/_compras_ui.php';compras_ui_topbar('Listas de Compras','produtos');
 ?>
@@ -172,6 +253,25 @@ require_once __DIR__.'/_compras_ui.php';compras_ui_topbar('Listas de Compras','p
 .cl-wrap table{border-collapse:collapse;width:100%;font-size:13px}.cl-wrap th{background:#edf4fd;color:#193c76;text-align:left}
 .cl-wrap td,.cl-wrap th{padding:10px;border-bottom:1px solid #e2e8f0}.cl-wrap a{color:#1254b5}
 .cl-actions{white-space:nowrap}
+/* Andamento da lista */
+.cl-st{display:inline-flex;align-items:center;gap:5px;border-radius:999px;padding:2px 9px;font-size:12px;font-weight:700;white-space:nowrap;line-height:1.5}
+.cl-st::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
+.cl-st-det{display:block;font-size:11.5px;color:#64748b;margin-top:2px;white-space:nowrap}
+/* Título do grid e botão Colunas na mesma linha */
+.cl-grid-box{position:relative}.cmp.cmp.cmp .cl-grid-box h2{margin:0 0 6px;line-height:32px}
+.cl-grid-box .ntg-auto-bar{position:absolute;top:var(--cl-pad,10px);right:16px;margin:0!important;z-index:5}
+/* Filtro de andamento (várias escolhas) */
+.cl-ms{position:relative}
+.cl-ms>summary{list-style:none;display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:38px;min-width:200px;max-width:260px;box-sizing:border-box;border:1px solid #c4d3e8;border-radius:6px;padding:6px 10px;background:#fff;color:#0f172a;font-size:13px;cursor:pointer;white-space:nowrap}
+.cl-ms>summary span:first-child{overflow:hidden;text-overflow:ellipsis}.cl-ms>summary::-webkit-details-marker{display:none}
+.cl-ms-panel{position:absolute;z-index:60;top:calc(100% + 4px);left:0;width:290px;background:#fff;border:1px solid #cbd5e1;border-radius:10px;box-shadow:0 14px 34px #0f172a2b;padding:8px}
+.cl-ms-tools{display:flex;gap:6px;margin-bottom:6px;flex-wrap:wrap}
+.cmp.cmp.cmp.cmp .cl-ms-tools button{background:#fff;color:#1e293b;border:1px solid #b8c5d3;min-height:28px;padding:0 9px;font-size:12px}
+.cmp.cmp.cmp.cmp .cl-ms-panel label{display:flex;flex-direction:row;justify-content:flex-start;gap:7px;align-items:center;font-weight:600;color:#1e293b;font-size:12.5px;padding:4px 3px;margin:0;border-radius:6px;cursor:pointer}
+.cmp.cmp.cmp.cmp .cl-ms-panel label:hover{background:#f1f5f9}
+.cl-ms-panel input[type=checkbox]{width:15px;height:15px;flex:0 0 15px;margin:0}
+.cl-ms-panel .cl-n{margin-left:auto;color:#64748b;font-weight:600;font-size:12px}
+@media print{.cl-st{border:1px solid currentColor;padding:0 5px;font-size:7pt}.cl-st::before{display:none}.cl-st-det{font-size:6.5pt}}
 </style>
 <div class="cl-wrap cmp">
 <h1>Listas de Compras</h1>
@@ -184,16 +284,39 @@ require_once __DIR__.'/_compras_ui.php';compras_ui_topbar('Listas de Compras','p
  <div class="cl-field"><label for="cl-inicio">Data inicial</label><input type="date" id="cl-inicio" name="inicio" value="<?=cl_h($inicio)?>"></div>
  <div class="cl-field"><label for="cl-fim">Data final</label><input type="date" id="cl-fim" name="fim" value="<?=cl_h($fim)?>"></div>
  <div class="cl-field" style="flex:1;min-width:220px"><label for="cl-nome">Nome da lista</label><input type="search" id="cl-nome" name="nome" placeholder="Pesquisar pelo nome" value="<?=cl_h($nomeFiltro)?>"></div>
+ <div class="cl-field"><label>Andamento</label>
+  <details class="cl-ms" id="cl-st"><summary><span data-ms-label><?php $nSt=count($stFilter); echo $nSt? cl_h($nSt===1?$stages[$stFilter[0]][0]:$nSt.' andamentos') : 'Todos os andamentos'; ?></span><span aria-hidden="true">▾</span></summary>
+   <div class="cl-ms-panel">
+    <div class="cl-ms-tools"><button type="button" data-ms-all>Todos</button><button type="button" data-ms-nopedido title="Só as listas que ainda não viraram pedido">Sem pedido</button><button type="button" data-ms-pedido title="Só as listas que já viraram pedido">Com pedido</button></div>
+    <?php foreach($stages as $k=>$st):?><label><input type="checkbox" name="st[]" value="<?=cl_h($k)?>" data-pre="<?=in_array($k,['lista','cotacao','fornecedores','incompletos','precos'],true)?'1':'0'?>"<?=in_array($k,$stFilter,true)?' checked':''?>><span class="cl-st" style="color:<?=$st[1]?>;background:<?=$st[2]?>"><?=cl_h($st[0])?></span><span class="cl-n"><?= (int)($stCount[$k]??0)?></span></label><?php endforeach;?>
+   </div>
+  </details>
+ </div>
  <button class="cl-btn" type="submit">Filtrar</button><a class="cl-secondary" href="compras_listas.php">Limpar</a>
 </form>
 </div>
-<div class="cl-box"><h2>Listas existentes</h2>
-<?php require_once __DIR__.'/../config/grid_preferences.php'; echo nexa_grid_assets(); ?><div class="cl-scroll"><table<?=nexa_grid_auto_attrs($pdo,'auto_compras_listas')?>><thead><tr><th>Nº</th><th>Nome</th><th>Status</th><th>Itens</th><th>Criação</th><th>Ações</th></tr></thead><tbody>
+<div class="cl-box cl-grid-box"><h2>Listas existentes</h2>
+<?php require_once __DIR__.'/../config/grid_preferences.php'; echo nexa_grid_assets(); ?><div class="cl-scroll"><table<?=nexa_grid_auto_attrs($pdo,'auto_compras_listas')?>><thead><tr><th>Nº</th><th>Nome</th><th>Andamento</th><th>Itens</th><th>Criação</th><th>Ações</th></tr></thead><tbody>
 <?php foreach($lists as $l):?><tr>
-<td><?= (int)$l['id']?></td><td><?=cl_h($l['nome'])?></td><td><?=cl_h($l['status'])?></td><td><?= (int)$l['itens']?></td>
-<td><?=cl_h($l['created_at'])?></td><td class="cl-actions"><a href="compras_lista_editar.php?id=<?= (int)$l['id']?>">Visualizar</a></td>
+<?php $pg=$progress[(int)$l['id']]??['key'=>'lista','detail'=>''];$st=$stages[$pg['key']];$ts=strtotime((string)$l['created_at']);?>
+<td><?= (int)$l['id']?></td><td><?=cl_h($l['nome'])?></td>
+<td><span class="cl-st" style="color:<?=$st[1]?>;background:<?=$st[2]?>"><?=cl_h($st[0])?></span><?php if($pg['detail']!==''):?><small class="cl-st-det"><?=cl_h($pg['detail'])?></small><?php endif;?></td>
+<td><?= (int)$l['itens']?></td>
+<td><?=$ts?cl_h(date('d/m/Y H:i',$ts)):''?></td><td class="cl-actions"><a href="compras_lista_editar.php?id=<?= (int)$l['id']?>">Visualizar</a></td>
 </tr><?php endforeach;?>
 <?php if(!$lists):?><tr><td colspan="6">Nenhuma lista encontrada para os filtros informados.</td></tr><?php endif;?></tbody></table></div>
 </div>
 <?php endif;?></div>
+<script>
+(()=>{
+  const box=document.getElementById('cl-st');if(!box)return;
+  const label=box.querySelector('[data-ms-label]'),all=()=>[...box.querySelectorAll('input[type=checkbox]')];
+  const refresh=()=>{const c=all().filter(i=>i.checked);label.textContent=(!c.length||c.length===all().length)?'Todos os andamentos':(c.length===1?c[0].closest('label').querySelector('.cl-st').textContent:c.length+' andamentos')};
+  box.addEventListener('change',refresh);
+  box.querySelector('[data-ms-all]').addEventListener('click',()=>{all().forEach(i=>i.checked=false);refresh()});
+  box.querySelector('[data-ms-nopedido]').addEventListener('click',()=>{all().forEach(i=>i.checked=i.dataset.pre==='1');refresh()});
+  box.querySelector('[data-ms-pedido]').addEventListener('click',()=>{all().forEach(i=>i.checked=i.dataset.pre!=='1');refresh()});
+  document.addEventListener('click',e=>{if(box.open&&!box.contains(e.target))box.open=false});
+})();
+</script>
 <?php admin_footer(); ?>
