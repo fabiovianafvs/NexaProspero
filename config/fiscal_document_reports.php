@@ -66,7 +66,7 @@ if (!function_exists('fiscal_doc_report_identity')) {
       'name' => $name,
       'cnpj' => fiscal_digits((string)($cfg['company_cnpj'] ?? $cfg['cnpj'] ?? '')),
       'ie' => trim((string)($cfg['state_registration'] ?? $cfg['ie'] ?? '')),
-      'city' => trim((string)($cfg['city'] ?? $cfg['municipio'] ?? '')),
+      'city' => trim((string)($cfg['company_city'] ?? $cfg['city'] ?? $cfg['municipio'] ?? '')),
       'uf' => trim((string)($cfg['uf'] ?? '')),
     ];
   }
@@ -96,13 +96,33 @@ if (!function_exists('fiscal_doc_report_build')) {
 
     // Seleciona somente os campos usados nos relatórios. fiscal_documents.xml_raw é LONGTEXT
     // e não deve ser carregado para montar PDFs contábeis.
-    $sql = "SELECT fd.id,fd.issue_datetime,fd.created_at,fd.model,fd.series,fd.number,fd.status,fd.total_document,
-      (SELECT fp.name FROM fiscal_document_participants fp WHERE fp.company_id=fd.company_id AND fp.fiscal_document_id=fd.id AND UPPER(fp.role)='DESTINATARIO' ORDER BY fp.id DESC LIMIT 1) AS recipient_name,
-      (SELECT fp.document FROM fiscal_document_participants fp WHERE fp.company_id=fd.company_id AND fp.fiscal_document_id=fd.id AND UPPER(fp.role)='DESTINATARIO' ORDER BY fp.id DESC LIMIT 1) AS recipient_document
-      FROM fiscal_documents fd WHERE " . implode(' AND ', $where) . " ORDER BY COALESCE(fd.issue_datetime,fd.created_at),fd.model,CAST(fd.series AS UNSIGNED),fd.number,fd.id";
+    // Mesmos dados da tela Relatórios fiscais > Documentos fiscais (cliente, cidade/UF e mensagem da situação).
+    $sql = "SELECT fd.id,fd.issue_datetime,fd.created_at,fd.model,fd.series,fd.number,fd.status,fd.sefaz_status_message,fd.total_document,
+      dp.name AS recipient_name, dp.document AS recipient_document, dp.city AS recipient_city, dp.state AS recipient_uf
+      FROM fiscal_documents fd
+      LEFT JOIN fiscal_document_participants dp ON dp.company_id=fd.company_id AND dp.id=(SELECT fp.id FROM fiscal_document_participants fp WHERE fp.company_id=fd.company_id AND fp.fiscal_document_id=fd.id AND UPPER(fp.role)='DESTINATARIO' ORDER BY fp.id DESC LIMIT 1)
+      WHERE " . implode(' AND ', $where) . " ORDER BY COALESCE(fd.issue_datetime,fd.created_at),fd.model,CAST(fd.series AS UNSIGNED),fd.number,fd.id";
     $st = $pdo->prepare($sql);
     $st->execute($params);
     $docs = $st->fetchAll(PDO::FETCH_ASSOC) ?: [];
+
+    // Cidade/UF da NF-e sem endereço gravado no destinatário: lê o <enderDest> do XML, um por vez (como a tela).
+    $xmlSt = null;
+    foreach ($docs as &$doc) {
+      if ((string)($doc['model'] ?? '') !== '55' || trim((string)($doc['recipient_city'] ?? '')) !== '' || trim((string)($doc['recipient_uf'] ?? '')) !== '') continue;
+      try {
+        if ($xmlSt === null) $xmlSt = $pdo->prepare('SELECT xml_raw FROM fiscal_documents WHERE company_id=? AND id=? LIMIT 1');
+        $xmlSt->execute([$companyId, (int)$doc['id']]);
+        $xmlRaw = (string)($xmlSt->fetchColumn() ?: '');
+        $xmlSt->closeCursor();
+        if ($xmlRaw !== '' && preg_match('#<enderDest>(.*?)</enderDest>#s', $xmlRaw, $mm)) {
+          if (preg_match('#<xMun>([^<]*)</xMun>#', $mm[1], $tv)) $doc['recipient_city'] = html_entity_decode(trim($tv[1]), ENT_QUOTES | ENT_XML1, 'UTF-8');
+          if (preg_match('#<UF>([^<]*)</UF>#', $mm[1], $tv)) $doc['recipient_uf'] = trim($tv[1]);
+        }
+        unset($xmlRaw);
+      } catch (Throwable $e) {}
+    }
+    unset($doc);
 
     $docIds = array_values(array_filter(array_map(static function(array $d): int { return (int)($d['id'] ?? 0); }, $docs)));
     $itemsByDoc = [];

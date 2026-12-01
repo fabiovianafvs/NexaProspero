@@ -14,6 +14,8 @@ if (!class_exists('NexaFiscalPdf')) {
     public string $periodLine = '';
     public string $seriesLine = '';
     public string $filterLine = '';
+    /** Cabeçalho igual ao da tela Relatórios fiscais: ['left1','left2','title','right1','right2','filter']. */
+    public array $screenHead = [];
 
     public static function enc($value): string {
       $text = (string)$value;
@@ -33,6 +35,7 @@ if (!class_exists('NexaFiscalPdf')) {
     }
 
     public function header(): void {
+      if ($this->screenHead) { $this->screenHeader(); return; }
       $this->InHeader = true;
       $this->setFont('Helvetica', 'B', 11);
       $this->cell(0, 5, self::enc($this->reportTitle), 0, 1, 'C');
@@ -46,8 +49,38 @@ if (!class_exists('NexaFiscalPdf')) {
     }
 
     public function pageHeight(): float { return (float)$this->h; }
+    public function lMarginValue(): float { return (float)$this->lMargin; }
+
+    private function screenHeader(): void {
+      $this->InHeader = true;
+      $h = $this->screenHead;
+      $x = $this->lMargin; $w = $this->w - $this->lMargin - $this->rMargin; $y = $this->tMargin;
+      $this->setDrawColor(17, 17, 17); $this->setLineWidth(0.5);
+      $this->line($x, $y, $x + $w, $y);
+      $third = $w / 3.6;
+      $this->setXY($x, $y + 1.5); $this->setFont('Helvetica', 'B', 9); $this->cell($third, 4.5, self::enc(self::short((string)($h['left1'] ?? ''), 60)), 0, 2, 'L');
+      $this->setFont('Helvetica', '', 7.5); $this->cell($third, 4, self::enc((string)($h['left2'] ?? '')), 0, 0, 'L');
+      $this->setXY($x + $third, $y + 2.5); $this->setFont('Helvetica', 'B', 12); $this->cell($w - 2 * $third, 6, self::enc((string)($h['title'] ?? '')), 0, 0, 'C');
+      $this->setXY($x + $w - $third, $y + 1.5); $this->setFont('Helvetica', 'B', 9); $this->cell($third, 4.5, self::enc((string)($h['right1'] ?? '')), 0, 2, 'R');
+      $this->setFont('Helvetica', '', 7.5); $this->cell($third, 4, self::enc((string)($h['right2'] ?? '')), 0, 0, 'R');
+      $this->line($x, $y + 11, $x + $w, $y + 11);
+      $this->setLineWidth(0.2);
+      $this->setXY($x, $y + 12); $this->setFont('Helvetica', '', 6.8);
+      $this->cell($w, 4, self::enc((string)($h['filter'] ?? '')), 0, 1, 'R');
+      $this->ln(1);
+      $this->setDrawColor(119, 119, 119);
+      $this->InHeader = false;
+    }
 
     public function footer(): void {
+      if ($this->screenHead) {
+        $this->InFooter = true;
+        $this->setY(-10);
+        $this->setFont('Helvetica', 'I', 6.5);
+        $this->cell(0, 4, self::enc('Emitido por Nexa Próspero - ' . date('d/m/Y H:i:s') . ' - Página ' . $this->pageNo() . '/{nb}'), 'T', 0, 'R');
+        $this->InFooter = false;
+        return;
+      }
       $this->InFooter = true;
       $this->setY(-10);
       $this->setFont('Helvetica', 'I', 6.5);
@@ -121,42 +154,170 @@ if (!function_exists('nexa_pdf_need_page')) {
   }
 }
 
-if (!function_exists('fiscal_pdf_documents')) {
-  function fiscal_pdf_documents(array $data): string {
-    $pdf = nexa_pdf_base($data, 'Relação de documentos fiscais', 'P');
-    $pdf->addPage();
-    $columns = [
-      ['label'=>'Data','w'=>20,'chars'=>10,'align'=>'C'],
-      ['label'=>'Tipo','w'=>13,'chars'=>8,'align'=>'C'],
-      ['label'=>'Número','w'=>17,'chars'=>12,'align'=>'R'],
-      ['label'=>'Série','w'=>11,'chars'=>8,'align'=>'C'],
-      ['label'=>'Participante','w'=>48,'chars'=>34],
-      ['label'=>'CPF/CNPJ','w'=>27,'chars'=>18],
-      ['label'=>'Situação','w'=>24,'chars'=>18,'align'=>'C'],
-      ['label'=>'Total','w'=>23,'chars'=>15,'align'=>'R'],
+/* ===== Relatórios do fechamento no MESMO leiaute da tela Relatórios fiscais > Documentos fiscais ===== */
+if (!function_exists('nexa_pdf_screen_base')) {
+  /** PDF A4 deitado com o cabeçalho da tela (empresa | título | período e cidade) e a linha de filtros. */
+  function nexa_pdf_screen_base(array $data, string $title, string $situation, int $docCount): NexaFiscalPdf {
+    $pdf = new NexaFiscalPdf('L', 'mm', 'A4');
+    $pdf->setMargins(8, 8, 8);
+    $pdf->setAutoPageBreak(true, 13);
+    $pdf->aliasNbPages();
+    $id = (array)($data['identity'] ?? []);
+    $model = (string)($data['model'] ?? '');
+    $type = $model === '55' ? 'NF-e' : ($model === '65' ? 'NFC-e' : ($model === 'NFSE' ? 'NFS-e' : 'NF-e e NFC-e'));
+    $series = (string)($data['series'] ?? '');
+    $city = trim((string)($id['city'] ?? ''));
+    $uf = trim((string)($id['uf'] ?? ''));
+    $pdf->screenHead = [
+      'left1' => (string)($id['name'] ?? ''),
+      'left2' => 'CNPJ: ' . ((string)($id['cnpj'] ?? '') ?: '-') . '   IE: ' . ((string)($id['ie'] ?? '') ?: '-'),
+      'title' => $title,
+      'right1' => 'Período: ' . date('d/m/Y', strtotime((string)$data['ini'])) . ' - ' . date('d/m/Y', strtotime((string)$data['fim'])),
+      'right2' => trim($city . ($uf !== '' ? ' / ' . $uf : '')),
+      'filter' => 'Tipo: ' . $type . '    Série: ' . ($series !== '' ? $series : 'Todas') . '    Situação: ' . $situation . '    Documentos: ' . $docCount,
     ];
-    nexa_pdf_table_header($pdf, $columns);
-    $authorizedTotal = 0.0; $cancelledTotal = 0.0;
-    foreach ((array)($data['documents'] ?? []) as $doc) {
-      nexa_pdf_need_page($pdf, 5, $columns);
-      $status = strtoupper(trim((string)($doc['status'] ?? '')));
-      $value = (float)($doc['total_document'] ?? 0);
-      if ($status === 'CANCELADA') $cancelledTotal += $value; else $authorizedTotal += $value;
-      $date = (string)($doc['issue_datetime'] ?? $doc['created_at'] ?? '');
-      nexa_pdf_table_row($pdf, $columns, [
-        $date !== '' ? date('d/m/Y', strtotime($date)) : '',
-        nexa_pdf_doc_label((string)($doc['model'] ?? '')),
-        (string)($doc['number'] ?? ''),
-        (string)($doc['series'] ?? ''),
-        (string)($doc['recipient_name'] ?? 'CONSUMIDOR FINAL'),
-        (string)($doc['recipient_document'] ?? ''),
-        $status,
-        nexa_pdf_money($value),
-      ]);
+    $pdf->setTitle(NexaFiscalPdf::enc($title));
+    $pdf->setAuthor(NexaFiscalPdf::enc((string)($id['name'] ?? 'Nexa Próspero')));
+    $pdf->addPage();
+    return $pdf;
+  }
+}
+if (!function_exists('nexa_pdf_status_message')) {
+  /** Mesma mensagem da coluna Situação da tela. */
+  function nexa_pdf_status_message(array $doc): string {
+    $status = strtoupper(trim((string)($doc['status'] ?? '')));
+    $message = trim((string)($doc['sefaz_status_message'] ?? ''));
+    if ($status === 'CANCELADA') return 'CANCELADA' . ($message !== '' ? ' - ' . $message : '');
+    if ($message !== '') return $message;
+    return 'Autorizado o uso da ' . nexa_pdf_doc_label((string)($doc['model'] ?? ''));
+  }
+}
+if (!function_exists('nexa_pdf_city_label')) {
+  function nexa_pdf_city_label(array $doc): string {
+    $city = trim((string)($doc['recipient_city'] ?? ''));
+    $uf = strtoupper(trim((string)($doc['recipient_uf'] ?? '')));
+    return trim($city . ($uf !== '' ? ($city !== '' ? '/' : '') . $uf : ''));
+  }
+}
+if (!function_exists('nexa_pdf_wrap')) {
+  /** Quebra o texto em linhas que cabem na largura $w (fonte atual). */
+  function nexa_pdf_wrap(Fpdf $pdf, string $text, float $w): array {
+    $text = NexaFiscalPdf::enc($text);
+    $max = max(1.0, $w - 2.0);
+    $lines = []; $cur = '';
+    foreach (preg_split('/\s+/', trim($text)) ?: [] as $word) {
+      $try = $cur === '' ? $word : $cur . ' ' . $word;
+      if ($pdf->getStringWidth($try) <= $max) { $cur = $try; continue; }
+      if ($cur !== '') $lines[] = $cur;
+      while ($pdf->getStringWidth($word) > $max && strlen($word) > 1) {
+        $cut = strlen($word);
+        while ($cut > 1 && $pdf->getStringWidth(substr($word, 0, $cut)) > $max) $cut--;
+        $lines[] = substr($word, 0, $cut); $word = substr($word, $cut);
+      }
+      $cur = $word;
     }
-    $pdf->ln(2);
-    $pdf->setFont('Helvetica', 'B', 8);
-    $pdf->cell(0, 5, NexaFiscalPdf::enc('Autorizadas: R$ ' . nexa_pdf_money($authorizedTotal) . ' | Canceladas: R$ ' . nexa_pdf_money($cancelledTotal) . ' | Documentos: ' . count((array)($data['documents'] ?? []))), 0, 1, 'R');
+    if ($cur !== '' || !$lines) $lines[] = $cur;
+    return $lines;
+  }
+}
+if (!function_exists('nexa_pdf_grid_row')) {
+  /**
+   * Linha de tabela com bordas, quebrando o texto das colunas com 'wrap' (como na tela).
+   * $opt: font, size, style, line (altura da linha), fill [r,g,b], text [r,g,b], span (lista de [início, quantidade]).
+   */
+  function nexa_pdf_grid_row(NexaFiscalPdf $pdf, array $cols, array $values, array $opt = [], ?callable $onNewPage = null): void {
+    $size = (float)($opt['size'] ?? 7); $style = (string)($opt['style'] ?? ''); $lh = (float)($opt['line'] ?? 3.6);
+    $pdf->setFont('Helvetica', $style, $size);
+    // Junta colunas mescladas (colspan).
+    $cells = []; $i = 0; $vi = 0; $n = count($cols);
+    $spans = (array)($opt['span'] ?? []);
+    while ($i < $n) {
+      $span = 1;
+      foreach ($spans as $sp) if ((int)$sp[0] === $i) $span = (int)$sp[1];
+      $w = 0.0; for ($k = $i; $k < $i + $span; $k++) $w += (float)$cols[$k]['w'];
+      $cells[] = ['w' => $w, 'align' => (string)($cols[$i + $span - 1]['align'] ?? 'L'), 'wrap' => $span === 1 && !empty($cols[$i]['wrap']), 'text' => (string)($values[$vi] ?? '')];
+      $i += $span; $vi++;
+    }
+    $lines = 1; $wrapped = [];
+    foreach ($cells as $ci => $c) {
+      $wrapped[$ci] = $c['wrap'] ? nexa_pdf_wrap($pdf, $c['text'], $c['w']) : [NexaFiscalPdf::enc($c['text'])];
+      $lines = max($lines, count($wrapped[$ci]));
+    }
+    $h = $lines * $lh + 1.4;
+    if ($pdf->getY() + $h > $pdf->pageHeight() - 13) { $pdf->addPage(); if ($onNewPage) $onNewPage(); $pdf->setFont('Helvetica', $style, $size); }
+    $x = $pdf->getX(); $y = $pdf->getY();
+    if (!empty($opt['fill'])) $pdf->setFillColor(...$opt['fill']);
+    if (!empty($opt['text'])) $pdf->setTextColor(...$opt['text']);
+    foreach ($cells as $ci => $c) {
+      $pdf->rect($x, $y, $c['w'], $h, !empty($opt['fill']) ? 'DF' : 'D');
+      foreach ($wrapped[$ci] as $li => $txt) {
+        if (!$c['wrap']) { while ($txt !== '' && $pdf->getStringWidth($txt) > $c['w'] - 1.5) $txt = substr($txt, 0, -1); }
+        $pdf->setXY($x, $y + 0.7 + $li * $lh);
+        $pdf->cell($c['w'], $lh, $txt, 0, 0, $c['align']);
+      }
+      $x += $c['w'];
+    }
+    if (!empty($opt['text'])) $pdf->setTextColor(0, 0, 0);
+    $pdf->setXY($pdf->lMarginValue(), $y + $h);
+  }
+}
+if (!function_exists('nexa_pdf_grid_header')) {
+  function nexa_pdf_grid_header(NexaFiscalPdf $pdf, array $cols, float $size = 7): void {
+    $labels = array_map(static fn($c) => (string)$c['label'], $cols);
+    nexa_pdf_grid_row($pdf, $cols, $labels, ['style' => 'B', 'size' => $size, 'fill' => [229, 231, 235]]);
+  }
+}
+
+if (!function_exists('fiscal_pdf_screen_doc_columns')) {
+  /** Colunas da Relação de documentos fiscais da tela (A4 deitado, 281 mm). */
+  function fiscal_pdf_screen_doc_columns(): array {
+    return [
+      ['label'=>'Data','w'=>29,'align'=>'L'],
+      ['label'=>'Tipo','w'=>13,'align'=>'L'],
+      ['label'=>'Nº','w'=>16,'align'=>'L'],
+      ['label'=>'Modelo','w'=>13,'align'=>'L'],
+      ['label'=>'Série','w'=>11,'align'=>'L'],
+      ['label'=>'Cliente','w'=>84,'align'=>'L','wrap'=>true],
+      ['label'=>'Cidade/UF','w'=>38,'align'=>'L','wrap'=>true],
+      ['label'=>'Situação','w'=>53,'align'=>'L','wrap'=>true],
+      ['label'=>'Total NF','w'=>24,'align'=>'R'],
+    ];
+  }
+}
+if (!function_exists('fiscal_pdf_screen_doc_values')) {
+  function fiscal_pdf_screen_doc_values(array $doc, bool $currency): array {
+    $date = (string)($doc['issue_datetime'] ?? $doc['created_at'] ?? '');
+    return [
+      $date !== '' ? date('d/m/Y H:i:s', strtotime($date)) : '',
+      nexa_pdf_doc_label((string)($doc['model'] ?? '')),
+      (string)($doc['number'] ?? ''),
+      (string)($doc['model'] ?? ''),
+      (string)($doc['series'] ?? ''),
+      trim((string)($doc['recipient_name'] ?? '')) ?: 'CONSUMIDOR FINAL',
+      nexa_pdf_city_label($doc),
+      nexa_pdf_status_message($doc),
+      ($currency ? 'R$ ' : '') . nexa_pdf_money($doc['total_document'] ?? 0),
+    ];
+  }
+}
+
+if (!function_exists('fiscal_pdf_documents')) {
+  /** Relação de Documentos Fiscais (Saídas) — igual à tela: autorizadas e canceladas, com os dois totais. */
+  function fiscal_pdf_documents(array $data): string {
+    $docs = (array)($data['documents'] ?? []);
+    $pdf = nexa_pdf_screen_base($data, 'Relação de Documentos Fiscais (Saídas)', 'AUTORIZADAS E CANCELADAS', count($docs));
+    $cols = fiscal_pdf_screen_doc_columns();
+    $head = static function() use ($pdf, $cols): void { nexa_pdf_grid_header($pdf, $cols); };
+    $head();
+    if (!$docs) nexa_pdf_grid_row($pdf, [['w'=>281,'align'=>'C']], ['Nenhum documento fiscal encontrado.']);
+    foreach ($docs as $doc) {
+      $canceled = strtoupper((string)($doc['status'] ?? '')) === 'CANCELADA';
+      nexa_pdf_grid_row($pdf, $cols, fiscal_pdf_screen_doc_values($doc, true), $canceled ? ['fill'=>[255,241,242],'text'=>[153,27,27]] : [], $head);
+    }
+    $t = (array)($data['totals'] ?? []);
+    $spanCols = array_merge([['w'=>257,'align'=>'R']], [['w'=>24,'align'=>'R']]);
+    nexa_pdf_grid_row($pdf, $spanCols, ['TOTAL AUTORIZADAS (' . (int)($t['authorized_count'] ?? 0) . '):', 'R$ ' . nexa_pdf_money($t['documents'] ?? 0)], ['style'=>'B','fill'=>[229,231,235]], $head);
+    nexa_pdf_grid_row($pdf, $spanCols, ['TOTAL CANCELADAS — INFORMATIVO (' . (int)($t['cancelled_count'] ?? 0) . '):', 'R$ ' . nexa_pdf_money($t['cancelled'] ?? 0)], ['style'=>'B','fill'=>[229,231,235]], $head);
     return (string)$pdf->output('', 'S');
   }
 }
@@ -164,8 +325,7 @@ if (!function_exists('fiscal_pdf_documents')) {
 if (!function_exists('fiscal_pdf_nfse')) {
   /** Relação de NFS-e do período (A4 deitado): tomador, cidade, situação, serviços, ISS e total. */
   function fiscal_pdf_nfse(array $data): string {
-    $pdf = nexa_pdf_base($data, 'Relação de NFS-e (notas fiscais de serviço)', 'L');
-    $pdf->addPage();
+    $pdf = nexa_pdf_screen_base($data, 'Relação de NFS-e (Serviços)', 'AUTORIZADAS E CANCELADAS', count((array)($data['documents'] ?? [])));
     $columns = [
       ['label'=>'Data','w'=>18,'chars'=>10,'align'=>'C'],
       ['label'=>'Nº NFS-e','w'=>20,'chars'=>15,'align'=>'R'],
@@ -210,108 +370,103 @@ if (!function_exists('fiscal_pdf_nfse')) {
 }
 
 if (!function_exists('fiscal_pdf_cfop')) {
+  /** Relação de Documentos Fiscais Agrupados por CFOP (Saídas) — igual à tela: documento + linhas de CFOP + TOTAIS GERAIS. */
   function fiscal_pdf_cfop(array $data): string {
-    $pdf = nexa_pdf_base($data, 'Documentos agrupados por CFOP', 'P');
-    $pdf->addPage();
-    $columns = [
-      ['label'=>'Data','w'=>21,'chars'=>10,'align'=>'C'],
-      ['label'=>'Tipo','w'=>14,'chars'=>8,'align'=>'C'],
-      ['label'=>'Número','w'=>19,'chars'=>12,'align'=>'R'],
-      ['label'=>'Série','w'=>12,'chars'=>8,'align'=>'C'],
-      ['label'=>'CFOP','w'=>18,'chars'=>10,'align'=>'C'],
-      ['label'=>'Participante','w'=>72,'chars'=>50],
-      ['label'=>'Total CFOP','w'=>30,'chars'=>16,'align'=>'R'],
-    ];
-    nexa_pdf_table_header($pdf, $columns);
-    foreach ((array)($data['documents'] ?? []) as $doc) {
-      if (strtoupper((string)($doc['status'] ?? '')) !== 'AUTORIZADA') continue;
-      $date = (string)($doc['issue_datetime'] ?? $doc['created_at'] ?? '');
-      $groups = (array)(($data['doc_cfop'] ?? [])[(int)($doc['id'] ?? 0)] ?? []);
-      foreach ($groups as $cfop => $value) {
-        nexa_pdf_need_page($pdf, 5, $columns);
-        nexa_pdf_table_row($pdf, $columns, [
-          $date !== '' ? date('d/m/Y', strtotime($date)) : '',
-          nexa_pdf_doc_label((string)($doc['model'] ?? '')),
-          (string)($doc['number'] ?? ''),
-          (string)($doc['series'] ?? ''),
-          (string)$cfop,
-          (string)($doc['recipient_name'] ?? 'CONSUMIDOR FINAL'),
-          nexa_pdf_money($value),
-        ]);
+    $docs = array_values(array_filter((array)($data['documents'] ?? []), static fn($d) => strtoupper((string)($d['status'] ?? '')) === 'AUTORIZADA'));
+    $pdf = nexa_pdf_screen_base($data, 'Relação de Documentos Fiscais Agrupados por CFOP (Saídas)', 'AUTORIZADA', count($docs));
+    $cols = fiscal_pdf_screen_doc_columns();
+    $cols[2]['label'] = 'Nº NF';
+    $head = static function() use ($pdf, $cols): void { nexa_pdf_grid_header($pdf, $cols); };
+    $head();
+    if (!$docs) nexa_pdf_grid_row($pdf, [['w'=>281,'align'=>'C']], ['Nenhum documento autorizado encontrado.']);
+    foreach ($docs as $doc) {
+      nexa_pdf_grid_row($pdf, $cols, fiscal_pdf_screen_doc_values($doc, false), [], $head);
+      foreach ((array)(($data['doc_cfop'] ?? [])[(int)($doc['id'] ?? 0)] ?? []) as $cfop => $value) {
+        // Linha do CFOP: vazio | "CFOP: x" (Tipo+Nº) | "TOTAL:" (Modelo..Situação) | valor
+        nexa_pdf_grid_row($pdf, $cols, ['', 'CFOP: ' . $cfop, 'TOTAL:', nexa_pdf_money($value)], ['fill'=>[229,231,235],'span'=>[[1,2],[3,5]],'style'=>'B'], $head);
       }
     }
-    $pdf->ln(2);
-    $pdf->setFont('Helvetica', 'B', 8);
-    foreach ((array)($data['cfop_general'] ?? []) as $cfop => $value) {
-      if ($pdf->getY() > $pdf->pageHeight() - 19) $pdf->addPage();
-      $pdf->cell(0, 4.5, NexaFiscalPdf::enc('CFOP ' . $cfop . ': R$ ' . nexa_pdf_money($value)), 0, 1, 'R');
+    // Quadro TOTAIS GERAIS à direita.
+    $general = (array)($data['cfop_general'] ?? []);
+    $need = (count($general) + 2) * 6 + 4;
+    if ($pdf->getY() + $need > $pdf->pageHeight() - 13) $pdf->addPage();
+    $pdf->ln(3);
+    $bw = 130; $bx = $pdf->w - 8 - $bw;
+    $pdf->setX($bx); $pdf->setFont('Helvetica', 'B', 9); $pdf->setFillColor(209, 213, 219);
+    $pdf->cell($bw, 6, NexaFiscalPdf::enc('TOTAIS GERAIS'), 0, 1, 'C', true);
+    $pdf->setFillColor(229, 231, 235);
+    foreach ($general as $cfop => $value) {
+      $pdf->ln(0.8); $pdf->setX($bx); $pdf->setFont('Helvetica', '', 8.5);
+      $pdf->cell($bw / 2, 5.5, NexaFiscalPdf::enc('CFOP: ' . $cfop), 0, 0, 'L', true);
+      $pdf->cell($bw / 2, 5.5, NexaFiscalPdf::enc('TOTAL: ' . nexa_pdf_money($value)), 0, 1, 'R', true);
     }
-    $pdf->cell(0, 5, NexaFiscalPdf::enc('Total dos documentos: R$ ' . nexa_pdf_money((float)(($data['totals']['documents'] ?? 0)))), 0, 1, 'R');
+    $pdf->ln(0.8); $pdf->setX($bx); $pdf->setFont('Helvetica', 'B', 10);
+    $pdf->cell($bw / 2, 6.5, NexaFiscalPdf::enc('TOTAL DOCUMENTOS:'), 'T', 0, 'L');
+    $pdf->cell($bw / 2, 6.5, NexaFiscalPdf::enc('R$ ' . nexa_pdf_money((float)($data['totals']['documents'] ?? 0))), 'T', 1, 'R');
     return (string)$pdf->output('', 'S');
   }
 }
 
 if (!function_exists('fiscal_pdf_cfop_payment')) {
+  /** Relatório por Período (CFOP e forma de pagamento) — igual à tela: um quadro por dia com Total do Dia + Resumo e Total Geral. */
   function fiscal_pdf_cfop_payment(array $data): string {
-    $pdf = nexa_pdf_base($data, 'CFOP por forma de pagamento', 'L');
-    $pdf->addPage('L');
-    $columns = [
-      ['label'=>'Data','w'=>17,'chars'=>10,'align'=>'C'],
-      ['label'=>'Documento','w'=>25,'chars'=>16],
-      ['label'=>'Série','w'=>10,'chars'=>7,'align'=>'C'],
-      ['label'=>'CFOP','w'=>13,'chars'=>8,'align'=>'C'],
-      ['label'=>'CST','w'=>10,'chars'=>6,'align'=>'C'],
-      ['label'=>'CSOSN','w'=>12,'chars'=>7,'align'=>'C'],
-      ['label'=>'Total','w'=>20,'chars'=>12,'align'=>'R'],
-      ['label'=>'Dinheiro','w'=>16,'chars'=>10,'align'=>'R'],
-      ['label'=>'Pix','w'=>16,'chars'=>10,'align'=>'R'],
-      ['label'=>'Cheque','w'=>16,'chars'=>10,'align'=>'R'],
-      ['label'=>'Cartão','w'=>16,'chars'=>10,'align'=>'R'],
-      ['label'=>'Prazo','w'=>16,'chars'=>10,'align'=>'R'],
-      ['label'=>'Outros','w'=>16,'chars'=>10,'align'=>'R'],
-      ['label'=>'B.ICMS','w'=>19,'chars'=>12,'align'=>'R'],
-      ['label'=>'ICMS','w'=>17,'chars'=>11,'align'=>'R'],
-      ['label'=>'B.ST','w'=>19,'chars'=>12,'align'=>'R'],
-      ['label'=>'ICMS ST','w'=>19,'chars'=>12,'align'=>'R'],
-    ];
-    nexa_pdf_table_header($pdf, $columns, 5, 5.5);
-    foreach ((array)($data['day_rows'] ?? []) as $date => $rows) {
-      foreach ((array)$rows as $row) {
-        nexa_pdf_need_page($pdf, 4.5, $columns, 'L', 5, 5.5);
-        $min = (int)($row['number_min'] ?? 0); $max = (int)($row['number_max'] ?? 0);
-        $range = $min === $max ? (string)$min : $min . ' a ' . $max;
-        nexa_pdf_table_row($pdf, $columns, [
-          date('d/m/Y', strtotime((string)$date)),
-          nexa_pdf_doc_label((string)($row['model'] ?? '')) . ' ' . $range,
-          (string)($row['series'] ?? ''),
-          (string)($row['cfop'] ?? ''),
-          (string)($row['cst'] ?? ''),
-          (string)($row['csosn'] ?? ''),
-          nexa_pdf_money($row['total'] ?? 0),
-          nexa_pdf_money($row['dinheiro'] ?? 0),
-          nexa_pdf_money($row['pix'] ?? 0),
-          nexa_pdf_money($row['cheque'] ?? 0),
-          nexa_pdf_money($row['cartao'] ?? 0),
-          nexa_pdf_money($row['prazo'] ?? 0),
-          nexa_pdf_money($row['outros'] ?? 0),
-          nexa_pdf_money($row['icms_base'] ?? 0),
-          nexa_pdf_money($row['icms_amount'] ?? 0),
-          nexa_pdf_money($row['st_base'] ?? 0),
-          nexa_pdf_money($row['st_amount'] ?? 0),
-        ], 4.4, 5.2);
+    $model = (string)($data['model'] ?? '');
+    $type = $model === '55' ? 'NF-e' : ($model === '65' ? 'NFC-e' : 'NF-e e NFC-e');
+    $authorized = count(array_filter((array)($data['documents'] ?? []), static fn($d) => strtoupper((string)($d['status'] ?? '')) === 'AUTORIZADA'));
+    $pdf = nexa_pdf_screen_base($data, 'Relatório de ' . $type . ' por Período', 'AUTORIZADA', $authorized);
+    $money = ['total','dinheiro','pix','cheque','cartao','prazo','outros'];
+    $mk = static function(string $first): array {
+      return [
+        ['label'=>$first,'w'=>40,'align'=>'L'], ['label'=>'Série','w'=>9,'align'=>'L'], ['label'=>'CFOP','w'=>11,'align'=>'L'],
+        ['label'=>'CST','w'=>9,'align'=>'L'], ['label'=>'CSOSN','w'=>11,'align'=>'L'],
+        ['label'=>'Total','w'=>18,'align'=>'R'], ['label'=>'Dinheiro','w'=>16,'align'=>'R'], ['label'=>'Pix','w'=>16,'align'=>'R'],
+        ['label'=>'Cheque','w'=>15,'align'=>'R'], ['label'=>'Cartão','w'=>16,'align'=>'R'], ['label'=>'Prazo','w'=>16,'align'=>'R'],
+        ['label'=>'Outros','w'=>15,'align'=>'R'], ['label'=>'% ICMS','w'=>11,'align'=>'R'], ['label'=>'B. ICMS','w'=>17,'align'=>'R'],
+        ['label'=>'Vlr. ICMS','w'=>15,'align'=>'R'], ['label'=>'% ST','w'=>10,'align'=>'R'], ['label'=>'B. ICMS ST','w'=>17,'align'=>'R'],
+        ['label'=>'Vlr. ICMS ST','w'=>19,'align'=>'R'],
+      ];
+    };
+    $rowValues = static function(string $first, array $r) use ($money): array {
+      $v = [$first, (string)($r['series'] ?? ''), (string)($r['cfop'] ?? ''), (string)($r['cst'] ?? ''), (string)($r['csosn'] ?? '')];
+      foreach ($money as $f) $v[] = nexa_pdf_money($r[$f] ?? 0);
+      foreach (['icms_rate','icms_base','icms_amount','st_rate','st_base','st_amount'] as $f) $v[] = nexa_pdf_money($r[$f] ?? 0);
+      return $v;
+    };
+    $totalValues = static function(string $label, array $t) use ($money): array {
+      $v = [$label];
+      foreach ($money as $f) $v[] = nexa_pdf_money($t[$f] ?? 0);
+      return array_merge($v, ['', nexa_pdf_money($t['icms_base'] ?? 0), nexa_pdf_money($t['icms_amount'] ?? 0), '', nexa_pdf_money($t['st_base'] ?? 0), nexa_pdf_money($t['st_amount'] ?? 0)]);
+    };
+    $opt = ['size'=>6.3,'line'=>3.2];
+    $dayRows = (array)($data['day_rows'] ?? []);
+    if (!$dayRows) { $pdf->setFont('Helvetica', '', 9); $pdf->cell(0, 8, NexaFiscalPdf::enc('Nenhum documento autorizado encontrado.'), 0, 1, 'C'); }
+    $cols = $mk('Documento');
+    foreach ($dayRows as $date => $rows) {
+      if ($pdf->getY() + 18 > $pdf->pageHeight() - 13) $pdf->addPage();
+      $pdf->ln(1.5); $pdf->setFont('Helvetica', 'B', 8.5);
+      $pdf->cell(0, 5, NexaFiscalPdf::enc(date('d/m/Y', strtotime((string)$date))), 0, 1, 'L');
+      $head = static function() use ($pdf, $cols): void { nexa_pdf_grid_header($pdf, $cols, 6.3); };
+      $head();
+      $dayTotal = [];
+      foreach ((array)$rows as $r) {
+        $min = (int)($r['number_min'] ?? 0); $max = (int)($r['number_max'] ?? 0);
+        nexa_pdf_grid_row($pdf, $cols, $rowValues(nexa_pdf_doc_label((string)($r['model'] ?? '')) . ' ' . ($min === $max ? (string)$min : $min . ' - ' . $max), $r), $opt, $head);
+        foreach (array_merge($money, ['icms_base','icms_amount','st_base','st_amount']) as $f) $dayTotal[$f] = (float)($dayTotal[$f] ?? 0) + (float)($r[$f] ?? 0);
       }
+      nexa_pdf_grid_row($pdf, $cols, $totalValues('Total do Dia ==>>', $dayTotal), $opt + ['style'=>'B','fill'=>[229,231,235],'span'=>[[0,5]]], $head);
     }
-    $pdf->ln(2);
-    $tot = (array)($data['payment_totals'] ?? []);
-    $pdf->setFont('Helvetica', 'B', 7);
-    $summary = 'Total R$ ' . nexa_pdf_money($tot['total'] ?? 0)
-      . ' | Dinheiro ' . nexa_pdf_money($tot['dinheiro'] ?? 0)
-      . ' | Pix ' . nexa_pdf_money($tot['pix'] ?? 0)
-      . ' | Cheque ' . nexa_pdf_money($tot['cheque'] ?? 0)
-      . ' | Cartão ' . nexa_pdf_money($tot['cartao'] ?? 0)
-      . ' | Prazo ' . nexa_pdf_money($tot['prazo'] ?? 0)
-      . ' | Outros ' . nexa_pdf_money($tot['outros'] ?? 0);
-    $pdf->multiCell(0, 4, NexaFiscalPdf::enc($summary), 0, 'R');
+    if ($dayRows) {
+      $sCols = $mk('Tipo');
+      if ($pdf->getY() + 25 > $pdf->pageHeight() - 13) $pdf->addPage();
+      $pdf->ln(4);
+      $sHead = static function() use ($pdf, $sCols): void {
+        nexa_pdf_grid_row($pdf, [['w'=>281,'align'=>'C']], ['Resumo/Total por Período, Tipo, Série e CFOP'], ['style'=>'B','size'=>7.5,'fill'=>[17,17,17],'text'=>[255,255,255]]);
+        nexa_pdf_grid_header($pdf, $sCols, 6.3);
+      };
+      $sHead();
+      foreach ((array)($data['summary_rows'] ?? []) as $r) nexa_pdf_grid_row($pdf, $sCols, $rowValues(nexa_pdf_doc_label((string)($r['model'] ?? '')), $r), $opt, $sHead);
+      nexa_pdf_grid_row($pdf, $sCols, $totalValues('Total Geral ==>>', (array)($data['payment_totals'] ?? [])), $opt + ['style'=>'B','fill'=>[229,231,235],'span'=>[[0,5]]], $sHead);
+    }
     return (string)$pdf->output('', 'S');
   }
 }
