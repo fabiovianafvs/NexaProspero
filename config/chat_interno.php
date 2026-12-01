@@ -12,7 +12,8 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/config_store.php';
 
-const CHAT_MAX_FILE_BYTES = 16 * 1024 * 1024;
+// O PHP do servidor precisa aceitar o mesmo tamanho (deploy/desempenho/limite_arquivos.sh).
+const CHAT_MAX_FILE_BYTES = 64 * 1024 * 1024;
 
 if (!function_exists('chat_ready')) {
   function chat_ready(PDO $pdo): bool {
@@ -297,7 +298,7 @@ if (!function_exists('chat_send')) {
         throw new RuntimeException(($file['error'] ?? 0) === UPLOAD_ERR_INI_SIZE ? 'Arquivo maior que o permitido pelo servidor (' . ini_get('upload_max_filesize') . ').' : 'Não foi possível receber o arquivo.');
       }
       $size = (int)$file['size'];
-      if ($size <= 0 || $size > CHAT_MAX_FILE_BYTES) throw new RuntimeException('O arquivo deve ter no máximo 16 MB.');
+      if ($size <= 0 || $size > CHAT_MAX_FILE_BYTES) throw new RuntimeException('O arquivo deve ter no máximo ' . (int)(CHAT_MAX_FILE_BYTES / 1048576) . ' MB.');
       $name = mb_substr(basename((string)$file['name']) ?: 'arquivo', 0, 150);
       $mime = '';
       if (function_exists('finfo_open')) { $fi = finfo_open(FILEINFO_MIME_TYPE); $mime = (string)finfo_file($fi, (string)$file['tmp_name']); finfo_close($fi); }

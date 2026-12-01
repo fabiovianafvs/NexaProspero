@@ -25,7 +25,11 @@ require_once __DIR__ . '/whatsapp_painel.php';
 
 const WHATSAPP_BOT_SESSION_MINUTES = 30;
 const WHATSAPP_BOT_DOC_ATTEMPTS_PER_HOUR = 5;
-const WHATSAPP_MEDIA_MAX_BYTES = 16 * 1024 * 1024;
+// Limite dos arquivos do WhatsApp (enviados e recebidos). O motor (whatsapp-engine, engine-1.11)
+// e o PHP (deploy/desempenho/limite_arquivos.sh) precisam aceitar o mesmo tamanho.
+const WHATSAPP_MEDIA_MAX_BYTES = 64 * 1024 * 1024;
+// Foto, vídeo e áudio acima disto vão como documento (o WhatsApp recusa mídia muito grande).
+const WHATSAPP_MEDIA_INLINE_MAX_BYTES = 16 * 1024 * 1024;
 
 /* ------------------------------------------------------------------------- */
 /* Estrutura, módulo e configuração                                           */
@@ -792,6 +796,8 @@ if (!function_exists('whatsapp_media_path')) {
 if (!function_exists('whatsapp_engine_fetch_media')) {
   /** Busca no motor o arquivo de uma mensagem recebida. Retorna [bytes, mime]. */
   function whatsapp_engine_fetch_media(array $waCfg, string $sid, string $mediaId): array {
+    // Arquivo recebido de até 64 MB fica inteiro na memória ao ser copiado.
+    whatsapp_memory_at_least(WHATSAPP_MEDIA_MAX_BYTES * 3);
     // API Oficial: o arquivo é baixado da Meta (o id vem no aviso do webhook).
     if (($waCfg['provider'] ?? '') === 'OFICIAL') {
       if (!function_exists('wa_of_media_download')) require_once __DIR__ . '/whatsapp_oficial.php';
@@ -805,7 +811,7 @@ if (!function_exists('whatsapp_engine_fetch_media')) {
       CURLOPT_RETURNTRANSFER => true,
       CURLOPT_HTTPHEADER => ['X-API-Token: ' . trim((string)($waCfg['api_token'] ?? ''))],
       CURLOPT_CONNECTTIMEOUT => 4,
-      CURLOPT_TIMEOUT => 60,
+      CURLOPT_TIMEOUT => 180,
       CURLOPT_NOPROGRESS => false,
       CURLOPT_PROGRESSFUNCTION => static function ($c, $dlTotal, $dl) { return $dl > WHATSAPP_MEDIA_MAX_BYTES + 1024 ? 1 : 0; },
     ]);
@@ -1167,6 +1173,17 @@ if (!function_exists('whatsapp_chat_log_extras')) {
   }
 }
 
+if (!function_exists('whatsapp_memory_at_least')) {
+  /** Aumenta o limite de memória do PHP só nesta requisição, quando o arquivo é grande. */
+  function whatsapp_memory_at_least(int $bytes): void {
+    $cur = trim((string)ini_get('memory_limit'));
+    if ($cur === '-1' || $cur === '') return;
+    $n = (int)$cur; $u = strtolower(substr($cur, -1));
+    $curBytes = $u === 'g' ? $n * 1073741824 : ($u === 'm' ? $n * 1048576 : ($u === 'k' ? $n * 1024 : $n));
+    if ($curBytes > 0 && $curBytes < $bytes) @ini_set('memory_limit', (string)ceil($bytes / 1048576) . 'M');
+  }
+}
+
 if (!function_exists('whatsapp_chat_send_file')) {
   /** Envia arquivo (foto, vídeo, áudio ou documento) e registra na conversa. */
   function whatsapp_chat_send_file(PDO $pdo, int $companyId, array $ctx, string $bytes, string $mime, string $filename, string $caption = '', string $sender = 'robo', ?int $userId = null, bool $store = true, bool $ptt = false, array $extra = []): bool {
@@ -1177,6 +1194,9 @@ if (!function_exists('whatsapp_chat_send_file')) {
     if (in_array($base, ['image/jpeg', 'image/png', 'image/webp'], true)) $kind = 'image';
     elseif ($base === 'video/mp4') $kind = 'video';
     elseif (in_array($base, ['audio/ogg', 'audio/mpeg', 'audio/mp4', 'audio/aac'], true)) $kind = 'audio';
+    if ($kind !== 'document' && strlen($bytes) > WHATSAPP_MEDIA_INLINE_MAX_BYTES) $kind = 'document';
+    // Arquivo grande: o envio monta o arquivo em Base64 na memória (cerca de 5x o tamanho).
+    whatsapp_memory_at_least(strlen($bytes) * 6 + 64 * 1048576);
     // Áudio gravado (mensagem de voz): o WhatsApp exige Ogg/Opus.
     $ptt = $ptt && $kind === 'audio' && $base === 'audio/ogg';
     if ($ptt) $mime = 'audio/ogg; codecs=opus';
@@ -1189,7 +1209,8 @@ if (!function_exists('whatsapp_chat_send_file')) {
     if ($ctx['phone'] === '' && $ctx['contact'] !== '') $payload['jid'] = $ctx['contact'];
     $ok = true; $messageId = ''; $error = '';
     try {
-      $res = whatsapp_api_request(array_merge($ctx['wa'], ['timeout_seconds' => 60]), 'POST', '/send-document', $payload);
+      // Tempo de espera cresce com o tamanho (64 MB ≈ 3 min).
+      $res = whatsapp_api_request(array_merge($ctx['wa'], ['timeout_seconds' => 60 + (int)ceil(strlen($bytes) / 524288)]), 'POST', '/send-document', $payload);
       $messageId = (string)($res['message_id'] ?? '');
     } catch (Throwable $e) {
       $ok = false;

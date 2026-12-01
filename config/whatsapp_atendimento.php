@@ -542,7 +542,7 @@ if (!function_exists('whatsapp_att_send_file')) {
       throw new RuntimeException(($file['error'] ?? 0) === UPLOAD_ERR_INI_SIZE ? 'Arquivo maior que o permitido pelo servidor (' . ini_get('upload_max_filesize') . '). Peça ao suporte para aumentar o limite de envio de arquivos.' : 'Selecione um arquivo.');
     }
     $size = (int)$file['size'];
-    if ($size <= 0 || $size > WHATSAPP_MEDIA_MAX_BYTES) throw new RuntimeException('O arquivo deve ter no máximo 16 MB.');
+    if ($size <= 0 || $size > WHATSAPP_MEDIA_MAX_BYTES) throw new RuntimeException('O arquivo deve ter no máximo ' . (int)(WHATSAPP_MEDIA_MAX_BYTES / 1048576) . ' MB.');
     $bytes = (string)file_get_contents((string)$file['tmp_name']);
     $mime = '';
     if (function_exists('finfo_open')) { $fi = finfo_open(FILEINFO_MIME_TYPE); $mime = (string)finfo_buffer($fi, $bytes); finfo_close($fi); }

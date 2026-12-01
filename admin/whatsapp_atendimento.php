@@ -700,7 +700,7 @@ admin_topbar('Atendimento WhatsApp', 'whatsapp_atendimento');
     const target = recChat; recChat = 0; recUi(false);
     let f;
     try { f = await rec.stop(); } catch (e) { fail(e); return; }
-    if (f.size > 16 * 1024 * 1024) { alert('O áudio ficou maior que 16 MB.'); return; }
+    if (f.size > <?= (int)WHATSAPP_MEDIA_MAX_BYTES ?>) { alert('O áudio ficou maior que <?= (int)(WHATSAPP_MEDIA_MAX_BYTES / 1048576) ?> MB.'); return; }
     if (target !== chatId) return;
     $('waaMic').disabled = true;
     await act('file', { voice: 1 }, f);
@@ -718,7 +718,7 @@ admin_topbar('Atendimento WhatsApp', 'whatsapp_atendimento');
   // Arquivo escolhido, colado (Ctrl+V de um print) ou arrastado: mostra a barra com miniatura e legenda.
   const setPending = (file) => {
     if (!file || !chatId || $('waaForm').style.display === 'none') return;
-    if (file.size > 16 * 1024 * 1024) { alert('O arquivo deve ter no máximo 16 MB.'); return; }
+    if (file.size > <?= (int)WHATSAPP_MEDIA_MAX_BYTES ?>) { alert('O arquivo deve ter no máximo <?= (int)(WHATSAPP_MEDIA_MAX_BYTES / 1048576) ?> MB.'); return; }
     pending = file;
     if (thumbUrl) { URL.revokeObjectURL(thumbUrl); thumbUrl = ''; }
     const isImg = /^image\//.test(file.type || '');

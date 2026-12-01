@@ -31,7 +31,7 @@ import { URL, fileURLToPath } from 'node:url';
 import QRCode from 'qrcode';
 import pino from 'pino';
 
-const SERVICE_VERSION = 'engine-1.10';
+const SERVICE_VERSION = 'engine-1.11';
 const HOST = process.env.HOST || '127.0.0.1';
 const PORT = Number(process.env.PORT || 3333);
 const DATA_DIR = process.env.DATA_DIR || '/var/lib/nexa-wa';
@@ -46,9 +46,10 @@ const BROWSER_NAME = String(process.env.BROWSER_NAME || 'Nexa Próspero');
 const WEBHOOK_URL = String(process.env.INBOUND_WEBHOOK_URL || '').trim();
 const WEBHOOK_HOST = String(process.env.INBOUND_WEBHOOK_HOST || '').trim();
 const WEBHOOK_SECRET = String(process.env.INBOUND_WEBHOOK_SECRET || '').trim();
-const MAX_BODY_BYTES = 20 * 1024 * 1024;
-const MAX_DOCUMENT_BYTES = 16 * 1024 * 1024;
-const MAX_MEDIA_BYTES = 16 * 1024 * 1024;
+// engine-1.11: arquivos de até 64 MB (o Base64 do envio ocupa cerca de 4/3 do arquivo).
+const MAX_DOCUMENT_BYTES = 64 * 1024 * 1024;
+const MAX_MEDIA_BYTES = 64 * 1024 * 1024;
+const MAX_BODY_BYTES = Math.ceil(MAX_DOCUMENT_BYTES * 4 / 3) + 4 * 1024 * 1024;
 const WAIT_READY_MS = 25000;
 
 // A biblioteca de criptografia do WhatsApp (libsignal) escreve no console o
@@ -1067,7 +1068,7 @@ const routes = {
     if (!b64) return sendJson(res, 400, { ok: false, error: 'Arquivo Base64 não informado.' });
     if (!/^[A-Za-z0-9+/]*={0,2}$/.test(b64)) return sendJson(res, 400, { ok: false, error: 'Arquivo Base64 inválido.' });
     const buffer = Buffer.from(b64, 'base64');
-    if (!buffer.length || buffer.length > MAX_DOCUMENT_BYTES) return sendJson(res, 413, { ok: false, error: 'O arquivo deve possuir no máximo 16 MB.' });
+    if (!buffer.length || buffer.length > MAX_DOCUMENT_BYTES) return sendJson(res, 413, { ok: false, error: `O arquivo deve possuir no máximo ${Math.round(MAX_DOCUMENT_BYTES / 1048576)} MB.` });
     // kind: document (padrão), image, video ou audio.
     const kind = String(body.kind || 'document');
     let content;

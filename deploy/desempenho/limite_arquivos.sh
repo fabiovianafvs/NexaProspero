@@ -6,7 +6,7 @@
 # no Atendimento do WhatsApp) eram recusados. Este script SÓ AUMENTA: se o servidor
 # já tiver um limite maior, ele é mantido.
 #
-# Valores: 20 MB por arquivo e 24 MB por envio (o WhatsApp do Nexa aceita até 16 MB).
+# Valores: 70 MB por arquivo e 80 MB por envio (o WhatsApp e o Chat interno do Nexa aceitam até 64 MB).
 # Uso (como root): bash /var/www/nexa/deploy/desempenho/limite_arquivos.sh
 set -euo pipefail
 PHPV="$(ls /etc/php | sort -V | tail -1)"
@@ -23,7 +23,7 @@ atual() { "php-fpm$PHPV" -i 2>/dev/null | awk -F'=>' -v k="$1" '$1 ~ "^"k" " {gs
 UP_ATUAL="$(atual upload_max_filesize)"; POST_ATUAL="$(atual post_max_size)"
 UP_MB="$(to_mb "${UP_ATUAL:-2M}")"; POST_MB="$(to_mb "${POST_ATUAL:-8M}")"
 echo "Hoje: arquivo até ${UP_ATUAL:-?} e envio até ${POST_ATUAL:-?}."
-NOVO_UP=$(( UP_MB > 20 ? UP_MB : 20 )); NOVO_POST=$(( POST_MB > 24 ? POST_MB : 24 ))
+NOVO_UP=$(( UP_MB > 70 ? UP_MB : 70 )); NOVO_POST=$(( POST_MB > 80 ? POST_MB : 80 ))
 [ "$NOVO_POST" -le "$NOVO_UP" ] && NOVO_POST=$(( NOVO_UP + 4 ))
 if [ "$NOVO_UP" -eq "$UP_MB" ] && [ "$NOVO_POST" -eq "$POST_MB" ]; then
   echo "Nada a fazer: os limites já são suficientes."

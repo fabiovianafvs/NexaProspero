@@ -231,7 +231,7 @@ if ($embed) {
     catch (err) { text.value = v; resize(); if (f) setFile(f); fail(err); }
   });
   function setFile(f) {
-    if (!f) return; if (f.size > 16 * 1024 * 1024) { alert('O arquivo deve ter no máximo 16 MB.'); return; }
+    if (!f) return; if (f.size > <?= (int)CHAT_MAX_FILE_BYTES ?>) { alert('O arquivo deve ter no máximo <?= (int)(CHAT_MAX_FILE_BYTES / 1048576) ?> MB.'); return; }
     pending = f; $('ciFileName').textContent = '📎 ' + f.name; $('ciFileBar').classList.add('on'); text.focus();
   }
   function clearFile() { pending = null; $('ciFile').value = ''; $('ciFileBar').classList.remove('on'); }
