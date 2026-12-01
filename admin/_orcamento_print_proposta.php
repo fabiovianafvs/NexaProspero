@@ -11,7 +11,7 @@ if (!isset($pp)) $pp = orc_proposta_data($pdo, $companyId, $q, $items, $payments
 $ppToolbarHtml = $ppToolbarHtml ?? ($orcToolbarHtml ?? '');
 $ppBackUrl = $ppBackUrl ?? ('orcamentos.php?print_id=' . (int)$id);
 $ppHideP = !empty($pp['hide_prices']);
-$ppRows = !empty($pp['blank_items']) ? array_fill(0, 6, null) : $pp['items'];
+$ppSep = !empty($pp['separate']);
 $ppC = $pp['company'];
 $ppU = $pp['customer'];
 $ppT = $pp['totals'];
@@ -53,6 +53,8 @@ body{margin:0;background:#eef2f7;color:#000;font-family:"Times New Roman",Times,
 .pp-items tr{break-inside:avoid;page-break-inside:avoid}
 .pp-tot{width:82mm;border:1px solid #000;padding:1mm 2mm;margin-top:1mm;font-size:8.5pt}
 .pp-tot div{display:flex;justify-content:space-between;padding:.4mm 0}.pp-tot .i{font-style:italic}.pp-tot .b{font-weight:700}.pp-tot span:last-child{font-weight:700;min-width:25mm;text-align:right}
+.pp-sub{margin:1mm 0 0 auto;width:82mm;border:1px solid #000;padding:1mm 2mm;display:flex;justify-content:space-between;font-weight:700;font-size:8.5pt;break-inside:avoid}
+.pp-tot-sep{margin-left:auto;break-inside:avoid}.pp-tot .g{border-top:1px solid #000;margin-top:.6mm;padding-top:.8mm;font-size:9.5pt}
 .pp-other{border:1px solid #000;border-top:0;padding:1.5mm 2mm;font-weight:700;font-size:10pt}
 .pp-other .v{font-family:Arial,Helvetica,sans-serif;font-size:9pt}
 .pp-obs{border:1px solid #000;border-top:0;padding:1mm;min-height:34mm;font-weight:700;font-size:9pt;white-space:pre-line;text-transform:uppercase}
@@ -92,17 +94,31 @@ body{margin:0;background:#eef2f7;color:#000;font-family:"Times New Roman",Times,
   </div>
   <?php if ($pp['intro'] !== ''): ?><div class="pp-intro"><?= $ppH($pp['intro']) ?></div><?php endif; ?>
 
-  <div class="pp-bar">Dados dos Produtos/Serviços</div>
+  <?php foreach (orc_proposta_groups($pp) as $ppG): ?>
+  <div class="pp-bar<?= $ppSep && $ppG['key'] === 'SERVICO' ? ' sep' : '' ?>"><?= $ppH($ppG['title']) ?></div>
   <table class="pp-items">
     <thead><tr><th style="width:22mm">Código</th><th class="c" style="width:20mm">Quantidade</th><th class="c" style="width:15mm">Unidade</th><th>Descrição</th><th class="r" style="width:24mm">Vlr Unitário</th><th class="r" style="width:24mm">Total</th></tr></thead>
     <tbody>
-    <?php foreach ($ppRows as $it): ?>
+    <?php foreach ($ppG['rows'] as $it): ?>
       <?php if ($it === null): ?><tr><td>&nbsp;</td><td></td><td></td><td></td><td></td><td></td></tr><?php continue; endif; ?>
       <tr><td><?= $ppH($it['code']) ?></td><td class="c"><?= $ppH(orc_proposta_qty($it['qty'])) ?></td><td class="c"><?= $ppH($it['unit']) ?></td><td class="desc"><?= $ppH($it['desc']) ?></td><td class="r"><?= $ppHideP ? '' : $ppH(orc_proposta_money($it['price'])) ?></td><td class="r"><?= $ppHideP ? '' : $ppH(orc_proposta_money($it['total'])) ?></td></tr>
     <?php endforeach; ?>
     </tbody>
   </table>
-  <?php if (!$ppHideP): ?><div class="pp-tot">
+  <?php if ($ppSep && !$ppHideP && empty($pp['blank_items'])): ?><div class="pp-sub"><span><?= $ppH($ppG['label']) ?></span><span><?= $ppH(orc_proposta_money($pp['subtotals'][$ppG['key']] ?? 0)) ?></span></div><?php endif; ?>
+  <?php endforeach; ?>
+  <?php if (!$ppHideP && $ppSep): ?>
+  <div class="pp-bar sep">Totais</div>
+  <div class="pp-tot pp-tot-sep">
+    <div><span>Total dos produtos:</span><span><?= $ppH(orc_proposta_money($pp['subtotals']['PRODUTO'] ?? 0)) ?></span></div>
+    <div><span>Total dos serviços:</span><span><?= $ppH(orc_proposta_money($pp['subtotals']['SERVICO'] ?? 0)) ?></span></div>
+    <div class="b"><span>Valor total bruto:</span><span><?= $ppH(orc_proposta_money($ppT['bruto'])) ?></span></div>
+    <div class="i"><span>Total de Descontos:</span><span><?= $ppT['desconto'] > 0 ? $ppH(orc_proposta_money($ppT['desconto'])) : '' ?></span></div>
+    <div class="i"><span>Total de Acréscimos:</span><span><?= $ppT['acrescimo'] > 0 ? $ppH(orc_proposta_money($ppT['acrescimo'])) : '' ?></span></div>
+    <?php if ($ppT['frete'] > 0): ?><div class="i"><span>Frete:</span><span><?= $ppH(orc_proposta_money($ppT['frete'])) ?></span></div><?php endif; ?>
+    <div class="b g"><span>Valor a pagar:</span><span><?= $ppH(orc_proposta_money($ppT['pagar'])) ?></span></div>
+  </div>
+  <?php elseif (!$ppHideP): ?><div class="pp-tot">
     <div class="b"><span>Valor total bruto:</span><span><?= $ppH(orc_proposta_money($ppT['bruto'])) ?></span></div>
     <div class="i"><span>Total de Descontos:</span><span><?= $ppT['desconto'] > 0 ? $ppH(orc_proposta_money($ppT['desconto'])) : '' ?></span></div>
     <div class="i"><span>Total de Acréscimos:</span><span><?= $ppT['acrescimo'] > 0 ? $ppH(orc_proposta_money($ppT['acrescimo'])) : '' ?></span></div>

@@ -117,6 +117,7 @@ if (!function_exists('orc_proposta_data')) {
         'desc' => $desc . ($note !== '' ? "\n" . $note : ''),
         'price' => (float)($it['unit_price'] ?? 0),
         'total' => (float)($it['total'] ?? 0),
+        'type' => strtoupper(trim((string)($it['item_type'] ?? ''))) === 'SERVICO' ? 'SERVICO' : 'PRODUTO',
       ];
       $itemDisc += (float)($it['discount_amount'] ?? 0);
       $itemAdd += (float)($it['addition_amount'] ?? 0);
@@ -155,7 +156,41 @@ if (!function_exists('orc_proposta_data')) {
       'hide_prices' => !empty($opts['hide_prices']),
       'blank_items' => !empty($opts['blank_items']),
       'doc_slug' => (string)($opts['doc_slug'] ?? 'orcamento'),
+      // Modelo "produtos e serviços separados" (O.S.): duas tabelas, cada uma com o seu total.
+      'separate' => !empty($opts['separate']),
+      'subtotals' => orc_proposta_subtotals($rows),
     ];
+  }
+}
+
+if (!function_exists('orc_proposta_subtotals')) {
+  /** Soma dos itens por tipo (PRODUTO/SERVICO), para o modelo com produtos e serviços separados. */
+  function orc_proposta_subtotals(array $rows): array {
+    $out = ['PRODUTO' => 0.0, 'SERVICO' => 0.0];
+    foreach ($rows as $r) {
+      $k = (string)($r['type'] ?? 'PRODUTO') === 'SERVICO' ? 'SERVICO' : 'PRODUTO';
+      $out[$k] += (float)($r['total'] ?? 0);
+    }
+    return ['PRODUTO' => round($out['PRODUTO'], 2), 'SERVICO' => round($out['SERVICO'], 2)];
+  }
+}
+
+if (!function_exists('orc_proposta_groups')) {
+  /**
+   * Grupos de itens que o modelo mostra: um só ("Produtos/Serviços") ou, no modelo
+   * separado, Produtos e Serviços (grupo vazio não aparece; sem itens = linhas em branco).
+   */
+  function orc_proposta_groups(array $d, int $blankRows = 6): array {
+    $blank = !empty($d['blank_items']);
+    if (empty($d['separate'])) {
+      return [['key' => 'TODOS', 'title' => 'Dados dos Produtos/Serviços', 'label' => '', 'rows' => $blank ? array_fill(0, $blankRows, null) : (array)$d['items']]];
+    }
+    $groups = [];
+    foreach (['PRODUTO' => ['Dados dos Produtos', 'Total dos produtos:'], 'SERVICO' => ['Dados dos Serviços', 'Total dos serviços:']] as $k => [$title, $label]) {
+      $rows = $blank ? array_fill(0, (int)ceil($blankRows / 2) + 1, null) : array_values(array_filter((array)$d['items'], static fn($r) => (string)($r['type'] ?? 'PRODUTO') === $k));
+      if ($rows) $groups[] = ['key' => $k, 'title' => $title, 'label' => $label, 'rows' => $rows];
+    }
+    return $groups;
   }
 }
 
@@ -307,44 +342,72 @@ if (!function_exists('orc_proposta_pdf_render')) {
       $y2 = $pdf->GetY() + 1.5; $pdf->Rect($m, $y, $W, $y2 - $y); $y = $y2;
     }
 
-    // Itens.
-    $y = $bar('Dados dos Produtos/Serviços', $y);
-    $cols = [['Código', 22, 'L'], ['Quantidade', 20, 'C'], ['Unidade', 15, 'C'], ['Descrição', 85, 'L'], ['Vlr Unitário', 24, 'R'], ['Total', 24, 'R']];
-    $pdf->SetXY($m, $y); $pdf->SetFont('Times', 'B', 8.5);
-    foreach ($cols as [$l, $w, $a]) $pdf->Cell($w, 4.6, $t($l), 'B', 0, $a);
-    $pdf->Ln(5.6);
-    $pdf->SetFont('Arial', '', 7.5);
+    // Itens (um grupo só, ou Produtos e Serviços separados).
+    $sep = !empty($d['separate']);
     $hideP = !empty($d['hide_prices']);
-    $pdfItems = !empty($d['blank_items']) ? array_fill(0, 6, ['code' => '', 'qty' => '', 'unit' => '', 'desc' => '', 'price' => '', 'total' => '']) : $d['items'];
-    foreach ($pdfItems as $it) {
-      $lines = max(1, count(explode("\n", (string)$it['desc'])) + (int)floor($pdf->GetStringWidth($t($it['desc'])) / 82));
-      $rh = max(6.0, $lines * 3.6 + 2);
-      if ($pdf->GetY() + $rh > $pdf->h - 15) { $pdf->AddPage(); }
-      $ry = $pdf->GetY();
-      $pdf->Rect($m, $ry, $W, $rh);
-      $pdf->SetXY($m + 1, $ry + 1); $pdf->Cell(21, 3.6, $t($it['code']), 0, 0, 'L');
-      $pdf->Cell(20, 3.6, $t($it['qty'] === '' ? '' : orc_proposta_qty($it['qty'])), 0, 0, 'C');
-      $pdf->Cell(15, 3.6, $t($it['unit']), 0, 0, 'C');
-      $dx = $pdf->GetX(); $pdf->MultiCell(85, 3.6, $t($it['desc']), 0, 'L');
-      $pdf->SetXY($dx + 85, $ry + 1); $pdf->Cell(24, 3.6, $t($hideP || $it['price'] === '' ? '' : orc_proposta_money($it['price'])), 0, 0, 'R');
-      $pdf->Cell(23, 3.6, $t($hideP || $it['total'] === '' ? '' : orc_proposta_money($it['total'])), 0, 0, 'R');
-      $pdf->SetY($ry + $rh);
+    $tt = $d['totals'];
+    $cols = [['Código', 22, 'L'], ['Quantidade', 20, 'C'], ['Unidade', 15, 'C'], ['Descrição', 85, 'L'], ['Vlr Unitário', 24, 'R'], ['Total', 24, 'R']];
+    $blankRow = ['code' => '', 'qty' => '', 'unit' => '', 'desc' => '', 'price' => '', 'total' => ''];
+    // Caixa de totais à direita (linhas [rótulo, valor, estilo]); devolve o Y abaixo dela.
+    $totBox = static function (array $rows, float $x, float $w) use ($pdf, $t): float {
+      $ty = $pdf->GetY() + 1; $th = count($rows) * 4.4 + 2;
+      if ($ty + $th > $pdf->h - 15) { $pdf->AddPage(); $ty = $pdf->GetY(); }
+      $pdf->Rect($x, $ty, $w, $th); $pdf->SetXY($x + 2, $ty + 1);
+      foreach ($rows as [$l, $v, $st]) {
+        $pdf->SetX($x + 2); $pdf->SetFont('Times', $st, 8.5); $pdf->Cell($w - 35, 4.4, $t($l), 0, 0);
+        $pdf->SetFont('Times', 'B', 8.5); $pdf->Cell(31, 4.4, $t($v), 0, 1, 'R');
+      }
+      $pdf->SetY($ty + $th);
+      return $ty + $th;
+    };
+    foreach (orc_proposta_groups($d) as $gi => $g) {
+      if ($gi > 0) { $y = $pdf->GetY() + 4; if ($y + 20 > $pdf->h - 15) { $pdf->AddPage(); $y = $pdf->GetY(); } }
+      $y = $bar($g['title'], $y);
+      $pdf->SetXY($m, $y); $pdf->SetFont('Times', 'B', 8.5);
+      foreach ($cols as [$l, $w, $a]) $pdf->Cell($w, 4.6, $t($l), 'B', 0, $a);
+      $pdf->Ln(5.6);
+      $pdf->SetFont('Arial', '', 7.5);
+      foreach ($g['rows'] as $it) {
+        if ($it === null) $it = $blankRow;
+        $lines = max(1, count(explode("\n", (string)$it['desc'])) + (int)floor($pdf->GetStringWidth($t($it['desc'])) / 82));
+        $rh = max(6.0, $lines * 3.6 + 2);
+        if ($pdf->GetY() + $rh > $pdf->h - 15) { $pdf->AddPage(); }
+        $ry = $pdf->GetY();
+        $pdf->SetFont('Arial', '', 7.5);
+        $pdf->Rect($m, $ry, $W, $rh);
+        $pdf->SetXY($m + 1, $ry + 1); $pdf->Cell(21, 3.6, $t($it['code']), 0, 0, 'L');
+        $pdf->Cell(20, 3.6, $t($it['qty'] === '' ? '' : orc_proposta_qty($it['qty'])), 0, 0, 'C');
+        $pdf->Cell(15, 3.6, $t($it['unit']), 0, 0, 'C');
+        $dx = $pdf->GetX(); $pdf->MultiCell(85, 3.6, $t($it['desc']), 0, 'L');
+        $pdf->SetXY($dx + 85, $ry + 1); $pdf->Cell(24, 3.6, $t($hideP || $it['price'] === '' ? '' : orc_proposta_money($it['price'])), 0, 0, 'R');
+        $pdf->Cell(23, 3.6, $t($hideP || $it['total'] === '' ? '' : orc_proposta_money($it['total'])), 0, 0, 'R');
+        $pdf->SetY($ry + $rh);
+      }
+      if ($sep && !$hideP && empty($d['blank_items'])) {
+        $totBox([[$g['label'], orc_proposta_money($d['subtotals'][$g['key']] ?? 0), 'B']], $m + $W - 80, 80);
+      }
     }
 
     // Totais (não aparecem na versão sem preço).
-    $tt = $d['totals'];
     if (!$hideP) {
-    $tRows = [['Valor total bruto:', orc_proposta_money($tt['bruto']), 'B'], ['Total de Descontos:', $tt['desconto'] > 0 ? orc_proposta_money($tt['desconto']) : '', 'I'], ['Total de Acréscimos:', $tt['acrescimo'] > 0 ? orc_proposta_money($tt['acrescimo']) : '', 'I']];
-    if ($tt['frete'] > 0) $tRows[] = ['Frete:', orc_proposta_money($tt['frete']), 'I'];
-    $tRows[] = ['Valor a pagar:', orc_proposta_money($tt['pagar']), 'B'];
-    $ty = $pdf->GetY() + 1; $th = count($tRows) * 4.4 + 2;
-    if ($ty + $th > $pdf->h - 15) { $pdf->AddPage(); $ty = $pdf->GetY(); }
-    $pdf->Rect($m, $ty, 80, $th); $pdf->SetXY($m + 2, $ty + 1);
-    foreach ($tRows as [$l, $v, $st]) {
-      $pdf->SetX($m + 2); $pdf->SetFont('Times', $st, 8.5); $pdf->Cell(45, 4.4, $t($l), 0, 0);
-      $pdf->SetFont('Times', 'B', 8.5); $pdf->Cell(28, 4.4, $t($v), 0, 1, 'R');
-    }
-    $y = $ty + $th + 6;
+      $tRows = [];
+      if ($sep) {
+        $tRows[] = ['Total dos produtos:', orc_proposta_money($d['subtotals']['PRODUTO'] ?? 0), ''];
+        $tRows[] = ['Total dos serviços:', orc_proposta_money($d['subtotals']['SERVICO'] ?? 0), ''];
+      }
+      $tRows[] = ['Valor total bruto:', orc_proposta_money($tt['bruto']), 'B'];
+      $tRows[] = ['Total de Descontos:', $tt['desconto'] > 0 ? orc_proposta_money($tt['desconto']) : '', 'I'];
+      $tRows[] = ['Total de Acréscimos:', $tt['acrescimo'] > 0 ? orc_proposta_money($tt['acrescimo']) : '', 'I'];
+      if ($tt['frete'] > 0) $tRows[] = ['Frete:', orc_proposta_money($tt['frete']), 'I'];
+      $tRows[] = ['Valor a pagar:', orc_proposta_money($tt['pagar']), 'B'];
+      if ($sep) {
+        $y = $pdf->GetY() + 4;
+        if ($y + 5 + count($tRows) * 4.4 + 3 > $pdf->h - 15) { $pdf->AddPage(); $y = $pdf->GetY(); }
+        $y = $bar('Totais', $y); $pdf->SetY($y - 1);
+        $y = $totBox($tRows, $m + $W - 80, 80) + 6;
+      } else {
+        $y = $totBox($tRows, $m, 80) + 6;
+      }
     } else {
       $y = $pdf->GetY() + 6;
     }
