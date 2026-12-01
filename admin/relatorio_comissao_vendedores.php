@@ -144,10 +144,12 @@ $pctCell=static function($pct,string $label,string $source=''):string{
   return rcv_h(rcv_pct($pct));
 };
 $qs=static function(array $over)use($from,$to,$sellerId,$origin,$itemType,$mode):string{return http_build_query(array_merge(['from'=>$from,'to'=>$to,'seller_id'=>$sellerId?:'','origem'=>$origin,'tipo'=>$itemType,'modo'=>$mode],$over));};
+$companyName='';try{$st=$pdo->prepare('SELECT name FROM companies WHERE id=? LIMIT 1');$st->execute([$cid]);$companyName=(string)($st->fetchColumn()?:'');}catch(Throwable $e){}
 $sellerLabel='';if($sellerId>0){foreach($people as $pp)if((int)$pp['id']===$sellerId)$sellerLabel=(string)$pp['name'];}
 
 $GLOBALS['ADMIN_LAYOUT_WIDE']=true;
 admin_topbar('Comissão de vendedores','relatorio_comissao_vendedores');
+$filtersLabel='Período '.rcv_date($from).' a '.rcv_date($to).($sellerLabel!==''?' · '.$sellerLabel:'').($origin==='VENDAS'?' · só vendas':($origin==='OS'?' · só O.S.':'')).($itemType==='SERVICO'?' · só serviços da O.S.':($itemType==='PRODUTO'?' · só produtos da O.S.':''));
 ?>
 <style>
 .rcv-filter{display:grid;grid-template-columns:155px 155px minmax(190px,1fr) 165px 160px 130px auto;gap:10px;align-items:end}.rcv-filter label{margin:0!important;display:flex;flex-direction:column;gap:5px}.rcv-filter input,.rcv-filter select{height:42px!important;min-height:0!important;margin:0!important;padding-top:0!important;padding-bottom:0!important;box-sizing:border-box}.rcv-actions{display:flex;gap:8px;align-items:flex-end}.rcv-actions .btn{display:inline-flex!important;align-items:center;justify-content:center;height:42px!important;min-height:0!important;margin:0!important;padding:0 16px!important;box-sizing:border-box;white-space:nowrap;width:auto!important}.rcv-cards{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;margin:10px 0}.rcv-card{border:1px solid #dbe4f0;background:#fff;border-radius:12px;padding:7px 12px}.rcv-card span{display:block;color:#64748b;font-size:11px;font-weight:850;text-transform:uppercase;letter-spacing:.02em}.rcv-card strong{display:block;color:#0b1f5b;font-size:17px;margin-top:1px;line-height:1.25}.rcv-head h1{font-size:22px}.rcv-head .rcv-intro{font-size:13px;line-height:1.4}.rcv-box{padding:12px 14px!important}
@@ -157,8 +159,37 @@ admin_topbar('Comissão de vendedores','relatorio_comissao_vendedores');
 .rcv-note{margin-top:10px;font-size:13px;color:#475569;line-height:1.45}.rcv-h2{margin:0 0 8px;color:var(--admin-primary);font-size:16px}.rcv-modes{display:inline-flex;border:1px solid #cbd5e1;border-radius:10px;overflow:hidden}.rcv-modes a{padding:7px 14px;font-weight:800;text-decoration:none;color:#334155;background:#fff}.rcv-modes a.on{background:var(--admin-primary,#1d4ed8);color:#fff}
 @media(max-width:1200px){.rcv-filter{grid-template-columns:1fr 1fr 1fr}.rcv-cards{grid-template-columns:1fr 1fr}}
 @media(max-width:700px){.rcv-filter,.rcv-cards{grid-template-columns:1fr}}
-@media print{.admin-topbar,.admin-side-menu,.rcv-filter,.rcv-noprint,header,nav{display:none!important}.mg-card,.rcv-card{box-shadow:none!important;border-color:#cbd5e1!important}.rcv-table{min-width:0;font-size:10.5px}.rcv-table th,.rcv-table td{padding:3px 5px}.rcv-card strong{font-size:16px}body{background:#fff!important}a{color:inherit;text-decoration:none}@page{size:A4 landscape;margin:10mm}}
+@media screen{.rcv-print-head,.rcv-print-totals{display:none}}
+@media print{
+html{zoom:1!important}html,body{height:auto!important;min-height:0!important;overflow:visible!important;background:#fff!important}
+body>*:not(.container),.container>*:not(.rcv-report),.rcv-noprint,.rcv-head,.rcv-cards{display:none!important}
+.container{margin:0!important;padding:0!important;max-width:none!important;width:auto!important}
+.rcv-report{font-family:Arial,Helvetica,sans-serif;color:#111;font-size:8pt}
+.rcv-report .mg-card{border:0!important;box-shadow:none!important;padding:0!important;margin:0 0 6px!important;border-radius:0!important;background:#fff!important}
+.rcv-report .table-wrap{overflow:visible!important}
+.rcv-print-head{display:grid;grid-template-columns:1fr auto 1fr;gap:8px;align-items:end;border-bottom:1.5px solid #111;padding:0 0 3px;margin-bottom:4px}
+.rcv-print-head b{font-size:11pt}.rcv-print-head .c{text-align:center;font-size:10pt;font-weight:900}.rcv-print-head .r{text-align:right;font-size:7.5pt}.rcv-print-head .l{font-size:7.5pt}
+.rcv-print-totals{display:flex;flex-wrap:wrap;gap:3px 14px;border:1px solid #999;padding:3px 6px;margin:0 0 6px;font-size:8pt}.rcv-print-totals b{font-weight:900}
+.rcv-h2{font-size:9pt!important;margin:6px 0 2px!important;color:#111!important}
+.rcv-table{min-width:0!important;width:100%;font-size:7.5pt;border-collapse:collapse}
+.rcv-table th,.rcv-table td{padding:1.5px 4px!important;border-bottom:.5px solid #bbb!important;line-height:1.2;font-size:7.5pt!important}
+.rcv-table th{background:#e5e7eb!important;color:#111;border-bottom:1px solid #666!important}
+.rcv-table thead{display:table-header-group}.rcv-table tr{break-inside:avoid;page-break-inside:avoid}
+.rcv-group td{background:#d9dee7!important;color:#111!important;font-size:8pt!important;border-top:1px solid #666!important}
+.rcv-detail .rcv-doc td{background:#f3f4f6!important;border-top:.5px solid #999!important}
+.rcv-sub td{background:#eef0f3!important}
+.rcv-item td{color:#222!important}
+.rcv-table div[style]{font-size:6.5pt!important}
+.rcv-tag{padding:0 3px;font-size:6.5pt;border:.5px solid #999;background:#fff!important;color:#111!important}
+.rcv-note{font-size:6.5pt;margin-top:4px;color:#333}
+a{color:inherit!important;text-decoration:none!important}
+*{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+@page{size:A4 landscape;margin:7mm}
+}
 </style>
+<div class="rcv-report">
+<div class="rcv-print-head"><div class="l"><b><?=rcv_h($companyName)?></b></div><div class="c">Comissão de vendedores — <?=$mode==='detalhado'?'detalhado':'resumido'?></div><div class="r"><?=rcv_h($filtersLabel)?><br>Emitido em <?=rcv_h(date('d/m/Y H:i'))?></div></div>
+<div class="rcv-print-totals"><span>Vendas: <b><?=(int)$totals['orders']?></b></span><span>O.S. faturadas: <b><?=(int)$totals['os']?></b></span><span>Valor lançado: <b><?=rcv_money($totals['value'])?></b></span><span>Base de cálculo: <b><?=rcv_money($totals['base'])?></b></span><span>Base sem %: <b><?=rcv_money($totals['base_nopct'])?></b></span><span>Comissão: <b><?=rcv_money($totals['commission'])?></b></span></div>
 <div class="mg-card rcv-head rcv-box">
   <div style="display:flex;justify-content:space-between;gap:12px;align-items:flex-start;flex-wrap:wrap"><div><h1 style="margin:0;color:var(--admin-primary)">Comissão de vendedores — <?=$mode==='detalhado'?'detalhado':'resumido'?></h1><p class="rcv-muted rcv-intro" style="margin:4px 0 0">Vendas: comissão gravada na própria venda. O.S.: comissão de cada item para o <b>Vendedor/Técnico do item</b>, com o % do produto/serviço (ou, em branco, o % do vendedor), na data do faturamento. Sem percentual, aparece a base de cálculo (valores lançados) com comissão zero.</p><p class="rcv-muted" style="margin:3px 0 0;font-size:13px">Período de <?=rcv_h(rcv_date($from))?> a <?=rcv_h(rcv_date($to))?><?=$sellerLabel!==''?' · '.rcv_h($sellerLabel):''?><?=$origin==='VENDAS'?' · só vendas':($origin==='OS'?' · só O.S.':'')?><?=$itemType==='SERVICO'?' · só serviços da O.S.':($itemType==='PRODUTO'?' · só produtos da O.S.':'')?></p></div>
   <div class="rcv-noprint" style="display:flex;gap:8px;align-items:center"><div class="rcv-modes"><a href="?<?=rcv_h($qs(['modo'=>'resumido']))?>" class="<?=$mode==='resumido'?'on':''?>">Resumido</a><a href="?<?=rcv_h($qs(['modo'=>'detalhado']))?>" class="<?=$mode==='detalhado'?'on':''?>">Detalhado</a></div><button type="button" class="btn" onclick="window.print()">🖨 Imprimir</button></div></div>
@@ -209,4 +240,5 @@ admin_topbar('Comissão de vendedores','relatorio_comissao_vendedores');
   <?php if(!$cols['items']): ?><br>Para gravar a comissão no faturamento (e o campo Comissão (%) aparecer no produto), aplique a atualização "Comissão por produto/serviço e por item da O.S. v1" no Atualizador do Banco.<?php elseif($liveCount>0): ?><br><?=(int)$liveCount?> item(ns) foram faturados antes desta atualização: a comissão deles é calculada com os percentuais atuais.<?php endif; ?>
 </div></div>
 <?php endif; ?>
+</div>
 <?php admin_footer(); ?>
