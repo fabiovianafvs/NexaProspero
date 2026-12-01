@@ -24,6 +24,26 @@ if ($waCrossContext && ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
   }
 }
 
+/**
+ * Motor novo: se o robô (Chatbot) está ligado na empresa mas o motor diz que não entrega as
+ * mensagens recebidas desta sessão (inbound_enabled=false), religa na hora. Acontece depois do
+ * "Corrigir conexão", que troca o identificador da sessão no motor.
+ */
+function whatsapp_admin_inbound_heal(PDO $pdo, int $companyId, $res) {
+  if (!is_array($res) || !array_key_exists('inbound_enabled', $res) || !empty($res['inbound_enabled'])) return $res;
+  try {
+    require_once __DIR__ . '/../config/whatsapp_chatbot.php';
+    if (!function_exists('whatsapp_bot_sync_engine') || !function_exists('whatsapp_bot_module_enabled')) return $res;
+    if (!whatsapp_bot_module_enabled($pdo, $companyId)) return $res;
+    $sync = whatsapp_bot_sync_engine($pdo, $companyId, true);
+    $res['inbound_resync'] = !empty($sync['ok']);
+    if (!empty($sync['ok'])) $res['inbound_enabled'] = true;
+  } catch (Throwable $e) {
+    $res['inbound_resync'] = false;
+  }
+  return $res;
+}
+
 function whatsapp_admin_friendly_error(string $error): string {
   if (stripos($error, 'browser is already running') !== false || stripos($error, 'userDataDir') !== false || stripos($error, 'Use a different') !== false) {
     return 'A sessão desta empresa ficou presa no navegador do WhatsApp. Clique em Corrigir conexão para desconectar esta sessão e gerar um novo QR Code. Se persistir, reinicie o serviço Node/PM2 do WhatsApp no servidor.';
@@ -85,12 +105,14 @@ try {
 
   if ($action === 'status') {
     $res = whatsapp_api_request($cfg, 'GET', '/status?company_id=' . rawurlencode($serviceCompanyId));
+    $res = whatsapp_admin_inbound_heal($pdo, $waCompanyId, $res);
     echo json_encode($res, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
     exit;
   }
 
   if ($action === 'qr') {
     $res = whatsapp_api_request($cfg, 'GET', '/qr?company_id=' . rawurlencode($serviceCompanyId));
+    $res = whatsapp_admin_inbound_heal($pdo, $waCompanyId, $res);
     echo json_encode($res, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
     exit;
   }
@@ -138,6 +160,7 @@ try {
       $qr = ['ok' => false, 'error' => whatsapp_admin_friendly_error($e->getMessage())];
     }
 
+    $qr = whatsapp_admin_inbound_heal($pdo, $waCompanyId, $qr);
     if (isset($qr['lastError']) && is_string($qr['lastError'])) {
       $qr['lastErrorFriendly'] = whatsapp_admin_friendly_error($qr['lastError']);
     }
