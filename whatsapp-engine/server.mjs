@@ -31,7 +31,7 @@ import { URL, fileURLToPath } from 'node:url';
 import QRCode from 'qrcode';
 import pino from 'pino';
 
-const SERVICE_VERSION = 'engine-1.8';
+const SERVICE_VERSION = 'engine-1.9';
 const HOST = process.env.HOST || '127.0.0.1';
 const PORT = Number(process.env.PORT || 3333);
 const DATA_DIR = process.env.DATA_DIR || '/var/lib/nexa-wa';
@@ -93,6 +93,7 @@ const BufferJSON = pick('BufferJSON');
 const initAuthCreds = pick('initAuthCreds');
 const makeCacheableSignalKeyStore = pick('makeCacheableSignalKeyStore');
 const fetchLatestBaileysVersion = pick('fetchLatestBaileysVersion');
+const fetchLatestWaWebVersion = pick('fetchLatestWaWebVersion');
 const proto = pick('proto');
 const downloadMediaMessage = pick('downloadMediaMessage');
 const BAILEYS_VERSION = (() => {
@@ -316,16 +317,33 @@ function setStatus(state, status, error = undefined) {
   for (const wake of state.waiters) wake();
 }
 
-async function currentWaVersion() {
-  if (typeof fetchLatestBaileysVersion !== 'function') return undefined;
-  if (waVersion && Date.now() - waVersionAt < 12 * 3600 * 1000) return waVersion;
-  try {
-    const res = await Promise.race([fetchLatestBaileysVersion(), sleep(8000).then(() => null)]);
-    if (res?.version) {
-      waVersion = res.version;
-      waVersionAt = Date.now();
+// Versão do WhatsApp Web anunciada na conexão. O WhatsApp recusa versões antigas (erro 405
+// "client_too_old"), então vale a versão ATUAL do próprio WhatsApp Web (web.whatsapp.com/sw.js,
+// fetchLatestWaWebVersion). A versão guardada no projeto da Baileys pode estar velha e fica só
+// como reserva. Recarrega a cada 2 h, ou na hora quando o WhatsApp responder 405.
+let waVersionSource = '';
+async function currentWaVersion(force = false) {
+  if (!force && waVersion && Date.now() - waVersionAt < 2 * 3600 * 1000) return waVersion;
+  const tries = [
+    ['whatsapp-web', fetchLatestWaWebVersion],
+    ['baileys', fetchLatestBaileysVersion],
+  ];
+  for (const [source, fn] of tries) {
+    if (typeof fn !== 'function') continue;
+    try {
+      const res = await Promise.race([fn(), sleep(10000).then(() => null)]);
+      if (Array.isArray(res?.version) && res.version.length === 3 && (source !== 'whatsapp-web' || res.isLatest !== false)) {
+        const novo = res.version.join('.');
+        if (novo !== (waVersion || []).join('.')) log(`Versão do WhatsApp Web: ${novo} (fonte: ${source}).`);
+        waVersion = res.version;
+        waVersionAt = Date.now();
+        waVersionSource = source;
+        return waVersion;
+      }
+    } catch (error) {
+      warn(`Não foi possível obter a versão do WhatsApp Web (${source}):`, error?.message || error);
     }
-  } catch (_) {}
+  }
   return waVersion || undefined;
 }
 
@@ -425,6 +443,7 @@ async function startSession(sid) {
       state.retries = 0;
       state.registered = true;
       state.phone = digits(String(sock.user?.id || '').split(':')[0].split('@')[0]);
+      state.versionRetries = 0;
       setStatus(state, 'connected', '');
       log(`[empresa ${sid}] Conectada${state.phone ? ` (${state.phone})` : ''}.`);
       return;
@@ -438,6 +457,21 @@ async function startSession(sid) {
     state.qr = '';
     if (shuttingDown) return;
 
+    if (code === 405) {
+      // WhatsApp recusou a versão anunciada (client_too_old): busca a versão atual e tenta de novo.
+      waVersionAt = 0;
+      await currentWaVersion(true).catch(() => {});
+      state.versionRetries = (state.versionRetries || 0) + 1;
+      if (state.versionRetries <= 3) {
+        setStatus(state, 'connecting', 'Atualizando a versão do WhatsApp Web...');
+        setTimeout(() => startSession(sid).catch(() => {}), 3000 * state.versionRetries).unref?.();
+        return;
+      }
+      state.versionRetries = 0;
+      setStatus(state, 'disconnected', 'O WhatsApp recusou a versão do motor (405). Tente de novo em alguns minutos.');
+      warn(`[empresa ${sid}] WhatsApp recusou a versão ${(waVersion || []).join('.')} (405).`);
+      return;
+    }
     if (code === CODE.loggedOut) {
       // Desconectado pelo celular (aparelho removido): apaga a sessão.
       state.registered = false;
@@ -940,6 +974,8 @@ const routes = {
       service_version: SERVICE_VERSION,
       engine: 'baileys',
       baileys_version: BAILEYS_VERSION,
+      wa_web_version: (waVersion || []).join('.'),
+      wa_web_version_source: waVersionSource,
       document_send: true,
       background_polling: false,
       sessions_total: list.length,
