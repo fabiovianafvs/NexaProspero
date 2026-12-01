@@ -174,7 +174,10 @@ if (!function_exists('nexa_pdf_screen_base')) {
       'title' => $title,
       'right1' => 'Período: ' . date('d/m/Y', strtotime((string)$data['ini'])) . ' - ' . date('d/m/Y', strtotime((string)$data['fim'])),
       'right2' => trim($city . ($uf !== '' ? ' / ' . $uf : '')),
-      'filter' => 'Tipo: ' . $type . '    Série: ' . ($series !== '' ? $series : 'Todas') . '    Situação: ' . $situation . '    Documentos: ' . $docCount,
+      'filter' => 'Tipo: ' . $type . '    Série: ' . ($series !== '' ? $series : 'Todas') . '    Situação: ' . $situation
+        . ((string)($data['destino'] ?? '') !== '' && function_exists('fiscal_doc_report_destino_options') ? '    Destino: ' . mb_strtoupper((string)(fiscal_doc_report_destino_options()[(string)$data['destino']] ?? ''), 'UTF-8') : '')
+        . ((string)($data['uf'] ?? '') !== '' ? '    UF: ' . (string)$data['uf'] : '')
+        . '    Documentos: ' . $docCount,
     ];
     $pdf->setTitle(NexaFiscalPdf::enc($title));
     $pdf->setAuthor(NexaFiscalPdf::enc((string)($id['name'] ?? 'Nexa Próspero')));
@@ -305,7 +308,8 @@ if (!function_exists('fiscal_pdf_documents')) {
   /** Relação de Documentos Fiscais (Saídas) — igual à tela: autorizadas e canceladas, com os dois totais. */
   function fiscal_pdf_documents(array $data): string {
     $docs = (array)($data['documents'] ?? []);
-    $pdf = nexa_pdf_screen_base($data, 'Relação de Documentos Fiscais (Saídas)', 'AUTORIZADAS E CANCELADAS', count($docs));
+    $sf = (string)($data['status_filter'] ?? '');
+    $pdf = nexa_pdf_screen_base($data, 'Relação de Documentos Fiscais (Saídas)', $sf !== '' ? $sf : 'AUTORIZADAS E CANCELADAS', count($docs));
     $cols = fiscal_pdf_screen_doc_columns();
     $head = static function() use ($pdf, $cols): void { nexa_pdf_grid_header($pdf, $cols); };
     $head();
@@ -325,7 +329,8 @@ if (!function_exists('fiscal_pdf_documents')) {
 if (!function_exists('fiscal_pdf_nfse')) {
   /** Relação de NFS-e do período (A4 deitado): tomador, cidade, situação, serviços, ISS e total. */
   function fiscal_pdf_nfse(array $data): string {
-    $pdf = nexa_pdf_screen_base($data, 'Relação de NFS-e (Serviços)', 'AUTORIZADAS E CANCELADAS', count((array)($data['documents'] ?? [])));
+    $sf = (string)($data['status_filter'] ?? '');
+    $pdf = nexa_pdf_screen_base($data, 'Relação de NFS-e (Serviços)', $sf !== '' ? $sf : 'AUTORIZADAS E CANCELADAS', count((array)($data['documents'] ?? [])));
     $columns = [
       ['label'=>'Data','w'=>18,'chars'=>10,'align'=>'C'],
       ['label'=>'Nº NFS-e','w'=>20,'chars'=>15,'align'=>'R'],

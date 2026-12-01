@@ -72,15 +72,55 @@ if (!function_exists('fiscal_doc_report_identity')) {
   }
 }
 
+if (!function_exists('fiscal_doc_report_city_norm')) {
+  function fiscal_doc_report_city_norm(string $v): string {
+    $v = trim($v);
+    if ($v === '') return '';
+    $t = function_exists('iconv') ? @iconv('UTF-8', 'ASCII//TRANSLIT//IGNORE', $v) : false;
+    if (is_string($t) && $t !== '') $v = $t;
+    return trim((string)preg_replace('/[^A-Z0-9]+/', ' ', strtoupper($v)));
+  }
+}
+
+if (!function_exists('fiscal_doc_report_destino')) {
+  /**
+   * Mesma regra do filtro Destino da tela (frd_destino): SEM (sem endereço = no município),
+   * MUNICIPIO, FORA_MUNICIPIO ou FORA_ESTADO; IBGE quando os dois têm, senão o nome da cidade.
+   */
+  function fiscal_doc_report_destino(array $doc, string $empUf, string $empIbge, string $empCity): string {
+    $uf = strtoupper(trim((string)($doc['recipient_uf'] ?? '')));
+    $ibge = preg_replace('/\D+/', '', (string)($doc['recipient_city_ibge'] ?? '')) ?? '';
+    $city = fiscal_doc_report_city_norm((string)($doc['recipient_city'] ?? ''));
+    if ($uf === '' && $ibge === '' && $city === '') return 'SEM';
+    if ($uf !== '' && $empUf !== '' && $uf !== strtoupper($empUf)) return 'FORA_ESTADO';
+    if ($ibge !== '' && $empIbge !== '') return $ibge === $empIbge ? 'MUNICIPIO' : 'FORA_MUNICIPIO';
+    if ($city !== '' && $empCity !== '') return $city === fiscal_doc_report_city_norm($empCity) ? 'MUNICIPIO' : 'FORA_MUNICIPIO';
+    return 'SEM';
+  }
+}
+
+if (!function_exists('fiscal_doc_report_destino_options')) {
+  function fiscal_doc_report_destino_options(): array {
+    return ['' => 'Todos os destinos', 'municipio' => 'Dentro do município', 'fora_municipio' => 'Fora do município', 'fora_estado' => 'Fora do estado'];
+  }
+}
+
 if (!function_exists('fiscal_doc_report_build')) {
   /**
    * Reproduz os cálculos da tela Relatórios fiscais > Documentos fiscais.
    * Retorna os três conjuntos usados nos PDFs do fechamento contábil.
    */
-  function fiscal_doc_report_build(PDO $pdo, int $companyId, string $ini, string $fim, string $model = '', string $series = ''): array {
+  function fiscal_doc_report_build(PDO $pdo, int $companyId, string $ini, string $fim, string $model = '', string $series = '', array $opts = []): array {
     fiscal_nfce_ensure_schema($pdo);
     if (!in_array($model, ['', '55', '65'], true)) $model = '';
     $series = trim($series);
+    // Filtros opcionais da tela (Central do Contador): situação, destino e UF do destinatário.
+    $statusFilter = strtoupper(trim((string)($opts['status'] ?? '')));
+    if (!in_array($statusFilter, ['', 'AUTORIZADA', 'CANCELADA'], true)) $statusFilter = '';
+    $destFilter = (string)($opts['destino'] ?? '');
+    if (!isset(fiscal_doc_report_destino_options()[$destFilter])) $destFilter = '';
+    $ufFilter = strtoupper(trim((string)($opts['uf'] ?? '')));
+    if (!preg_match('/^[A-Z]{2}$/', $ufFilter)) $ufFilter = '';
 
     $where = [
       'fd.company_id=?',
@@ -93,12 +133,13 @@ if (!function_exists('fiscal_doc_report_build')) {
     $params = [$companyId, $ini . ' 00:00:00', date('Y-m-d 00:00:00', strtotime($fim . ' +1 day'))];
     if ($model !== '') { $where[] = 'fd.model=?'; $params[] = $model; }
     if ($series !== '') { $where[] = "COALESCE(fd.series,'')=?"; $params[] = $series; }
+    if ($statusFilter !== '') { $where[] = "UPPER(COALESCE(fd.status,''))=?"; $params[] = $statusFilter; }
 
     // Seleciona somente os campos usados nos relatórios. fiscal_documents.xml_raw é LONGTEXT
     // e não deve ser carregado para montar PDFs contábeis.
     // Mesmos dados da tela Relatórios fiscais > Documentos fiscais (cliente, cidade/UF e mensagem da situação).
     $sql = "SELECT fd.id,fd.issue_datetime,fd.created_at,fd.model,fd.series,fd.number,fd.status,fd.sefaz_status_message,fd.total_document,
-      dp.name AS recipient_name, dp.document AS recipient_document, dp.city AS recipient_city, dp.state AS recipient_uf
+      dp.name AS recipient_name, dp.document AS recipient_document, dp.city AS recipient_city, dp.city_ibge AS recipient_city_ibge, dp.state AS recipient_uf
       FROM fiscal_documents fd
       LEFT JOIN fiscal_document_participants dp ON dp.company_id=fd.company_id AND dp.id=(SELECT fp.id FROM fiscal_document_participants fp WHERE fp.company_id=fd.company_id AND fp.fiscal_document_id=fd.id AND UPPER(fp.role)='DESTINATARIO' ORDER BY fp.id DESC LIMIT 1)
       WHERE " . implode(' AND ', $where) . " ORDER BY COALESCE(fd.issue_datetime,fd.created_at),fd.model,CAST(fd.series AS UNSIGNED),fd.number,fd.id";
@@ -123,6 +164,21 @@ if (!function_exists('fiscal_doc_report_build')) {
       } catch (Throwable $e) {}
     }
     unset($doc);
+
+    if ($destFilter !== '' || $ufFilter !== '') {
+      $cfg = function_exists('fiscal_company_config') ? fiscal_company_config($pdo, $companyId) : [];
+      $empUf = strtoupper(trim((string)($cfg['uf'] ?? '')));
+      $empCity = trim((string)($cfg['company_city'] ?? $cfg['city'] ?? ''));
+      $empIbge = preg_replace('/\D+/', '', (string)($cfg['city_ibge'] ?? '')) ?? '';
+      $docs = array_values(array_filter($docs, static function (array $d) use ($destFilter, $ufFilter, $empUf, $empIbge, $empCity): bool {
+        if ($ufFilter !== '' && strtoupper(trim((string)($d['recipient_uf'] ?? ''))) !== $ufFilter) return false;
+        $dest = fiscal_doc_report_destino($d, $empUf, $empIbge, $empCity);
+        if ($destFilter === 'municipio') return in_array($dest, ['MUNICIPIO', 'SEM'], true);
+        if ($destFilter === 'fora_municipio') return in_array($dest, ['FORA_MUNICIPIO', 'FORA_ESTADO'], true);
+        if ($destFilter === 'fora_estado') return $dest === 'FORA_ESTADO';
+        return true;
+      }));
+    }
 
     $docIds = array_values(array_filter(array_map(static function(array $d): int { return (int)($d['id'] ?? 0); }, $docs)));
     $itemsByDoc = [];
@@ -254,6 +310,9 @@ if (!function_exists('fiscal_doc_report_build')) {
       'fim' => $fim,
       'model' => $model,
       'series' => $series,
+      'status_filter' => $statusFilter,
+      'destino' => $destFilter,
+      'uf' => $ufFilter,
       'documents' => $docs,
       'doc_cfop' => $docCfopSimple,
       'day_rows' => $dayRows,
@@ -275,9 +334,15 @@ if (!function_exists('fiscal_nfse_report_build')) {
    * NFS-e (modelo NFSE em fiscal_documents) autorizadas e canceladas no período, com o tomador,
    * o número da NFS-e e o ISS. Usado no fechamento contábil (PDF "Relação de NFS-e").
    */
-  function fiscal_nfse_report_build(PDO $pdo, int $companyId, string $ini, string $fim, string $series = ''): array {
+  function fiscal_nfse_report_build(PDO $pdo, int $companyId, string $ini, string $fim, string $series = '', array $opts = []): array {
     fiscal_nfce_ensure_schema($pdo);
     $series = trim($series);
+    $statusFilter = strtoupper(trim((string)($opts['status'] ?? '')));
+    if (!in_array($statusFilter, ['', 'AUTORIZADA', 'CANCELADA'], true)) $statusFilter = '';
+    $destFilter = (string)($opts['destino'] ?? '');
+    if (!isset(fiscal_doc_report_destino_options()[$destFilter])) $destFilter = '';
+    $ufFilter = strtoupper(trim((string)($opts['uf'] ?? '')));
+    if (!preg_match('/^[A-Z]{2}$/', $ufFilter)) $ufFilter = '';
     $hasDetails = function_exists('fiscal_table_exists') ? fiscal_table_exists($pdo, 'fiscal_nfse_details') : true;
     $where = [
       'fd.company_id=?',
@@ -289,8 +354,9 @@ if (!function_exists('fiscal_nfse_report_build')) {
     ];
     $params = [$companyId, $ini . ' 00:00:00', date('Y-m-d 00:00:00', strtotime($fim . ' +1 day'))];
     if ($series !== '') { $where[] = "COALESCE(fd.series,'')=?"; $params[] = $series; }
+    if ($statusFilter !== '') { $where[] = "UPPER(COALESCE(fd.status,''))=?"; $params[] = $statusFilter; }
     $sql = "SELECT fd.id,fd.issue_datetime,fd.created_at,fd.model,fd.series,fd.number,fd.status,fd.total_products,fd.total_discount,fd.total_iss,fd.total_document,
-      tp.name AS recipient_name, tp.document AS recipient_document, tp.city AS recipient_city, tp.state AS recipient_uf"
+      tp.name AS recipient_name, tp.document AS recipient_document, tp.city AS recipient_city, tp.city_ibge AS recipient_city_ibge, tp.state AS recipient_uf"
       . ($hasDetails ? ", nd.nfse_number, nd.iss_amount, nd.iss_withheld" : ", NULL AS nfse_number, NULL AS iss_amount, 0 AS iss_withheld") . "
       FROM fiscal_documents fd
       LEFT JOIN fiscal_document_participants tp ON tp.company_id=fd.company_id AND tp.id=(SELECT fp.id FROM fiscal_document_participants fp WHERE fp.company_id=fd.company_id AND fp.fiscal_document_id=fd.id AND UPPER(fp.role) IN ('TOMADOR','DESTINATARIO') ORDER BY fp.id DESC LIMIT 1)"
@@ -299,6 +365,20 @@ if (!function_exists('fiscal_nfse_report_build')) {
     $st = $pdo->prepare($sql);
     $st->execute($params);
     $docs = $st->fetchAll(PDO::FETCH_ASSOC) ?: [];
+    if ($destFilter !== '' || $ufFilter !== '') {
+      $cfg = function_exists('fiscal_company_config') ? fiscal_company_config($pdo, $companyId) : [];
+      $empUf = strtoupper(trim((string)($cfg['uf'] ?? '')));
+      $empCity = trim((string)($cfg['company_city'] ?? $cfg['city'] ?? ''));
+      $empIbge = preg_replace('/\D+/', '', (string)($cfg['city_ibge'] ?? '')) ?? '';
+      $docs = array_values(array_filter($docs, static function (array $d) use ($destFilter, $ufFilter, $empUf, $empIbge, $empCity): bool {
+        if ($ufFilter !== '' && strtoupper(trim((string)($d['recipient_uf'] ?? ''))) !== $ufFilter) return false;
+        $dest = fiscal_doc_report_destino($d, $empUf, $empIbge, $empCity);
+        if ($destFilter === 'municipio') return in_array($dest, ['MUNICIPIO', 'SEM'], true);
+        if ($destFilter === 'fora_municipio') return in_array($dest, ['FORA_MUNICIPIO', 'FORA_ESTADO'], true);
+        if ($destFilter === 'fora_estado') return $dest === 'FORA_ESTADO';
+        return true;
+      }));
+    }
     $totals = ['count' => count($docs), 'authorized' => 0, 'services' => 0.0, 'iss' => 0.0, 'iss_withheld' => 0.0, 'total' => 0.0, 'cancelled' => 0, 'cancelled_total' => 0.0];
     foreach ($docs as &$d) {
       $iss = $d['iss_amount'] !== null && $d['iss_amount'] !== '' ? (float)$d['iss_amount'] : (float)($d['total_iss'] ?? 0);
@@ -321,6 +401,9 @@ if (!function_exists('fiscal_nfse_report_build')) {
       'fim' => $fim,
       'model' => 'NFSE',
       'series' => $series,
+      'status_filter' => $statusFilter,
+      'destino' => $destFilter,
+      'uf' => $ufFilter,
       'documents' => $docs,
       'totals' => $totals,
     ];
