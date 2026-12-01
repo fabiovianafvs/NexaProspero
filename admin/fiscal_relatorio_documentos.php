@@ -12,6 +12,33 @@ function frd_date(string $value, string $fallback): string {
   if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $value)) return $value;
   return $fallback;
 }
+function frd_city_norm(string $v): string {
+  $v = trim($v);
+  if ($v === '') return '';
+  $t = function_exists('iconv') ? @iconv('UTF-8', 'ASCII//TRANSLIT//IGNORE', $v) : false;
+  if (is_string($t) && $t !== '') $v = $t;
+  return trim((string)preg_replace('/[^A-Z0-9]+/', ' ', strtoupper($v)));
+}
+/**
+ * Onde fica o destinatário em relação à empresa: SEM (sem endereço — ex.: NFC-e ao consumidor,
+ * conta como venda no município), MUNICIPIO, FORA_MUNICIPIO (mesmo estado) ou FORA_ESTADO.
+ * Compara pelo código IBGE quando os dois têm; senão pelo nome da cidade.
+ */
+function frd_destino(array $doc, string $empUf, string $empIbge, string $empCity): string {
+  $uf = strtoupper(trim((string)($doc['recipient_uf'] ?? '')));
+  $ibge = preg_replace('/\D+/', '', (string)($doc['recipient_city_ibge'] ?? '')) ?? '';
+  $city = frd_city_norm((string)($doc['recipient_city'] ?? ''));
+  if ($uf === '' && $ibge === '' && $city === '') return 'SEM';
+  if ($uf !== '' && $empUf !== '' && $uf !== strtoupper($empUf)) return 'FORA_ESTADO';
+  if ($ibge !== '' && $empIbge !== '') return $ibge === $empIbge ? 'MUNICIPIO' : 'FORA_MUNICIPIO';
+  if ($city !== '' && $empCity !== '') return $city === frd_city_norm($empCity) ? 'MUNICIPIO' : 'FORA_MUNICIPIO';
+  return 'SEM';
+}
+function frd_city_label(array $doc): string {
+  $city = trim((string)($doc['recipient_city'] ?? ''));
+  $uf = strtoupper(trim((string)($doc['recipient_uf'] ?? '')));
+  return trim($city . ($uf !== '' ? ($city !== '' ? '/' : '') . $uf : ''));
+}
 function frd_money($value): string { return number_format((float)$value, 2, ',', '.'); }
 function frd_qty($value): string { return rtrim(rtrim(number_format((float)$value, 4, ',', '.'), '0'), ','); }
 function frd_doc_label(string $model): string { return $model === '55' ? 'NF-e' : ($model === '65' ? 'NFC-e' : 'Documento'); }
@@ -73,6 +100,11 @@ $series = trim((string)($_GET['serie'] ?? ''));
 $statusFilter = strtoupper(trim((string)($_GET['situacao'] ?? '')));
 if (!in_array($statusFilter, ['', 'AUTORIZADA', 'CANCELADA'], true)) $statusFilter = '';
 if ($report !== 'documentos') $statusFilter = 'AUTORIZADA';
+$destFilter = (string)($_GET['destino'] ?? '');
+$destOptions = ['' => 'Todos os destinos', 'municipio' => 'Dentro do município', 'fora_municipio' => 'Fora do município', 'fora_estado' => 'Fora do estado'];
+if (!isset($destOptions[$destFilter])) $destFilter = '';
+$ufFilter = strtoupper(trim((string)($_GET['uf'] ?? '')));
+if (!preg_match('/^[A-Z]{2}$/', $ufFilter)) $ufFilter = '';
 
 $seriesRows = [];
 try {
@@ -95,13 +127,51 @@ if ($series !== '') { $where[] = 'COALESCE(fd.series,\'\')=?'; $params[] = $seri
 $docs = [];
 $loadError = '';
 try {
-  $sql = "SELECT fd.*,
-    (SELECT fp.name FROM fiscal_document_participants fp WHERE fp.company_id=fd.company_id AND fp.fiscal_document_id=fd.id AND UPPER(fp.role)='DESTINATARIO' ORDER BY fp.id DESC LIMIT 1) AS recipient_name,
-    (SELECT fp.document FROM fiscal_document_participants fp WHERE fp.company_id=fd.company_id AND fp.fiscal_document_id=fd.id AND UPPER(fp.role)='DESTINATARIO' ORDER BY fp.id DESC LIMIT 1) AS recipient_document
-    FROM fiscal_documents fd WHERE " . implode(' AND ', $where) . " ORDER BY COALESCE(fd.issue_datetime,fd.created_at), fd.model, CAST(fd.series AS UNSIGNED), fd.number, fd.id";
+  $sql = "SELECT fd.*, dp.name AS recipient_name, dp.document AS recipient_document,
+    dp.city AS recipient_city, dp.city_ibge AS recipient_city_ibge, dp.state AS recipient_uf
+    FROM fiscal_documents fd
+    LEFT JOIN fiscal_document_participants dp ON dp.company_id=fd.company_id AND dp.id=(SELECT fp.id FROM fiscal_document_participants fp WHERE fp.company_id=fd.company_id AND fp.fiscal_document_id=fd.id AND UPPER(fp.role)='DESTINATARIO' ORDER BY fp.id DESC LIMIT 1)
+    WHERE " . implode(' AND ', $where) . " ORDER BY COALESCE(fd.issue_datetime,fd.created_at), fd.model, CAST(fd.series AS UNSIGNED), fd.number, fd.id";
   $st = $pdo->prepare($sql); $st->execute($params);
   $docs = $st->fetchAll(PDO::FETCH_ASSOC) ?: [];
 } catch (Throwable $e) { $loadError = $e->getMessage(); }
+
+// Destino (município/estado do destinatário) — filtrado aqui para valer em todos os relatórios e totais.
+$cfg = function_exists('fiscal_company_config') ? fiscal_company_config($pdo, $cid) : [];
+$uf = strtoupper(trim((string)($cfg['uf'] ?? '')));
+$city = trim((string)($cfg['company_city'] ?? $cfg['city'] ?? $cfg['municipio'] ?? ''));
+$empIbge = preg_replace('/\D+/', '', (string)($cfg['city_ibge'] ?? '')) ?? '';
+if ($city === '' && $empIbge !== '') {
+  try { $city = (string)(finance_query_one($pdo, 'SELECT name FROM fiscal_cities WHERE ibge_code=? LIMIT 1', [$empIbge])['name'] ?? ''); } catch (Throwable $e) {}
+}
+foreach ($docs as $k => $doc) {
+  // Sem cidade gravada no destinatário: lê do XML da nota (<enderDest>).
+  if (trim((string)($doc['recipient_city'] ?? '')) === '' && trim((string)($doc['recipient_uf'] ?? '')) === '') {
+    $xmlRaw = (string)($doc['xml_raw'] ?? '');
+    if ($xmlRaw !== '' && preg_match('#<enderDest>(.*?)</enderDest>#s', $xmlRaw, $mm)) {
+      foreach (['recipient_city' => 'xMun', 'recipient_city_ibge' => 'cMun', 'recipient_uf' => 'UF'] as $field => $tag) {
+        if (preg_match('#<' . $tag . '>([^<]*)</' . $tag . '>#', $mm[1], $tv)) $docs[$k][$field] = html_entity_decode(trim($tv[1]), ENT_QUOTES | ENT_XML1, 'UTF-8');
+      }
+    }
+  }
+  unset($docs[$k]['xml_raw']);
+  $docs[$k]['destino'] = frd_destino($docs[$k], $uf, $empIbge, $city);
+}
+if ($destFilter !== '' || $ufFilter !== '') {
+  $docs = array_values(array_filter($docs, static function (array $d) use ($destFilter, $ufFilter): bool {
+    if ($ufFilter !== '' && strtoupper(trim((string)($d['recipient_uf'] ?? ''))) !== $ufFilter) return false;
+    if ($destFilter === 'municipio') return in_array($d['destino'], ['MUNICIPIO', 'SEM'], true);
+    if ($destFilter === 'fora_municipio') return in_array($d['destino'], ['FORA_MUNICIPIO', 'FORA_ESTADO'], true);
+    if ($destFilter === 'fora_estado') return $d['destino'] === 'FORA_ESTADO';
+    return true;
+  }));
+}
+$ufRows = [];
+try {
+  $stUf = $pdo->prepare("SELECT DISTINCT UPPER(state) uf FROM fiscal_document_participants WHERE company_id=? AND UPPER(role)='DESTINATARIO' AND COALESCE(state,'')<>'' ORDER BY 1");
+  $stUf->execute([$cid]);
+  $ufRows = array_values(array_filter(array_map(static fn($r) => (string)$r['uf'], $stUf->fetchAll(PDO::FETCH_ASSOC) ?: []), static fn($v) => preg_match('/^[A-Z]{2}$/', $v)));
+} catch (Throwable $e) {}
 
 $docIds = array_values(array_filter(array_map(static fn($d)=>(int)($d['id'] ?? 0), $docs)));
 $itemsByDoc = [];
@@ -235,15 +305,12 @@ foreach ($docs as $doc) {
 }
 ksort($cfopGeneral, SORT_NATURAL);
 
-$cfg = function_exists('fiscal_company_config') ? fiscal_company_config($pdo, $cid) : [];
 $companyName = function_exists('fiscal_nfce_company_display_name') ? fiscal_nfce_company_display_name($pdo, $cid, $cfg) : '';
 if ($companyName === '') {
   try { $companyName = (string)(finance_query_one($pdo, 'SELECT name FROM companies WHERE id=? LIMIT 1', [$cid])['name'] ?? 'Empresa'); } catch (Throwable $e) { $companyName = 'Empresa'; }
 }
 $cnpj = fiscal_digits((string)($cfg['company_cnpj'] ?? $cfg['cnpj'] ?? ''));
 $ie = (string)($cfg['state_registration'] ?? $cfg['ie'] ?? '');
-$city = (string)($cfg['city'] ?? $cfg['municipio'] ?? '');
-$uf = (string)($cfg['uf'] ?? '');
 $periodLabel = date('d/m/Y', strtotime($ini)) . ' - ' . date('d/m/Y', strtotime($fim));
 $typeLabel = $model === '55' ? 'NF-e' : ($model === '65' ? 'NFC-e' : 'NF-e e NFC-e');
 
@@ -281,6 +348,12 @@ if ($loadError !== '') echo '<div class="msg err">' . fiscal_h($loadError) . '</
       <option value="AUTORIZADA" <?= $statusFilter==='AUTORIZADA'?'selected':'' ?>>Somente autorizadas</option>
       <option value="CANCELADA" <?= $statusFilter==='CANCELADA'?'selected':'' ?>>Somente canceladas</option>
     </select></div>
+    <div><label>Destino</label><select name="destino">
+      <?php foreach ($destOptions as $dv => $dl): ?><option value="<?= fiscal_h($dv) ?>" <?= $destFilter===$dv?'selected':'' ?>><?= fiscal_h($dl) ?></option><?php endforeach; ?>
+    </select></div>
+    <div><label>UF do destinatário</label><select name="uf"><option value="">Todas</option>
+      <?php foreach ($ufRows as $uv): ?><option value="<?= fiscal_h($uv) ?>" <?= $ufFilter===$uv?'selected':'' ?>><?= fiscal_h($uv) ?></option><?php endforeach; ?>
+    </select></div>
     <div class="fiscal-filter-actions"><button class="btn btn-primary" type="submit">Emitir relatório</button><a class="btn" href="fiscal_relatorio_documentos.php">Hoje</a></div>
   </div>
 </form>
@@ -295,32 +368,33 @@ if ($loadError !== '') echo '<div class="msg err">' . fiscal_h($loadError) . '</
     </div>
     <div><strong>Período: <?= fiscal_h($periodLabel) ?></strong><span><?= fiscal_h(trim($city . ($uf !== '' ? ' / ' . $uf : ''))) ?></span></div>
   </header>
-  <div class="frd-filter-summary">Tipo: <strong><?= fiscal_h($typeLabel) ?></strong> &nbsp; Série: <strong><?= fiscal_h($series !== '' ? $series : 'Todas') ?></strong> &nbsp; Situação: <strong><?= fiscal_h($statusFilter !== '' ? $statusFilter : 'AUTORIZADAS E CANCELADAS') ?></strong> &nbsp; Documentos: <strong><?= count($docs) ?></strong></div>
+  <div class="frd-filter-summary">Tipo: <strong><?= fiscal_h($typeLabel) ?></strong> &nbsp; Série: <strong><?= fiscal_h($series !== '' ? $series : 'Todas') ?></strong> &nbsp; Situação: <strong><?= fiscal_h($statusFilter !== '' ? $statusFilter : 'AUTORIZADAS E CANCELADAS') ?></strong> &nbsp; <?php if ($destFilter !== ''): ?>Destino: <strong><?= fiscal_h(mb_strtoupper($destOptions[$destFilter], 'UTF-8')) ?></strong> &nbsp; <?php endif; ?><?php if ($ufFilter !== ''): ?>UF: <strong><?= fiscal_h($ufFilter) ?></strong> &nbsp; <?php endif; ?>Documentos: <strong><?= count($docs) ?></strong></div>
 
   <?php if ($report === 'documentos'): ?>
-    <table class="frd-table"><thead><tr><th>Data</th><th>Tipo</th><th>Nº<span class="frd-hp"> documento</span></th><th>Modelo</th><th>Série</th><th>Cliente</th><th>Situação</th><th class="num">Total NF</th></tr></thead><tbody>
-      <?php if (!$docs): ?><tr><td colspan="8" class="empty">Nenhum documento fiscal encontrado.</td></tr><?php endif; ?>
+    <table class="frd-table"><thead><tr><th>Data</th><th>Tipo</th><th>Nº<span class="frd-hp"> documento</span></th><th>Modelo</th><th>Série</th><th>Cliente</th><th>Cidade/UF</th><th>Situação</th><th class="num">Total NF</th></tr></thead><tbody>
+      <?php if (!$docs): ?><tr><td colspan="9" class="empty">Nenhum documento fiscal encontrado.</td></tr><?php endif; ?>
       <?php foreach ($docs as $doc): $isCanceled=strtoupper((string)($doc['status'] ?? ''))==='CANCELADA'; ?><tr class="<?= $isCanceled?'frd-canceled-row':'' ?>">
         <td><?= date('d/m/Y H:i:s', strtotime((string)($doc['issue_datetime'] ?? $doc['created_at']))) ?></td>
         <td><strong><?= fiscal_h(frd_doc_label((string)$doc['model'])) ?></strong></td>
         <td><?= fiscal_h((string)($doc['number'] ?? '')) ?></td><td><?= fiscal_h((string)$doc['model']) ?></td><td><?= fiscal_h((string)($doc['series'] ?? '')) ?></td>
         <td><?= fiscal_h(trim((string)($doc['recipient_name'] ?? '')) ?: 'CONSUMIDOR FINAL') ?></td>
+        <td class="frd-city<?= in_array($doc['destino'], ['FORA_MUNICIPIO','FORA_ESTADO'], true) ? ' out' : '' ?>"><?= fiscal_h(frd_city_label($doc)) ?></td>
         <td><?= fiscal_h(frd_status_message($doc)) ?></td><td class="num">R$ <?= frd_money($doc['total_document'] ?? 0) ?></td>
       </tr><?php endforeach; ?>
     </tbody><tfoot>
-      <tr><th colspan="7" class="num">TOTAL AUTORIZADAS (<?= $countAuthorizedDocuments ?>):</th><th class="num">R$ <?= frd_money($totalDocuments) ?></th></tr>
-      <tr><th colspan="7" class="num">TOTAL CANCELADAS — INFORMATIVO (<?= $countCanceledDocuments ?>):</th><th class="num">R$ <?= frd_money($totalCanceledDocuments) ?></th></tr>
+      <tr><th colspan="8" class="num">TOTAL AUTORIZADAS (<?= $countAuthorizedDocuments ?>):</th><th class="num">R$ <?= frd_money($totalDocuments) ?></th></tr>
+      <tr><th colspan="8" class="num">TOTAL CANCELADAS — INFORMATIVO (<?= $countCanceledDocuments ?>):</th><th class="num">R$ <?= frd_money($totalCanceledDocuments) ?></th></tr>
     </tfoot></table>
 
   <?php elseif ($report === 'cfop'): ?>
-    <table class="frd-table"><thead><tr><th>Data</th><th>Tipo</th><th>Nº NF</th><th>Modelo</th><th>Série</th><th>Cliente</th><th>Situação</th><th class="num">Total NF</th></tr></thead><tbody>
-      <?php if (!$docs): ?><tr><td colspan="8" class="empty">Nenhum documento autorizado encontrado.</td></tr><?php endif; ?>
+    <table class="frd-table"><thead><tr><th>Data</th><th>Tipo</th><th>Nº NF</th><th>Modelo</th><th>Série</th><th>Cliente</th><th>Cidade/UF</th><th>Situação</th><th class="num">Total NF</th></tr></thead><tbody>
+      <?php if (!$docs): ?><tr><td colspan="9" class="empty">Nenhum documento autorizado encontrado.</td></tr><?php endif; ?>
       <?php foreach ($docs as $doc): ?><tr class="doc-row">
         <td><?= date('d/m/Y H:i:s', strtotime((string)($doc['issue_datetime'] ?? $doc['created_at']))) ?></td><td><strong><?= fiscal_h(frd_doc_label((string)$doc['model'])) ?></strong></td>
         <td><?= fiscal_h((string)($doc['number'] ?? '')) ?></td><td><?= fiscal_h((string)$doc['model']) ?></td><td><?= fiscal_h((string)($doc['series'] ?? '')) ?></td>
-        <td><?= fiscal_h(trim((string)($doc['recipient_name'] ?? '')) ?: 'CONSUMIDOR FINAL') ?></td><td><?= fiscal_h(frd_status_message($doc)) ?></td><td class="num"><?= frd_money($doc['total_document'] ?? 0) ?></td>
+        <td><?= fiscal_h(trim((string)($doc['recipient_name'] ?? '')) ?: 'CONSUMIDOR FINAL') ?></td><td class="frd-city<?= in_array($doc['destino'], ['FORA_MUNICIPIO','FORA_ESTADO'], true) ? ' out' : '' ?>"><?= fiscal_h(frd_city_label($doc)) ?></td><td><?= fiscal_h(frd_status_message($doc)) ?></td><td class="num"><?= frd_money($doc['total_document'] ?? 0) ?></td>
       </tr>
-      <?php foreach (($docCfopSimple[(int)$doc['id']] ?? []) as $cfop => $value): ?><tr class="cfop-row"><td></td><td colspan="2"><strong>CFOP: <?= fiscal_h($cfop) ?></strong></td><td colspan="4">TOTAL:</td><td class="num"><strong><?= frd_money($value) ?></strong></td></tr><?php endforeach; ?>
+      <?php foreach (($docCfopSimple[(int)$doc['id']] ?? []) as $cfop => $value): ?><tr class="cfop-row"><td></td><td colspan="2"><strong>CFOP: <?= fiscal_h($cfop) ?></strong></td><td colspan="5">TOTAL:</td><td class="num"><strong><?= frd_money($value) ?></strong></td></tr><?php endforeach; ?>
       <?php endforeach; ?>
     </tbody></table>
     <div class="frd-total-box"><h3>TOTAIS GERAIS</h3><?php foreach ($cfopGeneral as $cfop=>$value): ?><div><span>CFOP: <strong><?= fiscal_h($cfop) ?></strong></span><span>TOTAL: <strong><?= frd_money($value) ?></strong></span></div><?php endforeach; ?><div class="grand"><span>TOTAL DOCUMENTOS:</span><strong>R$ <?= frd_money($totalDocuments) ?></strong></div></div>
@@ -346,7 +420,7 @@ if ($loadError !== '') echo '<div class="msg err">' . fiscal_h($loadError) . '</
   <footer class="frd-footer">Software Próspero - <?= date('d/m/Y H:i:s') ?></footer>
 </section>
 <style>
-.frd-filter-grid{display:grid;grid-template-columns:1.5fr repeat(4,minmax(130px,1fr)) auto;gap:10px;align-items:end}.frd-report{background:#fff;border:1px solid #cbd5e1;border-radius:16px;padding:16px;color:#111;overflow:auto}.frd-report-head{display:grid;grid-template-columns:1fr 1.4fr 1fr;gap:12px;align-items:center;border-top:2px solid #111;border-bottom:2px solid #111;padding:9px 4px}.frd-report-head>div{display:flex;flex-direction:column;gap:3px}.frd-report-head>div:last-child{text-align:right}.frd-report-title{text-align:center;font-size:20px;font-weight:950}.frd-filter-summary{text-align:right;font-size:12px;padding:6px 2px 8px}.frd-table{width:100%;border-collapse:collapse;font-size:12px}.frd-table th,.frd-table td{border:1px solid #777;padding:5px 6px;vertical-align:middle}.frd-table th{background:#e5e7eb;font-weight:950}.frd-table th,.frd-table td{white-space:normal;overflow-wrap:break-word}.frd-table td:first-child,.frd-table .num,.frd-table:not(.frd-payment-table) tr>:nth-child(-n+5){white-space:nowrap}.frd-table .num{text-align:right}.frd-table .empty,.frd-report>.empty{text-align:center;padding:24px;color:#64748b}.cfop-row td{background:#e5e7eb}.frd-total-box{width:min(480px,100%);margin:10px 0 0 auto}.frd-total-box h3{margin:0;background:#d1d5db;text-align:center;padding:6px}.frd-total-box>div{display:flex;justify-content:space-between;gap:14px;background:#e5e7eb;padding:6px 10px;margin-top:3px}.frd-total-box .grand{background:#fff;font-size:16px}.frd-day-title{font-weight:950;margin:11px 0 4px}.frd-payment-table{min-width:1500px;font-size:10px}.frd-payment-table th,.frd-payment-table td{padding:4px}.frd-summary-table{margin-top:12px}.frd-summary-table thead tr:first-child th{background:#111;color:#fff;text-align:center}.frd-footer{border-bottom:1px solid #111;text-align:right;font-size:9px;font-style:italic;margin-top:28px;padding-bottom:2px}@media screen and (max-width:1150px){.frd-filter-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.frd-filter-actions{grid-column:1/-1}.frd-report-head{grid-template-columns:1fr}.frd-report-head>div,.frd-report-head>div:last-child{text-align:center}}@media print{.topbar,.admin-topbar,.admin-sidebar,.nexa-chat-btn,.nexa-chat-panel,.admin-menu-overlay,.admin-footer,.fiscal-hero,.fiscal-tabs,.no-print{display:none!important}.admin-main,.mg-page,.fiscal-page,.container{margin:0!important;padding:0!important;max-width:none!important;width:auto!important}body{background:#fff!important}html{zoom:1!important}html,body{height:auto!important;min-height:0!important;overflow:visible!important}body>*:not(.container),.container>*:not(.frd-report):not(:has(.frd-report)),.frd-report~*{display:none!important}.frd-report{margin:0!important}.frd-footer{break-before:avoid;margin-bottom:0!important}.frd-report{border:0;border-radius:0;padding:0;overflow:visible}.frd-report-head{break-inside:avoid}.frd-table{break-inside:auto}.frd-table tr{break-inside:avoid}.frd-footer{position:relative;margin-top:14px}@page{size:A4 landscape;margin:7mm}.frd-payment-table{min-width:0;font-size:7px}.frd-payment-table th,.frd-payment-table td{padding:2px}.frd-report-title{font-size:16px}.frd-report-head{font-size:10px}.frd-filter-summary{font-size:9px}.frd-table:not(.frd-payment-table) th,.frd-table:not(.frd-payment-table) td{font-size:8pt;padding:2px 4px;line-height:1.25}.frd-table thead{display:table-header-group}.frd-hp{display:none}.frd-report-head{grid-template-columns:1fr 1.4fr 1fr;padding:5px 2px}.frd-report-head>div:last-child{text-align:right}.frd-total-box{break-inside:avoid;font-size:9pt}.frd-total-box .grand{font-size:11pt}}
+.frd-filter-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px;align-items:end}.frd-filter-grid>div:first-child{grid-column:span 2}.frd-filter-grid .fiscal-filter-actions{grid-column:1/-1;display:flex;gap:8px}.frd-table td.frd-city{white-space:nowrap}.frd-table td.frd-city.out{font-weight:800}.frd-report{background:#fff;border:1px solid #cbd5e1;border-radius:16px;padding:16px;color:#111;overflow:auto}.frd-report-head{display:grid;grid-template-columns:1fr 1.4fr 1fr;gap:12px;align-items:center;border-top:2px solid #111;border-bottom:2px solid #111;padding:9px 4px}.frd-report-head>div{display:flex;flex-direction:column;gap:3px}.frd-report-head>div:last-child{text-align:right}.frd-report-title{text-align:center;font-size:20px;font-weight:950}.frd-filter-summary{text-align:right;font-size:12px;padding:6px 2px 8px}.frd-table{width:100%;border-collapse:collapse;font-size:12px}.frd-table th,.frd-table td{border:1px solid #777;padding:5px 6px;vertical-align:middle}.frd-table th{background:#e5e7eb;font-weight:950}.frd-table th,.frd-table td{white-space:normal;overflow-wrap:break-word}.frd-table td:first-child,.frd-table .num,.frd-table:not(.frd-payment-table) tr>:nth-child(-n+5){white-space:nowrap}.frd-table .num{text-align:right}.frd-table .empty,.frd-report>.empty{text-align:center;padding:24px;color:#64748b}.cfop-row td{background:#e5e7eb}.frd-total-box{width:min(480px,100%);margin:10px 0 0 auto}.frd-total-box h3{margin:0;background:#d1d5db;text-align:center;padding:6px}.frd-total-box>div{display:flex;justify-content:space-between;gap:14px;background:#e5e7eb;padding:6px 10px;margin-top:3px}.frd-total-box .grand{background:#fff;font-size:16px}.frd-day-title{font-weight:950;margin:11px 0 4px}.frd-payment-table{min-width:1500px;font-size:10px}.frd-payment-table th,.frd-payment-table td{padding:4px}.frd-summary-table{margin-top:12px}.frd-summary-table thead tr:first-child th{background:#111;color:#fff;text-align:center}.frd-footer{border-bottom:1px solid #111;text-align:right;font-size:9px;font-style:italic;margin-top:28px;padding-bottom:2px}@media screen and (max-width:1150px){.frd-filter-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.frd-filter-actions{grid-column:1/-1}.frd-report-head{grid-template-columns:1fr}.frd-report-head>div,.frd-report-head>div:last-child{text-align:center}}@media print{.topbar,.admin-topbar,.admin-sidebar,.nexa-chat-btn,.nexa-chat-panel,.admin-menu-overlay,.admin-footer,.fiscal-hero,.fiscal-tabs,.no-print{display:none!important}.admin-main,.mg-page,.fiscal-page,.container{margin:0!important;padding:0!important;max-width:none!important;width:auto!important}body{background:#fff!important}html{zoom:1!important}html,body{height:auto!important;min-height:0!important;overflow:visible!important}body>*:not(.container),.container>*:not(.frd-report):not(:has(.frd-report)),.frd-report~*{display:none!important}.frd-report{margin:0!important}.frd-footer{break-before:avoid;margin-bottom:0!important}.frd-report{border:0;border-radius:0;padding:0;overflow:visible}.frd-report-head{break-inside:avoid}.frd-table{break-inside:auto}.frd-table tr{break-inside:avoid}.frd-footer{position:relative;margin-top:14px}@page{size:A4 landscape;margin:7mm}.frd-payment-table{min-width:0;font-size:7px}.frd-payment-table th,.frd-payment-table td{padding:2px}.frd-report-title{font-size:16px}.frd-report-head{font-size:10px}.frd-filter-summary{font-size:9px}.frd-table:not(.frd-payment-table) th,.frd-table:not(.frd-payment-table) td{font-size:8pt;padding:2px 4px;line-height:1.25}.frd-table thead{display:table-header-group}.frd-hp{display:none}.frd-report-head{grid-template-columns:1fr 1.4fr 1fr;padding:5px 2px}.frd-report-head>div:last-child{text-align:right}.frd-total-box{break-inside:avoid;font-size:9pt}.frd-total-box .grand{font-size:11pt}}
 .frd-canceled-row td{background:#fff1f2!important;color:#991b1b}.frd-canceled-row td strong{color:#991b1b}
 </style>
 <?php fiscal_admin_end(); ?>
