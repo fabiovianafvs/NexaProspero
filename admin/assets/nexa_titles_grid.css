@@ -3,10 +3,16 @@
  * escolher colunas; ações em ícones fixas à direita. Isolado pelo prefixo ntg-. */
 .ntg-toolbar{display:flex;align-items:center;gap:8px}
 .ntg-picker{position:relative}.ntg-picker>summary{list-style:none;cursor:pointer;white-space:nowrap}.ntg-picker>summary::-webkit-details-marker{display:none}
-.ntg-picker-panel{position:absolute;z-index:60;right:0;top:calc(100% + 5px);width:250px;background:#fff;border:1px solid #cbd5e1;border-radius:12px;box-shadow:0 14px 38px #0f172a2b;padding:12px}
-.ntg-picker-panel strong{display:block;margin-bottom:8px;color:#0f172a}.ntg-picker-panel label{display:flex;gap:8px;align-items:center;padding:4px 0;font-size:12px;font-weight:700;color:#334155;cursor:pointer}
+.ntg-picker-panel{position:absolute;z-index:1200;right:0;top:calc(100% + 5px);width:280px;max-width:calc(100vw - 16px);max-height:70vh;overflow:auto;background:#fff;border:1px solid #cbd5e1;border-radius:12px;box-shadow:0 14px 38px #0f172a2b;padding:12px;box-sizing:border-box}
+.ntg-picker-panel strong{display:block;margin-bottom:8px;color:#0f172a;font-size:13px}
+/* Lista de colunas compacta (duas colunas quando a tela permite), imune ao CSS dos formulários da página. */
+.ntg-picker-panel [data-ntg-columns]{display:grid;grid-template-columns:1fr;gap:1px 10px}
+.ntg-picker-panel label{display:flex!important;gap:7px;align-items:center;padding:4px 5px!important;margin:0!important;border-radius:7px;font-size:12px!important;font-weight:700;line-height:1.25;color:#334155;cursor:pointer;text-transform:none;letter-spacing:0;min-width:0}
+.ntg-picker-panel label:hover{background:#f1f5f9}
+.ntg-picker-panel input[type=checkbox]{width:15px!important;height:15px!important;min-width:15px;min-height:0!important;max-width:15px;margin:0!important;padding:0!important;flex:0 0 15px;box-shadow:none!important;border-radius:4px!important;accent-color:#2454d6}
+@media(min-width:700px){.ntg-picker-panel:has([data-ntg-columns] label:nth-child(9)){width:440px}.ntg-picker-panel:has([data-ntg-columns] label:nth-child(9)) [data-ntg-columns]{grid-template-columns:1fr 1fr}}
 .ntg-picker-panel small{display:block;border-top:1px solid #e2e8f0;margin-top:8px;padding-top:8px;color:#64748b;line-height:1.35}
-.ntg-picker-panel .ntg-reset{margin-top:8px;width:100%;min-height:30px;font-size:12px}
+.ntg-picker-panel .ntg-reset{margin-top:8px;width:100%;min-height:30px!important;font-size:12px!important}
 .ntg-pref-state{font-size:10px;font-weight:700;color:#64748b;white-space:nowrap}.ntg-pref-state:empty{display:none}
 
 .ntg-wrap{overflow-x:auto;overflow-y:hidden;position:relative;border:1px solid #dbe4f0;border-radius:14px;background:#fff}

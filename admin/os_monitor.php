@@ -38,6 +38,23 @@ $sql="SELECT o.*,s.name status_name,s.color status_color,
 $stmt=$pdo->prepare($sql);$stmt->execute($params);$rows=$stmt->fetchAll(PDO::FETCH_ASSOC);
 $stmt=$pdo->prepare("SELECT id,name,color FROM os_statuses WHERE company_id=? AND active=1 ORDER BY sort_order,id");$stmt->execute(array($companyId));$statuses=$stmt->fetchAll(PDO::FETCH_ASSOC);
 
+// Dados específicos da atividade (campos personalizados) como colunas opcionais do grid:
+// começam escondidas; o usuário liga em "Colunas" (fica salvo por usuário).
+$osCf=array();$osCfVals=array();
+if(!$osMobile && $rows){
+  try{
+    $st=$pdo->prepare("SELECT id,label,input_type FROM os_custom_fields WHERE company_id=? AND active=1 AND input_type<>'password' ORDER BY sort_order,id");$st->execute(array($companyId));$osCf=$st->fetchAll(PDO::FETCH_ASSOC);
+    if($osCf){
+      $optLabels=array();$st=$pdo->prepare("SELECT field_id,option_value,label FROM os_custom_field_options WHERE company_id=?");$st->execute(array($companyId));foreach($st->fetchAll(PDO::FETCH_ASSOC) as $op)$optLabels[$op['field_id'].'|'.$op['option_value']]=$op['label'];
+      $types=array();foreach($osCf as $f)$types[(int)$f['id']]=(string)$f['input_type'];
+      $ids=array_map(static fn($r)=>(int)$r['id'],$rows);
+      $st=$pdo->prepare("SELECT order_id,field_id,value_text FROM os_order_field_values WHERE company_id=? AND order_id IN (".implode(',',array_fill(0,count($ids),'?')).")");$st->execute(array_merge(array($companyId),$ids));
+      foreach($st->fetchAll(PDO::FETCH_ASSOC) as $v){$fid=(int)$v['field_id'];if(!isset($types[$fid]))continue;$val=(string)$v['value_text'];
+        if($types[$fid]==='checkbox')$val=$val==='1'?'Sim':($val==='0'?'Não':'');elseif(isset($optLabels[$fid.'|'.$val]))$val=$optLabels[$fid.'|'.$val];
+        $osCfVals[(int)$v['order_id']][$fid]=$val;}
+    }
+  }catch(Throwable $e){$osCf=array();$osCfVals=array();}
+}
 $sumP=0;$sumS=0;$sumG=0;foreach($rows as $r){$sumP+=(float)$r['total_products'];$sumS+=(float)$r['total_services'];$sumG+=(float)$r['total_general'];}
 if (!$osMobile) $GLOBALS['ADMIN_LAYOUT_WIDE'] = true; // usa toda a largura no computador
 os_page_start('Monitor de O.S.','monitor');
@@ -201,11 +218,15 @@ echo '<div><label>Data inicial</label><input type="date" name="date_from" value=
 echo '<div class="filter-actions"><button class="btn btn-primary" type="submit">Filtrar</button><a class="btn btn-secondary" href="os_monitor.php">Limpar</a><span class="muted small filter-count">'.count($rows).' O.S. encontrada(s)</span></div></div></form></div></div>';
 echo '<style>.os-monitor-kpis .total-box{padding:8px 14px;border-radius:14px;display:flex;align-items:baseline;justify-content:space-between;gap:10px;flex-wrap:wrap}.os-monitor-kpis .total-box span{font-size:12px}.os-monitor-kpis .total-box strong{margin:0;font-size:clamp(17px,1.7vw,21px)}</style>';
 echo '<div class="totals os-monitor-kpis" style="margin-bottom:12px"><div class="total-box"><span>Total em produtos</span><strong>'.os_money($sumP).'</strong></div><div class="total-box"><span>Total em serviços</span><strong>'.os_money($sumS).'</strong></div><div class="total-box"><span>Total geral</span><strong>'.os_money($sumG).'</strong></div></div>';
-echo '<div class="card os-mon-grid-card"><div class="card-head">Ordens de Serviço</div><div class="card-body table-wrap os-monitor-table-wrap">'.nexa_grid_assets().'<table class="table os-monitor-table"'.nexa_grid_auto_attrs($pdo,'auto_os_monitor').'><thead><tr><th>O.S.</th><th>Abertura</th><th>Cliente</th><th>Status</th><th>Itens</th><th class="num">Produtos</th><th class="num">Serviços</th><th class="num">Total</th><th>Faturamento</th><th>Ações</th></tr></thead><tbody>';
-if(!$rows)echo '<tr><td colspan="10" class="muted">Nenhuma O.S. encontrada.</td></tr>';
+echo '<div class="card os-mon-grid-card"><div class="card-head">Ordens de Serviço</div><div class="card-body table-wrap os-monitor-table-wrap">'.nexa_grid_assets().'<table class="table os-monitor-table"'.nexa_grid_auto_attrs($pdo,'auto_os_monitor').'><thead><tr><th>O.S.</th><th>Abertura</th><th>Cliente</th><th>Status</th><th>Itens</th><th class="num">Produtos</th><th class="num">Serviços</th><th class="num">Total</th><th>Faturamento</th>';
+foreach($osCf as $f)echo '<th data-ntg-col="cf_'.(int)$f['id'].'" data-ntg-hidden="1">'.os_e($f['label']).'</th>';
+echo '<th>Ações</th></tr></thead><tbody>';
+if(!$rows)echo '<tr><td colspan="'.(10+count($osCf)).'" class="muted">Nenhuma O.S. encontrada.</td></tr>';
 foreach($rows as $r){
  $rowColor=os_ui_hex_color(isset($r['status_color'])?$r['status_color']:null,'#64748B');
- echo '<tr class="os-status-row" style="--os-row-status:'.os_e($rowColor).'"><td data-label="O.S." class="os-primary-cell"><b>#'.str_pad((string)$r['os_number'],6,'0',STR_PAD_LEFT).'</b></td><td data-label="Abertura">'.os_e(date('d/m/Y H:i',strtotime($r['opened_at']))).'</td><td data-label="Cliente"><b>'.os_e($r['person_name_snapshot']?:'Sem cliente').'</b><div class="small muted">'.os_e($r['person_document_snapshot']).'</div></td><td data-label="Status"><span class="badge" style="background:color-mix(in srgb,'.os_e($rowColor).' 14%,#fff);color:'.os_e($rowColor).';border:1px solid color-mix(in srgb,'.os_e($rowColor).' 35%,#d4dbe4)">'.os_e($r['status_name']?:'Sem status').'</span></td><td data-label="Itens">'.(int)$r['item_count'].'</td><td data-label="Produtos" class="num">'.os_money($r['total_products']).'</td><td data-label="Serviços" class="num">'.os_money($r['total_services']).'</td><td data-label="Total" class="num"><b>'.os_money($r['total_general']).'</b></td><td data-label="Faturamento">'.os_e($r['billing_status']).'</td><td data-label="Ações" class="os-actions-cell"><div class="os-row-actions"><a class="btn btn-outline btn-sm" href="os_editar.php?id='.(int)$r['id'].'">Abrir</a><a class="btn btn-secondary btn-sm" href="os_imprimir.php?id='.(int)$r['id'].'">Imprimir</a>';
+ echo '<tr class="os-status-row" style="--os-row-status:'.os_e($rowColor).'"><td data-label="O.S." class="os-primary-cell"><b>#'.str_pad((string)$r['os_number'],6,'0',STR_PAD_LEFT).'</b></td><td data-label="Abertura">'.os_e(date('d/m/Y H:i',strtotime($r['opened_at']))).'</td><td data-label="Cliente"><b>'.os_e($r['person_name_snapshot']?:'Sem cliente').'</b><div class="small muted">'.os_e($r['person_document_snapshot']).'</div></td><td data-label="Status"><span class="badge" style="background:color-mix(in srgb,'.os_e($rowColor).' 14%,#fff);color:'.os_e($rowColor).';border:1px solid color-mix(in srgb,'.os_e($rowColor).' 35%,#d4dbe4)">'.os_e($r['status_name']?:'Sem status').'</span></td><td data-label="Itens">'.(int)$r['item_count'].'</td><td data-label="Produtos" class="num">'.os_money($r['total_products']).'</td><td data-label="Serviços" class="num">'.os_money($r['total_services']).'</td><td data-label="Total" class="num"><b>'.os_money($r['total_general']).'</b></td><td data-label="Faturamento">'.os_e($r['billing_status']).'</td>';
+ foreach($osCf as $f)echo '<td data-label="'.os_e($f['label']).'">'.os_e($osCfVals[(int)$r['id']][(int)$f['id']]??'').'</td>';
+ echo '<td data-label="Ações" class="os-actions-cell"><div class="os-row-actions"><a class="btn btn-outline btn-sm" href="os_editar.php?id='.(int)$r['id'].'">Abrir</a><a class="btn btn-secondary btn-sm" href="os_imprimir.php?id='.(int)$r['id'].'">Imprimir</a>';
  if($r['billing_status']==='PENDENTE' && (float)$r['total_general']>0) echo ' <a class="btn btn-success btn-sm" href="os_faturar.php?id='.(int)$r['id'].'">Faturar</a>';
  if($r['billing_status']==='FATURADA') echo ' <a class="btn btn-outline btn-sm" href="os_faturar.php?id='.(int)$r['id'].'">Fiscal</a>';
  if($r['billing_status']==='ENVIADA_PDV') echo ' <a class="btn btn-danger btn-sm" href="os_faturar.php?id='.(int)$r['id'].'">Regularizar</a>';

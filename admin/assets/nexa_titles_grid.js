@@ -6,6 +6,30 @@
  */
 (() => {
   'use strict';
+  // Painel "Colunas": abre por cima de tudo (posição fixa na tela), para não ficar cortado
+  // nem escondido atrás de cartões/tabelas com rolagem; fecha ao clicar fora ou rolar a página.
+  function placePicker(d) {
+    const panel = d.querySelector('.ntg-picker-panel'), sum = d.querySelector('summary');
+    if (!panel || !sum) return;
+    if (!d.open) { panel.removeAttribute('style'); return; }
+    panel.style.position = 'fixed'; panel.style.left = '0px'; panel.style.top = '0px'; panel.style.right = 'auto';
+    const o = panel.getBoundingClientRect();
+    const scale = panel.offsetWidth > 0 ? o.width / panel.offsetWidth : 1; // zoom do painel (ex.: 80% em notebooks)
+    const r = sum.getBoundingClientRect(), vw = window.innerWidth, vh = window.innerHeight;
+    const w = o.width, below = vh - r.bottom - 12, above = r.top - 12;
+    const up = below < Math.min(o.height, 260) && above > below;
+    const room = Math.max(160, up ? above : below);
+    panel.style.maxHeight = Math.floor(room / scale) + 'px';
+    const h = Math.min(o.height, room);
+    const x = Math.max(8, Math.min(r.right - w, vw - w - 8));
+    const y = up ? r.top - 5 - h : r.bottom + 5;
+    panel.style.left = Math.round((x - o.left) / scale) + 'px';
+    panel.style.top = Math.round((y - o.top) / scale) + 'px';
+  }
+  document.addEventListener('toggle', e => { if (e.target instanceof Element && e.target.matches('.ntg-picker')) placePicker(e.target); }, true);
+  document.addEventListener('pointerdown', e => { document.querySelectorAll('.ntg-picker[open]').forEach(d => { if (!d.contains(e.target)) d.open = false; }); });
+  window.addEventListener('resize', () => document.querySelectorAll('.ntg-picker[open]').forEach(placePicker));
+  window.addEventListener('scroll', e => { if (!(e.target instanceof Element && e.target.closest('.ntg-picker-panel'))) document.querySelectorAll('.ntg-picker[open]').forEach(d => { d.open = false; }); }, true);
   const ICONS = {
     edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L9 17l-4 1 1-4Z"/>',
     view: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>',
@@ -74,13 +98,17 @@
     const selIdx = ths[0].querySelector('input[type=checkbox]') || (ths[0].textContent.trim() === '' && dataRows.length && dataRows.every(tr => tr.cells[0].querySelector('input[type=checkbox]') || !tr.cells[0].textContent.trim())) ? 0 : -1;
     const defaults = {};
     const used = {};
+    const hiddenByDefault = [];
     ths.forEach((th, i) => {
       if (i === actionsIdx) { th.classList.add('ntg-actions'); return; }
       if (i === selIdx) { th.classList.add('ntg-sel'); return; }
-      let col = slugify(th.textContent.trim()) || ('c' + i);
+      // data-ntg-col = chave fixa da coluna (ex.: campo personalizado cf_12); senão, o título.
+      let col = String(th.getAttribute('data-ntg-col') || '').replace(/[^A-Za-z0-9_]/g, '') || slugify(th.textContent.trim()) || ('c' + i);
       while (used[col]) col += '_' + i;
       used[col] = true;
       th.dataset.col = col;
+      // data-ntg-hidden = coluna opcional: começa escondida (liga em "Colunas").
+      if (th.hasAttribute('data-ntg-hidden')) hiddenByDefault.push(col);
       if (th.matches('.num,.right,.cp-num,.ntg-num,.text-right,.money')) { th.dataset.type = 'num'; th.classList.add('ntg-num'); }
       defaults[col] = Math.max(70, Math.min(360, Math.round(th.getBoundingClientRect().width)));
     });
@@ -105,6 +133,7 @@
     if (spanRows.length && dataRows.length) table.dataset.noSort = '1';
     table.dataset.ntg = key;
     table.dataset.defaults = JSON.stringify(defaults);
+    if (hiddenByDefault.length) table.dataset.hiddenDefaults = JSON.stringify(hiddenByDefault);
     table.classList.add('ntg-table');
     let wrap = table.closest('.ntg-wrap');
     if (!wrap) { wrap = document.createElement('div'); wrap.className = 'ntg-wrap'; table.parentNode.insertBefore(wrap, table); wrap.appendChild(table); }
@@ -194,9 +223,12 @@
     // na posição natural, logo depois da coluna que as antecede no padrão.
     const savedOrder = Array.isArray(from.order) ? [...new Set(from.order.filter(c => movable.includes(c)))] : [];
     const isNew = c => savedOrder.length > 0 && !savedOrder.includes(c);
-    let visible = Array.isArray(from.visible) ? from.visible.filter(c => movable.includes(c)) : [...movable];
-    movable.forEach(c => { if (isNew(c) && !visible.includes(c)) visible.push(c); });
-    if (!visible.length) visible = [...movable];
+    // Colunas opcionais (data-ntg-hidden) começam escondidas e também não entram sozinhas como "novas".
+    const hiddenDefaults = (() => { const x = parse(table.dataset.hiddenDefaults, []); return Array.isArray(x) ? x : []; })();
+    const defaultVisible = (() => { const v = movable.filter(c => !hiddenDefaults.includes(c)); return v.length ? v : [...movable]; })();
+    let visible = Array.isArray(from.visible) ? from.visible.filter(c => movable.includes(c)) : [...defaultVisible];
+    movable.forEach(c => { if (isNew(c) && !visible.includes(c) && !hiddenDefaults.includes(c)) visible.push(c); });
+    if (!visible.length) visible = [...defaultVisible];
     let order = savedOrder.length ? [...savedOrder] : [...movable];
     movable.forEach((c, i) => {
       if (order.includes(c)) return;
@@ -285,7 +317,7 @@
     if (picker) {
       movable.forEach(col => {
         const label = document.createElement('label');
-        const inp = document.createElement('input'); inp.type = 'checkbox'; inp.checked = visible.includes(col);
+        const inp = document.createElement('input'); inp.type = 'checkbox'; inp.checked = visible.includes(col); inp.dataset.col = col;
         inp.addEventListener('change', () => {
           if (!inp.checked && visible.length === 1) { inp.checked = true; return; }
           visible = inp.checked ? [...visible, col] : visible.filter(c => c !== col);
@@ -296,8 +328,8 @@
       });
       const reset = document.querySelector('[data-ntg-reset="' + grid + '"]');
       if (reset) reset.addEventListener('click', () => {
-        visible = [...movable]; order = [...movable]; widths = {};
-        picker.querySelectorAll('input').forEach(i => { i.checked = true; });
+        visible = [...defaultVisible]; order = [...movable]; widths = {};
+        picker.querySelectorAll('input').forEach(i => { i.checked = visible.includes(i.dataset.col); });
         applyOrder(); applyVisibility(); scheduleSave();
       });
     }
