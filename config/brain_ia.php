@@ -441,6 +441,12 @@ if (!function_exists('bia_conversa')) {
         if ($t === 'tool_use') $calls[] = $b;
       }
       if ($stop !== 'tool_use' || !$calls) break;
+      // Ferramenta chamada sem parâmetros: o PHP lê "{}" como lista vazia e devolveria "[]",
+      // que a API recusa ("tool_use.input: Input should be an object").
+      foreach ($content as &$blk) {
+        if (($blk['type'] ?? '') === 'tool_use' && (!isset($blk['input']) || $blk['input'] === [] || !is_array($blk['input']))) $blk['input'] = new stdClass();
+      }
+      unset($blk);
       $messages[] = ['role' => 'assistant', 'content' => $content];
       $results = [];
       foreach ($calls as $c) {
