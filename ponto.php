@@ -49,14 +49,14 @@ function ponto_terminal_page(string $companyName, string $body, string $script =
 <link rel="manifest" href="/ponto_manifest.php?m=terminal">
 <link rel="apple-touch-icon" href="/assets/ponto/apple-touch-icon.png">
 <link rel="icon" href="/assets/ponto/icon-192.png">
-<link rel="stylesheet" href="/assets/ponto/ponto-app.css?v=2">
+<link rel="stylesheet" href="/assets/ponto/ponto-app.css?v=3">
 </head>
 <body>
 <div class="tm">
 <header class="pa-top"><div><b>Terminal de Ponto</b><small><?= ponto_h($companyName) ?></small></div><span class="sp"></span><span id="tmDev" style="font-size:12px;opacity:.85"></span></header>
 <?= $body ?>
 </div>
-<script src="/assets/ponto/ponto-app.js?v=2"></script>
+<script src="/assets/ponto/ponto-app.js?v=3"></script>
 <?= $script ?>
 </body>
 </html>
@@ -120,7 +120,13 @@ if ($isPost) {
         'latitude' => (string)($_POST['lat'] ?? ''), 'longitude' => (string)($_POST['lng'] ?? ''), 'precisao' => (string)($_POST['acc'] ?? '')]);
       if ($fctx) ponto_facial_depois_de_marcar($pdo, $cid, $m, $fctx);
       $url = ponto_comprovante_url($pdo, $cid, $m);
-      ponto_json_out(['ok' => true, 'now_ms' => $nowMs(), 'nsr' => (int)$m['nsr'], 'nome' => (string)$col['nome'], 'facial' => $fctx ? (PONTO_FACIAL_RESULTADOS[$fctx['resultado']] ?? '') : '',
+      // Rotinas e Tarefas (V3): tarefas de hoje de quem bateu o ponto (colaborador ligado a um usuário). Nunca atrapalha o registro.
+      $tarefas = null;
+      if ((int)($col['usuario_id'] ?? 0) > 0 && is_file(__DIR__ . '/config/tarefas_module.php')) {
+        try { require_once __DIR__ . '/config/tarefas_module.php'; $tarefas = tf_ponto_resumo($pdo, $cid, (int)$col['usuario_id'], (string)$m['intencao']); }
+        catch (Throwable $e) { error_log('[ponto] tarefas: ' . $e->getMessage()); $tarefas = null; }
+      }
+      ponto_json_out(['ok' => true, 'tarefas' => $tarefas, 'now_ms' => $nowMs(), 'nsr' => (int)$m['nsr'], 'nome' => (string)$col['nome'], 'facial' => $fctx ? (PONTO_FACIAL_RESULTADOS[$fctx['resultado']] ?? '') : '',
         'hora' => substr((string)$m['data_hora'], 11, 5), 'data' => date('d/m/Y', strtotime((string)$m['data_hora'])),
         'intencao' => PONTO_INTENCOES[(string)$m['intencao']] ?? 'Registro de ponto', 'comprovante' => $url, 'qr' => ponto_qr_svg(ponto_base_url() . $url, 3)]);
     }
@@ -189,6 +195,7 @@ ob_start(); ?>
     <div class="t" id="dHora"></div>
     <div style="font-weight:800;color:#334155" id="dTipo"></div>
     <dl><dt>Data</dt><dd id="dData"></dd><dt>NSR</dt><dd id="dNsr"></dd><dt id="dFacT" hidden>Rosto</dt><dd id="dFac" hidden></dd></dl>
+    <div id="dTf" hidden></div>
     <div class="pa-qr" id="dQr"></div>
     <p class="pa-hint">Aponte a câmera do celular para o QR Code e guarde o seu comprovante.</p>
     <div class="pa-row"><button type="button" class="pa-btn pri" id="dOk">Concluir (<span id="dCount">15</span>)</button></div>
@@ -199,5 +206,5 @@ $body = (string)ob_get_clean();
 $labels = json_encode(PONTO_INTENCOES, JSON_UNESCAPED_UNICODE);
 $script = '<script>window.TM=' . json_encode(['ft' => ponto_coletor_form_token($pdo, $cid, $coletor), 'tz' => $tz, 'now' => $nowMs(), 'rfid' => $rfid, 'pin' => $pin, 'dev' => (string)$coletor['descricao']], JSON_UNESCAPED_UNICODE) . ';window.TM.labels=' . $labels . ';</script>'
   . (($fcfg = ponto_facial_pagina_cfg($pdo, $cid))['modo'] !== 'DESLIGADO' ? '<script src="/assets/ponto/ponto-face.js?v=1"></script><script>NexaFace.init(' . json_encode($fcfg) . ');</script>' : '')
-  . '<script src="/assets/ponto/ponto-terminal.js?v=3"></script>';
+  . '<script src="/assets/ponto/ponto-terminal.js?v=4"></script>';
 ponto_terminal_page($companyName, $body, $script);

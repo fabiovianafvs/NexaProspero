@@ -67,6 +67,12 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && isset($_POST['catalogo_t
 $catalogoStatus = $catalogoPodeAlterar ? catalogo_status_get($pdo, (int)COMPANY_ID) : [];
 $catalogoFlash = $_SESSION['catalogo_status_flash'] ?? null;
 unset($_SESSION['catalogo_status_flash']);
+// Rotinas e Tarefas (V3): "Minhas tarefas de hoje" no painel (só com o módulo e a permissão; erro = não mostra).
+$tfWidget = '';
+if (is_file(__DIR__ . '/_tarefas_widget.php')) {
+  try { require_once __DIR__ . '/_tarefas_widget.php'; $tfWidget = tf_widget_home($pdo, (int)COMPANY_ID, (int)(auth_user_id() ?? 0)); }
+  catch (Throwable $e) { error_log('[Nexa][Workspace tarefas] ' . $e->getMessage()); $tfWidget = ''; }
+}
 admin_topbar('Nexa Próspero', 'inicio');
 ?>
 <style>
@@ -231,6 +237,7 @@ admin_topbar('Nexa Próspero', 'inicio');
     </div>
     <?php if (is_array($catalogoFlash)): ?><div class="nexa-ws-flash <?=($catalogoFlash[0] ?? '') === 'ok' ? 'ok' : 'err'?>" role="status"><?=htmlspecialchars((string)($catalogoFlash[1] ?? ''), ENT_QUOTES, 'UTF-8')?></div><?php endif; ?>
     <?php if($workspaceWarn):?><div class="nexa-ws-alert <?=$workspaceLate?'overdue':''?>" role="status"><strong>Assinatura Nexa:</strong> <?=htmlspecialchars((string)$workspaceCycle['message'],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8')?> <a href="assinatura_regularizar.php" style="font-weight:900;color:inherit">Conferir e pagar</a></div><?php endif; ?>
+    <?= $tfWidget ?>
   </div>
   <picture>
     <source srcset="/assets/nexa-area-trabalho-produtividade.webp?v=20261028-2" type="image/webp">

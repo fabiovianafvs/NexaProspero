@@ -46,7 +46,13 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
     ]);
     if ($fctx) ponto_facial_depois_de_marcar($pdo, $cid, $m, $fctx);
     [$gl] = ponto_geofence_label((string)$m['geofence']);
-    ponto_json(['ok' => true, 'facial' => $fctx ? (PONTO_FACIAL_RESULTADOS[$fctx['resultado']] ?? '') : '', 'now_ms' => (int)round(microtime(true) * 1000), 'nsr' => (int)$m['nsr'],
+    // Rotinas e Tarefas (V3): tarefas de hoje logo depois de bater o ponto. Nunca atrapalha o registro.
+    $tarefas = null;
+    if (is_file(__DIR__ . '/../config/tarefas_module.php')) {
+      try { require_once __DIR__ . '/../config/tarefas_module.php'; $tarefas = tf_ponto_resumo($pdo, $cid, $uid, (string)$m['intencao']); }
+      catch (Throwable $e) { error_log('[ponto] tarefas: ' . $e->getMessage()); $tarefas = null; }
+    }
+    ponto_json(['ok' => true, 'tarefas' => $tarefas, 'facial' => $fctx ? (PONTO_FACIAL_RESULTADOS[$fctx['resultado']] ?? '') : '', 'now_ms' => (int)round(microtime(true) * 1000), 'nsr' => (int)$m['nsr'],
       'hora' => substr((string)$m['data_hora'], 11, 5), 'data' => date('d/m/Y', strtotime((string)$m['data_hora'])),
       'intencao' => PONTO_INTENCOES[(string)$m['intencao']] ?? 'Registro de ponto', 'geofence' => (string)$m['geofence'], 'geofence_label' => $gl,
       'distancia' => $m['distancia_m'] !== null ? (int)$m['distancia_m'] : null, 'repetida' => !empty($m['repetida']),
@@ -85,7 +91,7 @@ $h = 'ponto_h';
 <link rel="manifest" href="/ponto_manifest.php?m=pessoal">
 <link rel="apple-touch-icon" href="/assets/ponto/apple-touch-icon.png">
 <link rel="icon" href="/assets/ponto/icon-192.png">
-<link rel="stylesheet" href="/assets/ponto/ponto-app.css?v=2">
+<link rel="stylesheet" href="/assets/ponto/ponto-app.css?v=3">
 </head>
 <body>
 <header class="pa-top">
@@ -130,6 +136,8 @@ $h = 'ponto_h';
     <?php endif; ?>
   </section>
 
+  <?php if (is_file(__DIR__ . '/_tarefas_widget.php')) { require_once __DIR__ . '/_tarefas_widget.php'; echo tf_widget_ponto($pdo, $cid, $uid); } ?>
+
   <section class="pa-card">
     <h2 class="pa-h2">Hoje<?= $sit['previsto']['trabalha'] ? ' · previsto ' . $h(implode('  ', array_map(static fn($q) => $q['ini'] . '–' . $q['fim'], $sit['previsto']['periodos']))) : ($sit['previsto']['feriado'] ? ' · ' . $h($sit['previsto']['feriado']) : '') ?></h2>
     <?php if (!$sit['marcacoes']): ?><p class="pa-empty">Nenhum registro hoje.</p><?php else: ?>
@@ -165,11 +173,12 @@ $h = 'ponto_h';
     <div class="t" id="paDoneHora"></div>
     <div id="paDoneTipo" style="font-weight:800;color:#334155"></div>
     <dl><dt>Data</dt><dd id="paDoneData"></dd><dt>NSR</dt><dd id="paDoneNsr"></dd><dt>Localização</dt><dd id="paDoneGeo"></dd><dt id="paDoneFacT" hidden>Rosto</dt><dd id="paDoneFac" hidden></dd></dl>
+    <div id="paDoneTf" hidden></div>
     <div class="pa-row"><a class="pa-btn" id="paDoneComp" href="#" target="_blank" rel="noopener">Ver comprovante</a><button type="button" class="pa-btn pri" id="paDoneOk">OK</button></div>
   </div>
 </div>
 
-<script src="/assets/ponto/ponto-app.js?v=2"></script>
+<script src="/assets/ponto/ponto-app.js?v=3"></script>
 <?php $fcfg = function_exists('ponto_facial_pagina_cfg') ? ponto_facial_pagina_cfg($pdo, $cid) : ['modo' => 'DESLIGADO']; if ($fcfg['modo'] !== 'DESLIGADO' && $col && !$erro): ?>
 <script src="/assets/ponto/ponto-face.js?v=1"></script>
 <script>NexaFace.init(<?= json_encode($fcfg) ?>);</script>
@@ -219,6 +228,7 @@ $h = 'ponto_h';
       document.getElementById('paDoneComp').href = r.comprovante;
       document.getElementById('paDoneFacT').hidden = document.getElementById('paDoneFac').hidden = !r.facial;
       document.getElementById('paDoneFac').textContent = r.facial || '';
+      if (P.tarefas) P.tarefas(document.getElementById('paDoneTf'), r.tarefas || null, 'tarefas.php');
       document.getElementById('paDone').hidden = false;
       document.getElementById('paDoneOk').focus();
     });

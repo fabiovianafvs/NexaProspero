@@ -698,3 +698,4 @@ if (!function_exists('tf_resumo_pessoas')) {
 }
 
 require_once __DIR__ . '/tarefas_rotinas.php';
+require_once __DIR__ . '/tarefas_hoje.php';

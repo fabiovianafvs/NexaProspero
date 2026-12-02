@@ -70,6 +70,24 @@
     return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; });
   };
 
+  // Rotinas e Tarefas (V3): quadro das tarefas de hoje na janela "Ponto registrado".
+  // t = {tipo, titulo, itens:[{titulo, prazo, atrasada, checklist}], mais}; link = endereço de "Minhas tarefas" (ou vazio no terminal).
+  P.tarefas = function (el, t, link) {
+    if (!el) return;
+    if (!t) { el.hidden = true; el.innerHTML = ''; return; }
+    var h = '<p>' + P.esc(t.titulo) + '</p>';
+    if (t.itens && t.itens.length) {
+      h += '<ul>' + t.itens.map(function (i) {
+        return '<li><span class="t">' + P.esc(i.titulo) + '</span><span class="m"><span class="' + (i.atrasada ? 'late' : '') + '">' + (i.atrasada ? '⚠ ' : '') + P.esc(i.prazo) + '</span>' + (i.checklist ? '<span>☑ ' + P.esc(i.checklist) + '</span>' : '') + '</span></li>';
+      }).join('') + '</ul>';
+    }
+    if (t.mais > 0) h += '<small>e mais ' + t.mais + '…</small>';
+    if (link && t.itens && t.itens.length) h += '<small><a href="' + P.esc(link) + '">Abrir minhas tarefas</a></small>';
+    el.className = 'pa-tfd ' + (t.tipo || 'info');
+    el.innerHTML = h;
+    el.hidden = false;
+  };
+
   P.beep = function (ok) {
     try {
       var A = window.AudioContext || window.webkitAudioContext; if (!A) return;

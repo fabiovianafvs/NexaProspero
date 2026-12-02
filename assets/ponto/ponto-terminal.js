@@ -73,6 +73,7 @@
       $('dNome').textContent = r.nome; $('dHora').textContent = r.hora; $('dTipo').textContent = r.intencao;
       $('dData').textContent = r.data; $('dNsr').textContent = r.nsr;
       $('dFacT').hidden = $('dFac').hidden = !r.facial; $('dFac').textContent = r.facial || '';
+      if (P.tarefas) P.tarefas($('dTf'), r.tarefas || null, '');
       $('dQr').innerHTML = r.qr || '<a href="' + P.esc(r.comprovante) + '" target="_blank" rel="noopener">Abrir comprovante</a>';
       $('paDone').hidden = false;
       var n = 15; $('dCount').textContent = n;
