@@ -122,7 +122,7 @@ $hasChatbot = function_exists('saas_company_has_module') && saas_company_has_mod
 $log = [];
 if ($ready) {
   try {
-    $st = $pdo->prepare("SELECT m.created_at, m.canal, m.pergunta, m.ok, m.erro, m.tokens_in, m.tokens_out, COALESCE(u.name, '') nome FROM brain_ia_mensagens m LEFT JOIN users u ON u.id = m.user_id WHERE m.company_id = ? ORDER BY m.id DESC LIMIT 30");
+    $st = $pdo->prepare("SELECT m.created_at, m.canal, m.user_id, m.pergunta, m.ok, m.erro, m.tokens_in, m.tokens_out, COALESCE(u.name, '') nome FROM brain_ia_mensagens m LEFT JOIN users u ON u.id = m.user_id WHERE m.company_id = ? ORDER BY m.id DESC LIMIT 30");
     $st->execute([$cid]);
     $log = $st->fetchAll(PDO::FETCH_ASSOC) ?: [];
   } catch (Throwable $e) {}
@@ -186,7 +186,7 @@ admin_topbar('Nexa Brain com IA', 'ia_configuracoes');
 </section>
 
 <section class="bic-card">
-  <div class="bic-head"><div><h2>📱 Perguntas pelo WhatsApp</h2><div class="bic-muted">Os celulares autorizados mandam uma mensagem para o WhatsApp da empresa começando pela palavra-chave — por exemplo <b>"<?= bic_h($cfg['whatsapp']['palavra']) ?> quanto vendi hoje?"</b> — e a IA responde com as permissões do usuário ligado ao celular. Essas conversas não aparecem no Atendimento.</div></div></div>
+  <div class="bic-head"><div><h2>📱 Perguntas pelo WhatsApp</h2><div class="bic-muted">Os celulares autorizados mandam uma mensagem para o WhatsApp da empresa começando pela palavra-chave — por exemplo <b>"<?= bic_h($cfg['whatsapp']['palavra']) ?> quanto vendi hoje?"</b> — e a IA responde com as permissões do usuário ligado ao celular. Essas conversas não aparecem no Atendimento e, depois da resposta, são apagadas do celular/WhatsApp Web da empresa ("apagar para mim"): ficam só no celular de quem perguntou.</div></div></div>
   <?php if (!$hasChatbot): ?><div class="bic-status err">⚠ Precisa do módulo Chatbot WhatsApp (recebimento das mensagens) liberado para a empresa.</div><?php endif; ?>
   <?php if (!$isMaster): ?><div class="bic-note">Só o administrador da empresa altera os celulares e os resumos programados.</div><?php endif; ?>
   <fieldset <?= $isMaster ? '' : 'disabled' ?> style="border:0;padding:0;margin:0">
@@ -237,11 +237,11 @@ admin_topbar('Nexa Brain com IA', 'ia_configuracoes');
 
 <section class="bic-card">
   <h2>Últimas perguntas</h2>
-  <div class="bic-muted">As respostas não ficam visíveis aqui: só quem perguntou as vê.</div>
+  <div class="bic-muted">Cada pessoa vê aqui só o texto das próprias perguntas; as respostas ficam só com quem perguntou.</div>
   <?php if (!$log): ?><div class="bic-muted" style="margin-top:10px">Nenhuma pergunta ainda.</div><?php else: ?>
   <table class="bic-table"><thead><tr><th>Quando</th><th>Onde</th><th>Usuário</th><th>Pergunta</th><th>Situação</th><th>Tokens</th></tr></thead><tbody>
   <?php foreach ($log as $l): ?>
-    <tr><td style="white-space:nowrap"><?= bic_h(date('d/m H:i', strtotime((string)$l['created_at']))) ?></td><td><?= bic_h($canalLabel[(string)$l['canal']] ?? $l['canal']) ?></td><td><?= bic_h($l['nome']) ?></td><td><?= bic_h(mb_strimwidth((string)$l['pergunta'], 0, 140, '…', 'UTF-8')) ?></td>
+    <tr><td style="white-space:nowrap"><?= bic_h(date('d/m H:i', strtotime((string)$l['created_at']))) ?></td><td><?= bic_h($canalLabel[(string)$l['canal']] ?? $l['canal']) ?></td><td><?= bic_h($l['nome']) ?></td><td><?= (int)$l['user_id'] === $selfId || (string)$l['canal'] === 'AGENDADO' ? bic_h(mb_strimwidth((string)$l['pergunta'], 0, 140, '…', 'UTF-8')) : '<span class="bic-muted">🔒 restrita a quem perguntou</span>' ?></td>
       <td><?= (int)$l['ok'] === 1 ? '<span class="bic-chip">ok</span>' : '<span class="bic-chip err" title="' . bic_h((string)$l['erro']) . '">' . bic_h(mb_strimwidth((string)($l['erro'] ?: 'falhou'), 0, 40, '…', 'UTF-8')) . '</span>' ?></td>
       <td style="white-space:nowrap"><?= number_format((int)$l['tokens_in'] + (int)$l['tokens_out'], 0, ',', '.') ?></td></tr>
   <?php endforeach; ?>

@@ -31,7 +31,7 @@ import { URL, fileURLToPath } from 'node:url';
 import QRCode from 'qrcode';
 import pino from 'pino';
 
-const SERVICE_VERSION = 'engine-1.11';
+const SERVICE_VERSION = 'engine-1.12';
 const HOST = process.env.HOST || '127.0.0.1';
 const PORT = Number(process.env.PORT || 3333);
 const DATA_DIR = process.env.DATA_DIR || '/var/lib/nexa-wa';
@@ -46,6 +46,7 @@ const BROWSER_NAME = String(process.env.BROWSER_NAME || 'Nexa Próspero');
 const WEBHOOK_URL = String(process.env.INBOUND_WEBHOOK_URL || '').trim();
 const WEBHOOK_HOST = String(process.env.INBOUND_WEBHOOK_HOST || '').trim();
 const WEBHOOK_SECRET = String(process.env.INBOUND_WEBHOOK_SECRET || '').trim();
+// engine-1.12: POST /clear-for-me = "apagar para mim" no aparelho da empresa (conversa com a IA do Nexa Brain).
 // engine-1.11: arquivos de até 64 MB (o Base64 do envio ocupa cerca de 4/3 do arquivo).
 const MAX_DOCUMENT_BYTES = 64 * 1024 * 1024;
 const MAX_MEDIA_BYTES = 64 * 1024 * 1024;
@@ -1104,6 +1105,47 @@ const routes = {
     const to = normalizePhone(body.to);
     const sent = await sendContent(sid, to, body.jid, { delete: { remoteJid: '', fromMe: true, id } }, {});
     sendJson(res, 200, { ok: true, company_id: sid, jid: sent.jid, message_id: id });
+  },
+
+  // "Apagar para mim": tira mensagens do celular/WhatsApp Web da EMPRESA (a outra pessoa continua com
+  // as dela). Usado nas perguntas ao Nexa Brain com IA, que não devem ficar no aparelho da empresa.
+  // body.messages = [{jid, id, from_me, timestamp (segundos)}] (até 10).
+  'POST /clear-for-me': async (req, res, body) => {
+    const sid = safeId(body.company_id);
+    if (!isCompany(req, sid)) return denied(res);
+    const items = (Array.isArray(body.messages) ? body.messages : []).slice(0, 10).map((m) => ({
+      jid: String(m?.jid || '').trim(),
+      id: String(m?.id || '').replace(/[^0-9A-Za-z_-]/g, '').slice(0, 80),
+      fromMe: Boolean(m?.from_me),
+      ts: Math.floor(Number(m?.timestamp || 0)) || Math.floor(Date.now() / 1000),
+    })).filter((m) => m.id && /^[0-9]{5,20}(:[0-9]+)?@(s\.whatsapp\.net|lid)$/.test(m.jid));
+    if (!items.length) return sendJson(res, 400, { ok: false, error: 'Informe as mensagens (jid e id).' });
+    const state = getState(sid);
+    await waitConnected(state, WAIT_READY_MS);
+    if (!state.sock || state.status !== 'connected') return sendJson(res, 409, { ok: false, error: 'WhatsApp desconectado.' });
+    let cleared = 0;
+    const errors = [];
+    // Marca como lida (some o número de não lidas) com a última mensagem recebida.
+    const lastIn = items.filter((m) => !m.fromMe).pop();
+    if (lastIn) {
+      try { await state.sock.chatModify({ markRead: true, lastMessages: [{ key: { remoteJid: lastIn.jid, id: lastIn.id, fromMe: false }, messageTimestamp: lastIn.ts }] }, lastIn.jid); } catch (_) {}
+    }
+    for (const m of items) {
+      const key = { remoteJid: m.jid, id: m.id, fromMe: m.fromMe };
+      try {
+        await state.sock.chatModify({ deleteForMe: { deleteMedia: true, key, timestamp: m.ts } }, m.jid);
+        cleared += 1;
+      } catch (error) {
+        // Versões antigas da Baileys: formato "clear" com a lista de mensagens.
+        try {
+          await state.sock.chatModify({ clear: { messages: [{ id: m.id, fromMe: m.fromMe, timestamp: String(m.ts) }] } }, m.jid);
+          cleared += 1;
+        } catch (error2) {
+          errors.push(String(error2?.message || error?.message || error2).slice(0, 120));
+        }
+      }
+    }
+    sendJson(res, 200, { ok: cleared > 0, company_id: sid, cleared, ...(errors.length ? { errors } : {}) });
   },
 
   // Edita o texto de uma mensagem enviada pela empresa (o WhatsApp aceita até 15 minutos depois do envio).

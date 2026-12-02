@@ -601,6 +601,57 @@ if (!function_exists('bia_explicar_alerta')) {
   }
 }
 
+/* ---------------------------------------------------------------- WhatsApp (envio restrito) */
+
+if (!function_exists('bia_wa_send')) {
+  /**
+   * Envia uma resposta/resumo da IA pelo WhatsApp da empresa SEM passar pela fila, sem "Mostrar envios"
+   * no Atendimento e sem gravar o texto no histórico de envios (fica "[conteúdo restrito]").
+   * Depois apaga do aparelho da empresa ("apagar para mim", motor engine-1.12 rota /clear-for-me) a
+   * mensagem enviada e as de $limpar ([{jid, id, from_me, timestamp}] = a pergunta recebida); a pessoa
+   * continua com tudo no celular dela. Motor antigo ou API Oficial: só não apaga.
+   * Testes: $GLOBALS['NEXA_BIA_WA_FAKE'] = function(string $rota, array $payload): array.
+   */
+  function bia_wa_send(PDO $pdo, int $companyId, string $tel, string $text, string $tipo, array $limpar = []): bool {
+    $fake = $GLOBALS['NEXA_BIA_WA_FAKE'] ?? null;
+    $err = '';
+    $res = [];
+    $cfg = ['provider' => 'QRCODE'];
+    try {
+      if (is_callable($fake)) {
+        $sid = (string)$companyId;
+        $req = static fn(string $path, array $payload): array => (array)$fake($path, $payload);
+      } else {
+        if (!function_exists('whatsapp_api_request') && is_file(__DIR__ . '/whatsapp_service.php')) require_once __DIR__ . '/whatsapp_service.php';
+        $cfg = whatsapp_load_config($pdo, $companyId);
+        if (empty($cfg['enabled'])) throw new RuntimeException('WhatsApp da empresa desligado.');
+        $sid = whatsapp_service_company_id($cfg, $companyId);
+        $req = static fn(string $path, array $payload): array => whatsapp_api_request(array_merge($cfg, ['timeout_seconds' => 30]), 'POST', $path, $payload);
+      }
+      $res = $req('/send', ['company_id' => $sid, 'to' => $tel, 'message' => mb_substr($text, 0, 3800, 'UTF-8')]);
+      $ok = !empty($res['ok']);
+      if (!$ok) $err = (string)($res['error'] ?? 'Falha no envio');
+    } catch (Throwable $e) {
+      $ok = false;
+      $err = $e->getMessage();
+    }
+    if (!is_callable($fake) && function_exists('whatsapp_log')) {
+      whatsapp_log($pdo, $companyId, null, $tipo, $tel, '[Nexa Brain com IA: conteúdo restrito a quem perguntou]', $ok ? 'sent' : 'error', $err);
+    }
+    if ($ok && ($cfg['provider'] ?? '') !== 'OFICIAL') {
+      $msgs = [];
+      foreach ($limpar as $m) if (!empty($m['jid']) && !empty($m['id'])) $msgs[] = $m;
+      if (!empty($res['message_id']) && !empty($res['jid'])) $msgs[] = ['jid' => (string)$res['jid'], 'id' => (string)$res['message_id'], 'from_me' => true, 'timestamp' => time()];
+      if ($msgs) {
+        try { $req('/clear-for-me', ['company_id' => $sid, 'messages' => $msgs]); }
+        catch (Throwable $e) { /* motor antigo (sem a rota): a conversa só fica no aparelho */ }
+      }
+    }
+    if (!$ok) error_log('[brain_ia] whatsapp: ' . $err);
+    return $ok;
+  }
+}
+
 /* ---------------------------------------------------------------- WhatsApp (perguntas) */
 
 if (!function_exists('bia_whatsapp_hook')) {
@@ -609,7 +660,7 @@ if (!function_exists('bia_whatsapp_hook')) {
    * Se a mensagem for de um número autorizado e começar com a palavra-chave, responde com a IA
    * e devolve a descrição para o log (a conversa NÃO fica no Atendimento). Senão devolve null.
    */
-  function bia_whatsapp_hook(PDO $pdo, int $companyId, string $phone, string $text, string $type, string $messageId): ?string {
+  function bia_whatsapp_hook(PDO $pdo, int $companyId, string $phone, string $text, string $type, string $messageId, string $replyJid = '', int $timestamp = 0): ?string {
     if ($type !== 'text' || $phone === '' || $text === '' || !bia_ready($pdo)) return null;
     try { $cfg = bia_config($pdo, $companyId); } catch (Throwable $e) { return null; }
     if (empty($cfg['whatsapp']['enabled']) || !$cfg['whatsapp']['numeros']) return null;
@@ -646,12 +697,9 @@ if (!function_exists('bia_whatsapp_hook')) {
       if (!$r['ok']) bia_log_update($pdo, $companyId, $logId, ['user_id' => $userId, 'pergunta' => $question, 'ok' => false, 'erro' => mb_substr((string)$r['answer'], 0, 250)]);
     }
     if (function_exists('nexa_is_homologacao') && nexa_is_homologacao()) return 'brain ia: respondido (homologação, não enviado)';
-    if (!function_exists('whatsapp_queue_message') && is_file(__DIR__ . '/whatsapp_service.php')) require_once __DIR__ . '/whatsapp_service.php';
-    try {
-      if (function_exists('whatsapp_queue_message')) whatsapp_queue_message($pdo, $companyId, $tel, mb_substr($reply, 0, 3500, 'UTF-8'), 'brain_ia');
-    } catch (Throwable $e) {
-      error_log('[brain_ia] whatsapp: ' . $e->getMessage());
-    }
+    // A pergunta também sai do aparelho da empresa (fica só no celular de quem perguntou).
+    $limpar = $messageId !== '' && $replyJid !== '' ? [['jid' => $replyJid, 'id' => $messageId, 'from_me' => false, 'timestamp' => $timestamp > 0 ? $timestamp : time()]] : [];
+    bia_wa_send($pdo, $companyId, $tel, mb_substr($reply, 0, 3500, 'UTF-8'), 'brain_ia', $limpar);
     return 'brain ia: respondido';
   }
 }
@@ -692,11 +740,9 @@ if (!function_exists('bia_report_send')) {
     if ($err !== '') return ['whatsapp' => 0, 'email' => 0, 'aviso' => $err];
     if ($homolog) return ['whatsapp' => 0, 'email' => 0, 'aviso' => 'Homologação: WhatsApp e e-mail não enviam (simulado).', 'texto' => $txt];
     if ($ag['whatsapp']) {
-      if (!function_exists('whatsapp_queue_message') && is_file(__DIR__ . '/whatsapp_service.php')) require_once __DIR__ . '/whatsapp_service.php';
       $msg = '📊 *' . $titulo . "*\n\n" . bia_format_whatsapp($txt) . "\n\n_Resumo gerado pelo Nexa Brain com IA._";
       foreach ($ag['whatsapp'] as $tel) {
-        try { if (function_exists('whatsapp_queue_message') && whatsapp_queue_message($pdo, $companyId, $tel, mb_substr($msg, 0, 3800, 'UTF-8'), 'brain_ia_resumo')) $out['whatsapp']++; }
-        catch (Throwable $e) { error_log('[brain_ia] resumo whatsapp: ' . $e->getMessage()); }
+        if (bia_wa_send($pdo, $companyId, $tel, $msg, 'brain_ia_resumo')) $out['whatsapp']++;
       }
       if ($out['whatsapp'] === 0) $avisos[] = 'O WhatsApp da empresa não está ligado ou recusou a mensagem.';
     }

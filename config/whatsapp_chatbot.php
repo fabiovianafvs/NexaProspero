@@ -1842,7 +1842,7 @@ if (!function_exists('whatsapp_bot_handle')) {
         $biaCfg = config_store_get($pdo, $companyId, 'brain_ia');
         if (is_array($biaCfg) && !empty($biaCfg['whatsapp']['enabled'])) {
           require_once __DIR__ . '/brain_ia.php';
-          $biaDone = bia_whatsapp_hook($pdo, $companyId, $phone, $text, $type, $messageId);
+          $biaDone = bia_whatsapp_hook($pdo, $companyId, $phone, $text, $type, $messageId, $contact, (int)($payload['timestamp'] ?? 0));
           if ($biaDone !== null) return $biaDone;
         }
       } catch (Throwable $e) {
