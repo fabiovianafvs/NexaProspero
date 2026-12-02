@@ -94,7 +94,8 @@ if (!function_exists('brain_actions_history_add')) {
 if (!function_exists('brain_actions_modulos_ocultos')) {
   /**
    * Módulos cujas regras/alertas não aparecem para a empresa (módulo do SaaS desligado).
-   * Hoje: 'ponto' (Nexa Ponto, módulo ponto_eletronico). As regras continuam sendo avaliadas e
+   * Hoje: 'ponto' (Nexa Ponto, módulo ponto_eletronico) e 'tarefas' (Rotinas e Tarefas, módulo
+   * rotinas_tarefas). As regras continuam sendo avaliadas e
    * não detectam nada, então os alertas antigos são resolvidos sozinhos na próxima análise.
    */
   function brain_actions_modulos_ocultos(PDO $pdo, int $companyId): array {
@@ -104,10 +105,16 @@ if (!function_exists('brain_actions_modulos_ocultos')) {
     try {
       if (!function_exists('saas_company_has_module') && is_file(__DIR__ . '/saas_modules.php')) require_once __DIR__ . '/saas_modules.php';
       if (!function_exists('saas_company_has_module') || !saas_company_has_module($pdo, $companyId, 'ponto_eletronico')) $ocultos[] = 'ponto';
+      if (!function_exists('saas_company_has_module') || !saas_company_has_module($pdo, $companyId, 'rotinas_tarefas')) $ocultos[] = 'tarefas';
     } catch (Throwable $e) {
-      $ocultos[] = 'ponto';
+      $ocultos = ['ponto', 'tarefas'];
     }
     return $cache[$companyId] = $ocultos;
+  }
+  /** Trecho " AND module_code NOT IN (...)" com os módulos ocultos da empresa ('' = nenhum). Códigos fixos. */
+  function brain_actions_ocultos_sql(PDO $pdo, int $companyId, string $col = 'module_code'): string {
+    $o = array_values(array_filter(brain_actions_modulos_ocultos($pdo, $companyId), static fn($m) => preg_match('/^[a-z_]+$/', (string)$m)));
+    return $o ? ' AND ' . $col . " NOT IN ('" . implode("','", $o) . "')" : '';
   }
 }
 
@@ -156,6 +163,9 @@ if (!function_exists('brain_actions_setting_labels')) {
       'days_ahead' => ['label'=>'Avisar com quantos dias de antecedência','step'=>'1','min'=>'1','max'=>'180'],
       'day_of_month' => ['label'=>'Alertar a partir do dia do mês','step'=>'1','min'=>'1','max'=>'28'],
       'min_events' => ['label'=>'Dias com uso fora da jornada para alertar','step'=>'1','min'=>'1','max'=>'31'],
+      'min_count' => ['label'=>'Vezes não feita no período para alertar','step'=>'1','min'=>'1','max'=>'31'],
+      'min_pct' => ['label'=>'% mínimo de tarefas feitas no prazo','step'=>'1','min'=>'1','max'=>'100'],
+      'min_tasks' => ['label'=>'Mínimo de tarefas no período para avaliar','step'=>'1','min'=>'1','max'=>'500'],
     ];
   }
 }
@@ -272,6 +282,12 @@ if (!function_exists('brain_actions_detect_rule')) {
     if (str_starts_with($code, 'PONTO_')) {
       if (is_file(__DIR__ . '/ponto_brain.php')) require_once __DIR__ . '/ponto_brain.php';
       return function_exists('ponto_brain_detectar') ? ponto_brain_detectar($pdo, $companyId, $code, $settings) : [];
+    }
+
+    // Rotinas e Tarefas (V4): regras TAREFAS_* só detectam com o módulo rotinas_tarefas ligado.
+    if (str_starts_with($code, 'TAREFAS_')) {
+      if (is_file(__DIR__ . '/tarefas_brain.php')) require_once __DIR__ . '/tarefas_brain.php';
+      return function_exists('tarefas_brain_detectar') ? tarefas_brain_detectar($pdo, $companyId, $code, $settings) : [];
     }
 
     if ($code === 'NEGATIVE_MARGIN_PRODUCT') {
@@ -576,7 +592,7 @@ if (!function_exists('brain_actions_counts')) {
           SUM(severity='critical') critical,SUM(severity='high') high,SUM(severity='warning') warning,
           SUM(severity='opportunity') opportunity,SUM(severity='info') info,
           COALESCE(SUM(financial_impact),0) financial_impact
-        FROM brain_alerts WHERE company_id=? AND status='open'" . (in_array('ponto', brain_actions_modulos_ocultos($pdo, $companyId), true) ? " AND module_code<>'ponto'" : ''), [$companyId]);
+        FROM brain_alerts WHERE company_id=? AND status='open'" . brain_actions_ocultos_sql($pdo, $companyId), [$companyId]);
       foreach ($base as $key=>$value) $base[$key] = isset($row[$key]) ? ($key === 'financial_impact' ? (float)$row[$key] : (int)$row[$key]) : $value;
     } catch (Throwable $e) {}
     return $base;
@@ -590,7 +606,7 @@ if (!function_exists('brain_actions_list')) {
     if (!in_array($status,$allowed,true)) $status = 'open';
     $params = [$companyId];
     $where = 'company_id=?';
-    if (in_array('ponto', brain_actions_modulos_ocultos($pdo, $companyId), true)) $where .= " AND module_code<>'ponto'";
+    $where .= brain_actions_ocultos_sql($pdo, $companyId);
     if ($status !== 'all') { $where .= ' AND status=?'; $params[] = $status; }
     return brain_actions_query_rows($pdo, "SELECT * FROM brain_alerts WHERE {$where}
       ORDER BY FIELD(severity,'critical','high','warning','opportunity','info'),financial_impact DESC,last_detected_at DESC,id DESC

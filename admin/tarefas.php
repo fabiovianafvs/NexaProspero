@@ -102,5 +102,14 @@ $item = static function (array $r) use ($escopo, $uid, $selfUrl, $pdo, $cid): st
   </details>
 <?php endif; ?>
 <?php
-tf_task_modal($pdo, $cid, $uid, $gestor, null, $selfUrl);
+// V4: "Criar tarefa" a partir de um alerta do Nexa Brain (brain.php / brain_alertas.php) abre o formulário preenchido.
+$brainPreset = [];
+$brainId = (int)($_GET['brain'] ?? 0);
+if ($brainId > 0) {
+  $alerta = tf_brain_alert($pdo, $cid, $brainId);
+  if ($alerta) $brainPreset = tf_brain_preset($alerta);
+  else echo '<div class="tf-msg warn">Alerta do Nexa Brain não encontrado.</div>';
+}
+tf_task_modal($pdo, $cid, $uid, $gestor, null, $selfUrl, $brainPreset);
+if ($brainPreset) echo '<script>document.addEventListener("DOMContentLoaded",function(){tfOpen("tf-task-modal");});</script>';
 tf_end();

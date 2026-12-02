@@ -15,6 +15,7 @@ if (!function_exists('tf_menu_items')) {
       'quadro' => ['Quadro da equipe', 'tarefas_quadro.php', 'tarefas_equipe', 'tarefas_quadro'],
       'rotinas' => ['Rotinas', 'tarefas_rotinas.php', 'tarefas_equipe', 'tarefas_rotinas'],
       'setores' => ['Setores', 'tarefas_setores.php', 'tarefas_equipe', 'tarefas_setores'],
+      'config' => ['Avisos', 'tarefas_config.php', 'tarefas_equipe', 'tarefas_config'],
     ];
   }
   function tf_perm(PDO $pdo, string $perm): bool {
@@ -288,7 +289,8 @@ if (!function_exists('tf_task_modal')) {
   <form method="post" action="tarefa.php" enctype="multipart/form-data">
     <?= tf_csrf_field() ?>
     <input type="hidden" name="action" value="save"><input type="hidden" name="id" value="<?= $id ?>"><input type="hidden" name="back" value="<?= tf_h($back) ?>">
-    <div class="tf-mh"><h3><?= $id ? 'Alterar tarefa #' . $id : 'Nova tarefa' ?></h3><button type="button" class="tf-x" onclick="this.closest('dialog').close()" aria-label="Fechar">×</button></div>
+    <?php if (!$id && (int)($preset['brain_alert_id'] ?? 0) > 0): ?><input type="hidden" name="brain_alert_id" value="<?= (int)$preset['brain_alert_id'] ?>"><?php endif; ?>
+    <div class="tf-mh"><h3><?= $id ? 'Alterar tarefa #' . $id : ((int)($preset['brain_alert_id'] ?? 0) > 0 ? '🧠 Nova tarefa a partir do alerta do Brain' : 'Nova tarefa') ?></h3><button type="button" class="tf-x" onclick="this.closest('dialog').close()" aria-label="Fechar">×</button></div>
     <div class="tf-mb">
       <div class="tf-grid">
         <label class="f s2">O que precisa ser feito *<input type="text" name="titulo" maxlength="160" required value="<?= tf_h($t['titulo'] ?? ($preset['titulo'] ?? '')) ?>" placeholder="Ex.: Conferir a validade dos iogurtes da geladeira 2" autofocus></label>

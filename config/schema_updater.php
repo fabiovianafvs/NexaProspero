@@ -970,6 +970,16 @@ if (!function_exists('nexa_schema_updater_registry')) {
         'sha256' => '1895fa3e0b272f1c79fef38b68b8b86e56c707dcf74b3910f780b041bf7db3bc',
         'order' => 202612020200,
       ],
+      [
+        'id' => '20261202_rotinas_tarefas_v3',
+        'module' => 'rotinas_tarefas',
+        'version' => 202612020300,
+        'label' => 'Rotinas e Tarefas v3',
+        'description' => 'Instala as regras de tarefas no Nexa Brain (tarefas atrasadas, rotina não feita, tarefas de setor sem ninguém pegar e cumprimento baixo). Só funciona com a Central de Ações do Brain instalada; não cria nem altera tabelas.',
+        'file' => __DIR__ . '/../db/20261202_rotinas_tarefas_v3.sql',
+        'sha256' => 'd6aa4be4f4b58af576a91b0b82928c69b2fd37acc4461cd9d766d3e7576768d9',
+        'order' => 202612020300,
+      ],
     ];
   }
 }

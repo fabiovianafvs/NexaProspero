@@ -418,6 +418,58 @@ if (!function_exists('tf_itens')) {
   }
 }
 
+if (!function_exists('tf_brain_alert')) {
+  /** Alerta do Nexa Brain da empresa (para criar tarefa a partir dele). null = não existe / Brain não instalado. */
+  function tf_brain_alert(PDO $pdo, int $companyId, int $alertId): ?array {
+    if ($alertId <= 0) return null;
+    try {
+      $st = $pdo->prepare('SELECT id, module_code, severity, title, description, recommendation, action_url, status FROM brain_alerts WHERE company_id = ? AND id = ? LIMIT 1');
+      $st->execute([$companyId, $alertId]);
+      $a = $st->fetch(PDO::FETCH_ASSOC) ?: null;
+      // Só telas do próprio painel (ex.: "ponto_tratamento.php?so=1").
+      if ($a && !preg_match('/^[a-z0-9_]+\.php(\?[A-Za-z0-9_=&%.,\[\]+-]*)?$/', (string)$a['action_url'])) $a['action_url'] = '';
+      return $a;
+    } catch (Throwable $e) {
+      return null;
+    }
+  }
+  /** Anotação no histórico do alerta do Brain (nunca bloqueia). */
+  function tf_brain_note(PDO $pdo, int $companyId, int $alertId, string $note, int $userId = 0): void {
+    try {
+      if (!function_exists('brain_actions_history_add') && is_file(__DIR__ . '/brain_actions.php')) require_once __DIR__ . '/brain_actions.php';
+      if (function_exists('brain_actions_history_add')) brain_actions_history_add($pdo, $alertId, $companyId, 'tarefa', null, null, $note, $userId ?: null);
+    } catch (Throwable $e) {
+      error_log('[tarefas] brain: ' . $e->getMessage());
+    }
+  }
+  /** Tarefa mais recente criada para cada alerta: [alert_id => ['id', 'status']]. */
+  function tf_brain_tarefas(PDO $pdo, int $companyId, array $alertIds): array {
+    $ids = array_values(array_unique(array_filter(array_map('intval', $alertIds))));
+    if (!$ids || !tf_ready($pdo)) return [];
+    try {
+      $st = $pdo->prepare("SELECT id, origem_ref, status FROM rt_tarefas WHERE company_id = ? AND origem = 'BRAIN' AND origem_ref IN (" . implode(',', array_fill(0, count($ids), '?')) . ') ORDER BY id');
+      $st->execute(array_merge([$companyId], array_map('strval', $ids)));
+      $out = [];
+      foreach ($st->fetchAll(PDO::FETCH_ASSOC) ?: [] as $r) $out[(int)$r['origem_ref']] = ['id' => (int)$r['id'], 'status' => (string)$r['status']];
+      return $out;
+    } catch (Throwable $e) {
+      return [];
+    }
+  }
+  /** Valores iniciais do formulário de tarefa a partir do alerta. */
+  function tf_brain_preset(array $a): array {
+    $desc = trim((string)$a['description']);
+    if (trim((string)($a['recommendation'] ?? '')) !== '') $desc .= "\n\nAção recomendada: " . trim((string)$a['recommendation']);
+    $desc .= "\n\n(Alerta do Nexa Brain #" . (int)$a['id'] . ')';
+    return [
+      'titulo' => mb_substr(trim((string)$a['title']), 0, 160),
+      'descricao' => mb_substr($desc, 0, 5000),
+      'prioridade' => in_array((string)$a['severity'], ['critical', 'high'], true) ? 'ALTA' : 'NORMAL',
+      'brain_alert_id' => (int)$a['id'],
+    ];
+  }
+}
+
 if (!function_exists('tf_save')) {
   /**
    * Cria ($id = 0) ou altera uma tarefa. $in: titulo, descricao, responsavel_id, setor_id, prioridade,
@@ -447,14 +499,20 @@ if (!function_exists('tf_save')) {
     if ($resp === 0 && $setor === 0) $resp = $uid; // sem responsável e sem setor = para quem criou
     // Checklist (V2): só quando o formulário traz o campo; um item por linha, "(foto)" no fim = exige foto.
     $checklist = (array_key_exists('checklist', $in) && tf_v2_ready($pdo)) ? tf_itens_parse((string)$in['checklist']) : null;
+    // V4: tarefa criada a partir de um alerta do Nexa Brain (só na criação; o alerta tem de ser da empresa).
+    $brain = ($id <= 0 && (int)($in['brain_alert_id'] ?? 0) > 0) ? tf_brain_alert($pdo, $companyId, (int)$in['brain_alert_id']) : null;
     $now = date('Y-m-d H:i:s');
 
     if ($id <= 0) {
       $pdo->prepare('INSERT INTO rt_tarefas (company_id, titulo, descricao, responsavel_id, setor_id, prioridade, prazo, prazo_com_hora, exige_foto, status, origem, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)')
-        ->execute([$companyId, $titulo, $descricao !== '' ? $descricao : null, $resp ?: null, $setor ?: null, $prioridade, $prazo, $comHora, $exigeFoto, 'A_FAZER', 'MANUAL', $uid ?: null, $now]);
+        ->execute([$companyId, $titulo, $descricao !== '' ? $descricao : null, $resp ?: null, $setor ?: null, $prioridade, $prazo, $comHora, $exigeFoto, 'A_FAZER', $brain ? 'BRAIN' : 'MANUAL', $uid ?: null, $now]);
       $id = (int)$pdo->lastInsertId();
       $quem = $resp ? tf_user_name($pdo, $companyId, $resp) : ('setor ' . ($setores[$setor]['nome'] ?? ''));
-      tf_event($pdo, $companyId, $id, $uid, 'CRIADA', 'Tarefa criada para ' . $quem . '.');
+      tf_event($pdo, $companyId, $id, $uid, 'CRIADA', 'Tarefa criada para ' . $quem . ($brain ? ' a partir de um alerta do Nexa Brain' : '') . '.');
+      if ($brain) {
+        $pdo->prepare('UPDATE rt_tarefas SET origem_ref = ? WHERE company_id = ? AND id = ?')->execute([(string)(int)$brain['id'], $companyId, $id]);
+        tf_brain_note($pdo, $companyId, (int)$brain['id'], 'Tarefa #' . $id . ' criada para ' . $quem . ' por ' . tf_user_name($pdo, $companyId, $uid) . '.', $uid);
+      }
       if ($checklist) tf_itens_sync($pdo, $companyId, $id, $checklist);
       $t = tf_get($pdo, $companyId, $id);
       if ($t && $resp) tf_notify($pdo, $companyId, $uid, $resp, tf_notify_text($t, '📋 Nova tarefa para você'));
@@ -541,6 +599,7 @@ if (!function_exists('tf_set_status')) {
     }
     $t = tf_get($pdo, $companyId, $id);
     if ($t) {
+      if ($novo === 'CONCLUIDA' && (string)$t['origem'] === 'BRAIN' && (int)$t['origem_ref'] > 0) tf_brain_note($pdo, $companyId, (int)$t['origem_ref'], 'Tarefa #' . $id . ' concluída por ' . tf_user_name($pdo, $companyId, $uid) . '.', $uid);
       if ($novo === 'CONCLUIDA' && (string)$t['origem'] !== 'ROTINA') tf_notify($pdo, $companyId, $uid, (int)$t['created_by'], tf_notify_text($t, '✅ Tarefa concluída por ' . tf_user_name($pdo, $companyId, $uid)));
       if ($novo === 'CANCELADA') tf_notify($pdo, $companyId, $uid, (int)$t['responsavel_id'], tf_notify_text($t, '🚫 Tarefa cancelada'));
       if (!$open && $novo !== 'CANCELADA') tf_notify($pdo, $companyId, $uid, (int)$t['responsavel_id'], tf_notify_text($t, '↩️ Tarefa reaberta'));

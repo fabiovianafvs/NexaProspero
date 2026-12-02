@@ -17,13 +17,13 @@ if (!empty($_SESSION['brain_flash'])) { $flash = $_SESSION['brain_flash']; unset
 
 $statusOptions = ['open'=>'Abertos','snoozed'=>'Adiados','resolved'=>'Resolvidos','ignored'=>'Ignorados','all'=>'Todos'];
 $severityOptions = ['all'=>'Todas','critical'=>'Crítica','high'=>'Alta','warning'=>'Atenção','opportunity'=>'Oportunidade','info'=>'Informativa'];
-$moduleOptions = ['all'=>'Todos','rentabilidade'=>'Rentabilidade','estoque'=>'Estoque','financeiro'=>'Financeiro','vendas'=>'Vendas','delivery'=>'Delivery','fiscal'=>'Fiscal','ponto'=>'Ponto','brain'=>'Brain'];
+$moduleOptions = ['all'=>'Todos','rentabilidade'=>'Rentabilidade','estoque'=>'Estoque','financeiro'=>'Financeiro','vendas'=>'Vendas','delivery'=>'Delivery','fiscal'=>'Fiscal','ponto'=>'Ponto','tarefas'=>'Tarefas','brain'=>'Brain'];
 $status = (string)($_GET['status'] ?? 'open');
 $severity = (string)($_GET['severity'] ?? 'all');
 $module = (string)($_GET['module'] ?? 'all');
 if (!isset($statusOptions[$status])) $status = 'open';
 if (!isset($severityOptions[$severity])) $severity = 'all';
-if (in_array('ponto', brain_actions_modulos_ocultos($pdo, (int)COMPANY_ID), true)) unset($moduleOptions['ponto']);
+foreach (brain_actions_modulos_ocultos($pdo, (int)COMPANY_ID) as $oculto) unset($moduleOptions[$oculto]);
 if (!isset($moduleOptions[$module])) $module = 'all';
 
 $alerts = [];
@@ -35,11 +35,12 @@ if (brain_actions_schema_ready($pdo)) {
   if ($status !== 'all') { $where[] = 'status=?'; $params[] = $status; }
   if ($severity !== 'all') { $where[] = 'severity=?'; $params[] = $severity; }
   if ($module !== 'all') { $where[] = 'module_code=?'; $params[] = $module; }
-  if (in_array('ponto', brain_actions_modulos_ocultos($pdo, $companyId), true)) $where[] = "module_code<>'ponto'";
+  $ocSql = brain_actions_ocultos_sql($pdo, $companyId);
+  if ($ocSql !== '') $where[] = substr($ocSql, 5);
   $alerts = brain_actions_query_rows($pdo,'SELECT * FROM brain_alerts WHERE ' . implode(' AND ',$where)
     . " ORDER BY FIELD(status,'open','snoozed','ignored','resolved'),FIELD(severity,'critical','high','warning','opportunity','info'),last_detected_at DESC,id DESC LIMIT 100",$params);
 
-  $countRows = brain_actions_query_rows($pdo,'SELECT status,COUNT(*) total FROM brain_alerts WHERE company_id=?' . (in_array('ponto', brain_actions_modulos_ocultos($pdo, $companyId), true) ? " AND module_code<>'ponto'" : '') . ' GROUP BY status',[$companyId]);
+  $countRows = brain_actions_query_rows($pdo,'SELECT status,COUNT(*) total FROM brain_alerts WHERE company_id=?' . brain_actions_ocultos_sql($pdo, $companyId) . ' GROUP BY status',[$companyId]);
   foreach ($countRows as $row) if (isset($allCounts[(string)$row['status']])) $allCounts[(string)$row['status']] = (int)$row['total'];
 
   $ids = array_values(array_map(static fn(array $row): int => (int)$row['id'],$alerts));
@@ -56,13 +57,16 @@ if (brain_actions_schema_ready($pdo)) {
 
 $csrf = brain_actions_csrf_token('brain_actions');
 $returnUrl = 'brain_alertas.php?' . http_build_query(['status'=>$status,'severity'=>$severity,'module'=>$module]);
+// Rotinas e Tarefas (V4): "📋 Criar tarefa" em cada alerta.
+$tfBotoes = [];
+if (is_file(__DIR__ . '/_tarefas_widget.php')) { try { require_once __DIR__ . '/_tarefas_widget.php'; $tfBotoes = tf_brain_botoes($pdo, $companyId, $alerts); } catch (Throwable $e) { $tfBotoes = []; } }
 $statusLabels = ['open'=>'Aberto','snoozed'=>'Adiado','resolved'=>'Resolvido','ignored'=>'Ignorado'];
 $severityLabels = ['critical'=>'Crítico','high'=>'Alta prioridade','warning'=>'Atenção','opportunity'=>'Oportunidade','info'=>'Informativo'];
-$moduleLabels = ['rentabilidade'=>'Rentabilidade','estoque'=>'Estoque','financeiro'=>'Financeiro','vendas'=>'Vendas','delivery'=>'Delivery','fiscal'=>'Fiscal','ponto'=>'Ponto','brain'=>'Brain'];
+$moduleLabels = ['rentabilidade'=>'Rentabilidade','estoque'=>'Estoque','financeiro'=>'Financeiro','vendas'=>'Vendas','delivery'=>'Delivery','fiscal'=>'Fiscal','ponto'=>'Ponto','tarefas'=>'Tarefas','brain'=>'Brain'];
 $historyActions = [
   'detected'=>'Detectado automaticamente','auto_reopen'=>'Reaberto automaticamente','auto_resolve'=>'Resolvido automaticamente',
   'rule_disabled'=>'Resolvido porque a regra foi desativada','resolve'=>'Marcado como resolvido','snooze'=>'Adiado por 24 horas',
-  'ignore'=>'Ignorado','reopen'=>'Reaberto',
+  'ignore'=>'Ignorado','reopen'=>'Reaberto','tarefa'=>'Tarefa',
 ];
 
 admin_topbar('Central de Ações do Nexa Brain','brain');
@@ -112,6 +116,7 @@ admin_topbar('Central de Ações do Nexa Brain','brain');
             <?php if ($alert['financial_impact'] !== null): ?><div class="brain-alert-impact"><span>Valor relacionado</span><strong><?= brain_money((float)$alert['financial_impact']) ?></strong></div><?php endif; ?>
             <div class="brain-alert-buttons">
               <?php if (!empty($alert['action_url'])): ?><a href="<?= brain_alert_h(brain_actions_safe_url((string)$alert['action_url'])) ?>">Abrir ação</a><?php endif; ?>
+              <?= $tfBotoes[$aid] ?? '' ?>
               <?php if ($alertStatus==='open'): ?>
                 <form method="post" action="brain_alert_action.php"><input type="hidden" name="csrf" value="<?= brain_alert_h($csrf) ?>"><input type="hidden" name="return" value="<?= brain_alert_h($returnUrl) ?>"><input type="hidden" name="alert_id" value="<?= $aid ?>"><input type="hidden" name="action" value="resolve"><button type="submit">Resolvido</button></form>
                 <form method="post" action="brain_alert_action.php"><input type="hidden" name="csrf" value="<?= brain_alert_h($csrf) ?>"><input type="hidden" name="return" value="<?= brain_alert_h($returnUrl) ?>"><input type="hidden" name="alert_id" value="<?= $aid ?>"><input type="hidden" name="action" value="snooze"><button type="submit" class="secondary">Adiar 24h</button></form>

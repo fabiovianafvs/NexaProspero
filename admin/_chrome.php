@@ -299,6 +299,7 @@ function admin_topbar(string $title, string $active=''): void {
       'tarefas_quadro' => ['Quadro da equipe', 'tarefas_quadro.php'],
       'tarefas_rotinas' => ['Rotinas', 'tarefas_rotinas.php'],
       'tarefas_setores' => ['Setores', 'tarefas_setores.php'],
+      'tarefas_config' => ['Avisos', 'tarefas_config.php'],
     ]],
     'crm' => ['CRM','crm_atendimentos.php', [
       'crm_atendimentos' => ['Atendimento', 'crm_atendimentos.php'],

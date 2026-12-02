@@ -29,7 +29,10 @@ if (session_status() !== PHP_SESSION_ACTIVE) session_start();
 if (!empty($_SESSION['brain_flash'])) { $brainFlash = $_SESSION['brain_flash']; unset($_SESSION['brain_flash']); }
 $brainCsrf = brain_actions_csrf_token('brain_actions');
 $severityLabels = ['critical'=>'Crítico','high'=>'Alta prioridade','warning'=>'Atenção','opportunity'=>'Oportunidade','info'=>'Informativo'];
-$moduleLabels = ['rentabilidade'=>'Rentabilidade','estoque'=>'Estoque','financeiro'=>'Financeiro','vendas'=>'Vendas','delivery'=>'Delivery','fiscal'=>'Fiscal','ponto'=>'Ponto','brain'=>'Brain'];
+$moduleLabels = ['rentabilidade'=>'Rentabilidade','estoque'=>'Estoque','financeiro'=>'Financeiro','vendas'=>'Vendas','delivery'=>'Delivery','fiscal'=>'Fiscal','ponto'=>'Ponto','tarefas'=>'Tarefas','brain'=>'Brain'];
+// Rotinas e Tarefas (V4): "📋 Criar tarefa" em cada alerta.
+$tfBotoes = [];
+if (is_file(__DIR__ . '/_tarefas_widget.php')) { try { require_once __DIR__ . '/_tarefas_widget.php'; $tfBotoes = tf_brain_botoes($pdo, $companyId, $actionAlerts); } catch (Throwable $e) { $tfBotoes = []; } }
 $GLOBALS['ADMIN_LAYOUT_WIDE'] = true;
 admin_topbar('Nexa Brain', 'brain');
 ?>
@@ -114,6 +117,7 @@ admin_topbar('Nexa Brain', 'brain');
               <?php if ($alert['financial_impact'] !== null): ?><div class="brain-alert-impact"><span>Valores envolvidos</span><strong><?= brain_money((float)$alert['financial_impact']) ?></strong></div><?php endif; ?>
               <div class="brain-alert-buttons">
                 <?php if (!empty($alert['action_url'])): ?><a href="<?= brain_h((string)$alert['action_url']) ?>">Abrir ação</a><?php endif; ?>
+                <?= $tfBotoes[(int)$alert['id']] ?? '' ?>
                 <form method="post" action="brain_alert_action.php"><input type="hidden" name="csrf" value="<?= brain_h($brainCsrf) ?>"><input type="hidden" name="alert_id" value="<?= (int)$alert['id'] ?>"><input type="hidden" name="action" value="resolve"><button type="submit">Resolvido</button></form>
                 <form method="post" action="brain_alert_action.php"><input type="hidden" name="csrf" value="<?= brain_h($brainCsrf) ?>"><input type="hidden" name="alert_id" value="<?= (int)$alert['id'] ?>"><input type="hidden" name="action" value="snooze"><button type="submit" class="secondary">Adiar 24h</button></form>
                 <form method="post" action="brain_alert_action.php" onsubmit="return confirm('Ignorar este alerta até que seja reaberto manualmente?')"><input type="hidden" name="csrf" value="<?= brain_h($brainCsrf) ?>"><input type="hidden" name="alert_id" value="<?= (int)$alert['id'] ?>"><input type="hidden" name="action" value="ignore"><button type="submit" class="ghost">Ignorar</button></form>

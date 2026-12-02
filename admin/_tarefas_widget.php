@@ -80,6 +80,35 @@ if (!function_exists('tf_widget_home')) {
   }
 }
 
+if (!function_exists('tf_brain_botoes')) {
+  /**
+   * V4: nas telas do Nexa Brain, devolve o mapa [alert_id => link HTML] "📋 Criar tarefa" (ou "📋 Tarefa #N"
+   * quando já existe). [] quando a empresa/usuário não usa Rotinas e Tarefas.
+   */
+  function tf_brain_botoes(PDO $pdo, int $companyId, array $alerts): array {
+    try {
+      [$pode] = tf_widget_context($pdo, $companyId);
+      if (!$pode || !$alerts) return [];
+      $ids = array_map(static fn($a) => (int)($a['id'] ?? 0), $alerts);
+      $map = tf_brain_tarefas($pdo, $companyId, $ids);
+      $out = [];
+      foreach ($ids as $aid) {
+        if ($aid <= 0) continue;
+        if (isset($map[$aid])) {
+          $t = $map[$aid];
+          $out[$aid] = '<a href="tarefa.php?id=' . (int)$t['id'] . '" title="Tarefa criada a partir deste alerta">📋 Tarefa #' . (int)$t['id'] . ' · ' . tf_h(tf_status_list()[$t['status']] ?? $t['status']) . '</a>';
+        } else {
+          $out[$aid] = '<a href="tarefas.php?brain=' . $aid . '" title="Passar este alerta como tarefa para alguém da equipe">📋 Criar tarefa</a>';
+        }
+      }
+      return $out;
+    } catch (Throwable $e) {
+      error_log('[tarefas] brain botões: ' . $e->getMessage());
+      return [];
+    }
+  }
+}
+
 if (!function_exists('tf_widget_ponto')) {
   /** Cartão do Bater Ponto (classes do app do ponto, pa-*). Só com a opção integrada ligada no Ponto. */
   function tf_widget_ponto(PDO $pdo, int $companyId, int $userId): string {
