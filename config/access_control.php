@@ -241,6 +241,8 @@ if (!function_exists('access_permissions_catalog')) {
       'ponto_coletores' => ['label' => 'Aparelhos de ponto (terminais)', 'group' => 'Ponto Eletrônico', 'module' => 'ponto_eletronico', 'pages' => ['ponto_coletores.php'], 'nav' => ['ponto_coletores']],
       'ponto_auditoria' => ['label' => 'Auditoria do Ponto', 'group' => 'Ponto Eletrônico', 'module' => 'ponto_eletronico', 'pages' => ['ponto_auditoria.php'], 'nav' => ['ponto_auditoria']],
       'ponto_configuracoes' => ['label' => 'Configurações do Ponto', 'group' => 'Ponto Eletrônico', 'module' => 'ponto_eletronico', 'pages' => ['ponto_configuracoes.php'], 'nav' => ['ponto_configuracoes']],
+      'tarefas' => ['label' => 'Minhas tarefas (ver, criar para si/para o seu setor e trabalhar nas próprias tarefas)', 'group' => 'Rotinas e Tarefas', 'module' => 'rotinas_tarefas', 'pages' => ['tarefas.php', 'tarefa.php', 'tarefas_api.php', 'tarefa_arquivo.php'], 'nav' => ['tarefas']],
+      'tarefas_equipe' => ['label' => 'Tarefas da equipe (quadro de todos, passar tarefas para qualquer pessoa e setores)', 'group' => 'Rotinas e Tarefas', 'module' => 'rotinas_tarefas', 'pages' => ['tarefas_quadro.php', 'tarefas_setores.php', 'tarefas.php', 'tarefa.php', 'tarefas_api.php', 'tarefa_arquivo.php'], 'nav' => ['tarefas_quadro', 'tarefas_setores']],
 
       // Funções sem item de menu próprio
       'financeiro_baixar_receber' => ['label' => 'Baixar contas a receber', 'group' => 'Funções financeiras', 'module' => 'financeiro'],
@@ -559,6 +561,7 @@ if (!function_exists('access_admin_nav_allowed')) {
       'whatsapp' => ['whatsapp','whatsapp_modelos','whatsapp_fila','whatsapp_atendimento','whatsapp_painel','whatsapp_ao_vivo','whatsapp_campanhas','whatsapp_cobrancas','whatsapp_chatbot'],
       'ponto' => ['ponto_marcar','ponto_painel','ponto_marcacoes','ponto_tratamento','ponto_ocorrencias','ponto_banco_horas','ponto_fechamento','ponto_arquivos','ponto_acesso','ponto_biometria','ponto_tipos_ocorrencia','ponto_coletores','ponto_colaboradores','ponto_departamentos','ponto_cargos','ponto_estabelecimentos','ponto_jornadas','ponto_escalas','ponto_locais','ponto_feriados','ponto_auditoria','ponto_configuracoes'],
       'transporte' => ['cte_documentos','transp_veiculos','transp_motoristas','transp_configuracoes'],
+      'tarefas' => ['tarefas','tarefas_equipe'],
       'orcamento' => ['orcamentos','orcamento_novo'],
       'contratos' => ['contratos','contratos_gerar'],
       'compras' => ['compras_assistente','compras_listas','compras_cotacoes','compras_pedidos','compras_painel','compras_alertas','compras_fornecedores_avaliacao','compras_fornecedores_ranking','compras_fornecedores_ranking_config','compras_historico_precos'],

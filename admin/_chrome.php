@@ -294,6 +294,11 @@ function admin_topbar(string $title, string $active=''): void {
       'ponto_auditoria' => ['Auditoria', 'ponto_auditoria.php'],
       'ponto_configuracoes' => ['Configurações', 'ponto_configuracoes.php'],
     ]],
+    'tarefas' => ['Rotinas e Tarefas','tarefas.php', [
+      'tarefas' => ['Minhas tarefas', 'tarefas.php'],
+      'tarefas_quadro' => ['Quadro da equipe', 'tarefas_quadro.php'],
+      'tarefas_setores' => ['Setores', 'tarefas_setores.php'],
+    ]],
     'crm' => ['CRM','crm_atendimentos.php', [
       'crm_atendimentos' => ['Atendimento', 'crm_atendimentos.php'],
       'crm_kanban' => ['Kanban', 'crm_kanban.php'],

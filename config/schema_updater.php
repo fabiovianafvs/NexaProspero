@@ -950,6 +950,16 @@ if (!function_exists('nexa_schema_updater_registry')) {
         'sha256' => 'c93d124c2113d4c2d2b04553478b0c6533102f2f68f7ef91a37ccac576eee9f2',
         'order' => 202612010300,
       ],
+      [
+        'id' => '20261202_rotinas_tarefas_v1',
+        'module' => 'rotinas_tarefas',
+        'version' => 202612020100,
+        'label' => 'Rotinas e Tarefas v1',
+        'description' => 'Cria as tabelas de Rotinas e Tarefas (V1 Tarefas): tarefas com responsável, setor, prioridade e prazo, histórico com comentários e fotos, e setores com as pessoas de cada um. Não altera tabelas existentes.',
+        'file' => __DIR__ . '/../db/20261202_rotinas_tarefas_v1.sql',
+        'sha256' => 'd9f392841936271ead8a524505461bdbec7994dd2e09271e91d8b198a0a95fc0',
+        'order' => 202612020100,
+      ],
     ];
   }
 }
