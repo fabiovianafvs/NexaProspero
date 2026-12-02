@@ -81,9 +81,10 @@ if (!function_exists('tf_widget_home')) {
 }
 
 if (!function_exists('tf_widget_ponto')) {
-  /** Cartão do Bater Ponto (classes do app do ponto, pa-*). */
+  /** Cartão do Bater Ponto (classes do app do ponto, pa-*). Só com a opção integrada ligada no Ponto. */
   function tf_widget_ponto(PDO $pdo, int $companyId, int $userId): string {
     try {
+      if (!tf_ponto_integrado($pdo, $companyId)) return '';
       [$pode] = tf_widget_context($pdo, $companyId);
       if (!$pode || $userId <= 0) return '';
       $h = tf_hoje($pdo, $companyId, $userId, 6);

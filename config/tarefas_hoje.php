@@ -101,9 +101,21 @@ if (!function_exists('tf_hoje')) {
   }
 }
 
+if (!function_exists('tf_ponto_integrado')) {
+  /** Ponto Eletrônico > Configurações: "Utiliza Rotinas e Tarefas integrado ao Ponto Eletrônico" (desligado por padrão). */
+  function tf_ponto_integrado(PDO $pdo, int $companyId): bool {
+    try {
+      return function_exists('ponto_config') && !empty(ponto_config($pdo, $companyId)['tarefas_integrado']);
+    } catch (Throwable $e) {
+      return false;
+    }
+  }
+}
+
 if (!function_exists('tf_ponto_resumo')) {
   /**
-   * Resumo para mostrar logo depois de bater o ponto (Bater Ponto e terminal):
+   * Resumo para mostrar logo depois de bater o ponto (Bater Ponto e terminal), só com a opção
+   * "Utiliza Rotinas e Tarefas integrado ao Ponto Eletrônico" ligada (tf_ponto_integrado):
    *  - entrada / volta do intervalo: "Suas tarefas de hoje" (só se houver);
    *  - saída: "Antes de ir embora…" com o que ficou aberto, ou "tudo certo";
    *  - saída para intervalo: nada.
@@ -111,7 +123,7 @@ if (!function_exists('tf_ponto_resumo')) {
    */
   function tf_ponto_resumo(PDO $pdo, int $companyId, int $userId, string $intencao): ?array {
     try {
-      if ($intencao === 'SAIDA_INTERVALO') return null;
+      if ($intencao === 'SAIDA_INTERVALO' || !tf_ponto_integrado($pdo, $companyId)) return null;
       [$pode] = tf_user_pode($pdo, $companyId, $userId);
       if (!$pode) return null;
       $h = tf_hoje($pdo, $companyId, $userId, 5);

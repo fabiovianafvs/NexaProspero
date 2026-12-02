@@ -88,6 +88,14 @@ ponto_start($pdo, 'ponto_configuracoes', 'Configurações do Ponto', 'Regras da 
     <p class="pt-hint">O rosto só é comparado para quem tem o rosto cadastrado em Ponto &gt; Biometria facial (com o termo de consentimento assinado). Quem não tem cadastro continua batendo o ponto normalmente, e a marcação fica como "sem rosto cadastrado". A foto e o resultado aparecem em Ponto &gt; Marcações.</p>
   </section>
   <?php endif; ?>
+  <?php if (function_exists('saas_company_has_module') && saas_company_has_module($pdo, $cid, 'rotinas_tarefas')): ?>
+  <section class="pt-card">
+    <h2>Rotinas e Tarefas</h2>
+    <input type="hidden" name="tarefas_integrado_form" value="1">
+    <label class="ck"><input type="checkbox" name="tarefas_integrado" value="1" <?= $ck('tarefas_integrado') ?>> Utiliza Rotinas e Tarefas integrado ao Ponto Eletrônico</label>
+    <p class="pt-hint">Marcado: o Bater Ponto mostra as tarefas de hoje do colaborador e, depois de registrar o ponto (no Bater Ponto e no terminal da empresa), aparece a lista do dia na entrada e o aviso "Antes de ir embora…" na saída, com o que ficou em aberto. Vale para o colaborador ligado a um usuário do Nexa com acesso a Rotinas e Tarefas. O registro do ponto nunca é bloqueado por causa das tarefas.</p>
+  </section>
+  <?php endif; ?>
   <section class="pt-card">
     <h2>Dados do programa de ponto (REP-P)</h2>
     <p class="pt-sub">Esses dados aparecem nos arquivos legais e comprovantes. Campo em branco usa o padrão da plataforma (mostrado em cinza), definido pelo desenvolvedor no servidor.</p>

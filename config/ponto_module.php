@@ -162,6 +162,8 @@ if (!function_exists('ponto_config_defaults')) {
       'acesso_antes_min' => 15, 'acesso_depois_min' => 15, 'acesso_admins' => 0,
       // Biometria facial no Nexa (V10). Desligado por padrão.
       'facial_modo' => 'DESLIGADO', 'facial_falha' => 'SINALIZAR', 'facial_rigor' => 'NORMAL', 'facial_foto_dias' => 90,
+      // Rotinas e Tarefas no ponto (tarefas de hoje no Bater Ponto e depois de registrar). Desligado por padrão.
+      'tarefas_integrado' => 0,
     ];
   }
 }
@@ -249,6 +251,8 @@ if (!function_exists('ponto_config_save')) {
       if ($fd < 30 || $fd > 365) throw new RuntimeException('Guardar as fotos das marcações: de 30 a 365 dias.');
       $new['facial_modo'] = $fm; $new['facial_falha'] = $ff; $new['facial_rigor'] = $fr; $new['facial_foto_dias'] = $fd;
     }
+    // Só quando o formulário traz o campo (a seção só aparece com o módulo Rotinas e Tarefas).
+    if (isset($in['tarefas_integrado_form'])) $new['tarefas_integrado'] = empty($in['tarefas_integrado']) ? 0 : 1;
     config_store_set($pdo, $companyId, 'ponto', $new);
     if (session_status() === PHP_SESSION_ACTIVE) unset($_SESSION['nexa_ponto_acesso']);
     ponto_audit($pdo, $companyId, 'alterar', 'configuracoes', null, array_diff_assoc($old, $new), array_diff_assoc($new, $old));
