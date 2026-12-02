@@ -73,7 +73,7 @@ if (!function_exists('contador_shell_css')) {
 .cx-nav .cx-sub{display:block;padding:12px 10px 2px;color:rgba(255,255,255,.55);font-size:10px;text-transform:uppercase;font-weight:950;letter-spacing:.07em}
 .cx-nav a.cx-logout{margin-top:auto;color:#fee2e2;background:rgba(239,68,68,.14);border-color:rgba(254,202,202,.2)}
 .cx-main{margin-left:264px;min-height:100vh;transition:margin-left .22s ease}
-.cx-top{position:sticky;top:0;z-index:40;display:flex;align-items:center;gap:12px;padding:10px 20px;min-height:62px;background:#fff;border-bottom:1px solid #dbe4f0;box-shadow:0 6px 20px rgba(15,23,42,.05)}
+.cx-top{position:sticky;top:0;z-index:40;display:flex;align-items:center;gap:12px;padding:7px 18px;min-height:54px;background:#fff;border-bottom:1px solid #dbe4f0;box-shadow:0 6px 20px rgba(15,23,42,.05)}
 .cx-burger{width:40px;height:40px;border:1px solid #dbe4f0;border-radius:12px;background:#fff;color:#0b1f5b;font-size:20px;cursor:pointer;display:grid;place-items:center;flex:0 0 auto}
 .cx-burger:hover{background:#f1f5ff}
 .cx-top-title{font-weight:900;color:#0b1f5b;font-size:16px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -102,6 +102,31 @@ if (!function_exists('contador_shell_css')) {
 .cx-modal-foot{padding:9px 16px;border-top:1px solid #e5edf8;color:#64748b;font-size:12px}
 .cx-user{font-size:13px;color:#475569;font-weight:700;white-space:nowrap}
 .cx-overlay{display:none}
+/* Telas largas e compactas: aproveitam toda a largura (dentro da moldura). */
+.cx-main .page{max-width:none;margin:0;padding:12px 18px 18px}
+.cx-main .hero,.cx-main .head{margin-bottom:10px;gap:12px}
+.cx-main .hero h1,.cx-main .head h1{font-size:22px;letter-spacing:-.02em}
+.cx-main .hero p,.cx-main .head p{margin-top:2px;font-size:13px}
+.cx-main .card{padding:14px 16px;border-radius:16px;margin-bottom:10px}
+.cx-main .card h2{font-size:18px;margin-bottom:8px}
+.cx-main .kpis{grid-template-columns:repeat(auto-fit,minmax(125px,1fr));gap:8px;margin-bottom:10px}
+.cx-main .kpi{padding:10px 12px;border-radius:14px}
+.cx-main .kpi strong{font-size:18px;margin-top:3px}
+.cx-main .note{font-size:12.5px;padding:8px 10px;margin-top:8px}
+.cx-main .btn{height:36px;font-size:13px;padding:0 12px;border-radius:10px}
+.cx-main .filters{grid-template-columns:repeat(auto-fill,minmax(165px,1fr));gap:8px}
+.cx-main .filters label{margin-bottom:4px}
+.cx-main .filters input,.cx-main .filters select{height:36px;font-size:13.5px;border-radius:10px}
+.cx-main .table th,.cx-main .table td{padding:7px 8px;font-size:12.5px}
+.cx-main .group-head{padding:9px 14px}
+.cx-main .group-head h3{font-size:15px}
+.cx-main .group-empty{padding:12px;font-size:13px}
+.cx-main .results-head{margin-bottom:8px}
+.cx-main .results-head h2{font-size:18px}
+.cx-main .closure{padding:12px 0}
+.cx-main .card>p.muted{font-size:13px;margin:0 0 8px}
+.cx-main .grid{grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:8px}
+.cx-main .field{padding:8px 10px;border-radius:12px}
 @media(min-width:921px){
   body.cx-collapsed .cx-side{transform:translateX(-106%)}
   body.cx-collapsed .cx-main{margin-left:0}
