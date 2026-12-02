@@ -980,6 +980,16 @@ if (!function_exists('nexa_schema_updater_registry')) {
         'sha256' => 'd6aa4be4f4b58af576a91b0b82928c69b2fd37acc4461cd9d766d3e7576768d9',
         'order' => 202612020300,
       ],
+      [
+        'id' => '20261202_contador_produtos_tributacao_v1',
+        'module' => 'contador_produtos',
+        'version' => 202612020400,
+        'label' => 'Central do Contador - Produtos v1',
+        'description' => 'Cria as tabelas da importação da tributação dos produtos pela Central do Contador (andamento de cada arquivo e histórico de cada campo alterado, com o valor anterior). A tela Produtos e a exportação funcionam sem esta atualização; só a importação depende dela.',
+        'file' => __DIR__ . '/../db/20261202_contador_produtos_tributacao_v1.sql',
+        'sha256' => '54e5e3a44cb79d2569af0afea3ecd8b96a47d54ef49562a530d8898b95078b4f',
+        'order' => 202612020400,
+      ],
     ];
   }
 }
