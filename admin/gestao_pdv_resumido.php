@@ -605,7 +605,7 @@ echo '<style>.topbar,.admin-footer{display:none!important}body .container,body.a
 .pdv-product-modal-code{font-weight:900;color:#0b1f5b;white-space:nowrap}
 .pdv-product-modal-code small,.pdv-product-modal-name small{display:block;color:#64748b;font-size:11px;font-weight:700;margin-top:3px}
 .pdv-product-modal-name strong{display:block;color:#0b1f5b}
-.pdv-product-modal-stock{font-weight:900;white-space:nowrap}
+.pdv-product-modal-stock{font-weight:900;white-space:nowrap}.pdv-product-modal-stock.pdv-stock-neg{color:#dc2626}
 .pdv-product-modal-price{font-weight:950;color:#047857;white-space:nowrap}
 .pdv-product-modal-select{white-space:nowrap}
 .pdv-product-modal-empty{padding:30px 16px;text-align:center;color:#64748b}
@@ -1595,7 +1595,7 @@ gestao_flash();
         return `<tr${activeClass} data-product-modal-row="${index}" data-product-modal-id="${Number(p.id)}">
           <td class="pdv-product-modal-code">${escapeHtml(code)}${codeDetails ? `<small>${escapeHtml(codeDetails)}</small>` : ''}</td>
           <td class="pdv-product-modal-name"><strong>${escapeHtml(p.name || '')}</strong>${nameDetails ? `<small>${escapeHtml(nameDetails)}</small>` : ''}</td>
-          <td class="pdv-product-modal-stock">${escapeHtml(stockQty(p.stock))} ${escapeHtml(p.stockUnit || 'UN')}</td>
+          <td class="pdv-product-modal-stock${Number(p.stock || 0) <= 0 ? ' pdv-stock-neg' : ''}">${escapeHtml(stockQty(p.stock))} ${escapeHtml(p.stockUnit || 'UN')}</td>
           <td class="pdv-product-modal-price">${money(p.price)}</td>
           <td class="pdv-product-modal-select"><button type="button" class="btn btn-primary" data-product-modal-id="${Number(p.id)}">Selecionar</button></td>
         </tr>`;

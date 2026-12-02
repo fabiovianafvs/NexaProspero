@@ -479,7 +479,7 @@ if($order && $step===5){
    extra:function(){return '&type='+encodeURIComponent(document.getElementById('searchItemType').value)},
    html:function(r){
      var av=(parseFloat(r.estoque_atual||0)-parseFloat(r.estoque_reservado||0)).toFixed(4);
-     return '<b>'+esc(r.nome)+'</b><small>Cód. '+esc(r.numero_cadastro||r.codigo_firebird||r.id)+' • '+(parseInt(r.is_service||0,10)===1?'SERVIÇO':'PRODUTO')+' • '+esc(r.categoria||'')+' • R$ '+parseFloat(r.preco||0).toFixed(2).replace('.',',')+' • disponível: '+av+'</small>';
+     return '<b>'+esc(r.nome)+'</b><small>Cód. '+esc(r.numero_cadastro||r.codigo_firebird||r.id)+' • '+(parseInt(r.is_service||0,10)===1?'SERVIÇO':'PRODUTO')+' • '+esc(r.categoria||'')+' • R$ '+parseFloat(r.preco||0).toFixed(2).replace('.',',')+' • <span'+(parseInt(r.is_service||0,10)!==1&&parseFloat(av)<=0?' style="color:#dc2626;font-weight:800"':'')+'>disponível: '+av+'</span></small>';
    },
    select:applyItem
  });
@@ -515,7 +515,7 @@ if($order && $step===5){
      var row=document.createElement('div');
      row.className='product-quick-row'+(i===quickIdx?' selected':'');
      var av=(parseFloat(r.estoque_atual||0)-parseFloat(r.estoque_reservado||0)).toFixed(4);
-     row.innerHTML='<b>'+esc(r.nome)+'</b><small>Cód. '+esc(r.numero_cadastro||r.codigo_firebird||r.id)+' • '+(parseInt(r.is_service||0,10)===1?'SERVIÇO':'PRODUTO')+' • '+esc(r.categoria||'')+' • R$ '+parseFloat(r.preco||0).toFixed(2).replace('.',',')+' • disponível: '+av+'</small>';
+     row.innerHTML='<b>'+esc(r.nome)+'</b><small>Cód. '+esc(r.numero_cadastro||r.codigo_firebird||r.id)+' • '+(parseInt(r.is_service||0,10)===1?'SERVIÇO':'PRODUTO')+' • '+esc(r.categoria||'')+' • R$ '+parseFloat(r.preco||0).toFixed(2).replace('.',',')+' • <span'+(parseInt(r.is_service||0,10)!==1&&parseFloat(av)<=0?' style="color:#dc2626;font-weight:800"':'')+'>disponível: '+av+'</span></small>';
      row.addEventListener('mousedown',function(e){e.preventDefault();quickIdx=i;applyItem(r);});
      quickBox.appendChild(row);
    });

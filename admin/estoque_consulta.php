@@ -212,7 +212,7 @@ admin_topbar('Estoque - Consulta', 'produtos');
           <td><?= estoque_v9_h($row['unidade_estoque']) ?></td>
           <td style="text-align:right"><?= estoque_v9_h(estoque_v9_qty($row['estoque_atual'])) ?></td>
           <td style="text-align:right"><?= estoque_v9_h(estoque_v9_qty($row['estoque_reservado_total'])) ?></td>
-          <td style="text-align:right"><strong><?= estoque_v9_h(estoque_v9_qty($available)) ?></strong></td>
+          <td style="text-align:right"><strong<?= $available <= 0.00005 ? ' style="color:#dc2626;font-weight:800"' : '' ?>><?= estoque_v9_h(estoque_v9_qty($available)) ?></strong></td>
           <td style="text-align:right"><?= estoque_v9_h(estoque_v9_qty($minimum)) ?></td>
           <td style="text-align:right"><?= estoque_v9_h(estoque_v9_qty($row['estoque_maximo'])) ?></td>
           <td><?= estoque_v9_h($state) ?></td>

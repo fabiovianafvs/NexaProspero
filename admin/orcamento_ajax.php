@@ -30,7 +30,7 @@ try{
    $sel=['id','nome',$hasDescricao?'descricao':"'' descricao",$hasCategoria?'categoria':"'' categoria",'preco',$hasUnidade?"COALESCE(NULLIF(unidade_estoque,''),'UN') unidade_estoque":"'UN' unidade_estoque",$hasAtual?'COALESCE(estoque_atual,0) estoque_atual':'0 estoque_atual',$hasReservado?'COALESCE(estoque_reservado,0) estoque_reservado':'0 estoque_reservado',$hasService?'COALESCE(is_service,0) is_service':'0 is_service',$hasNumero?'numero_cadastro':'NULL numero_cadastro',$hasCodigo?'codigo_firebird':'NULL codigo_firebird',$hasReferencia?'referencia':'NULL referencia',$barcodeCol!==''?'`'.$barcodeCol.'` barcode':"'' barcode",$hasImagem?'imagem':"'' imagem",$hasCost?'COALESCE(custo,0) custo':'NULL custo'];
    $st=$pdo->prepare('SELECT '.implode(',',$sel).' FROM produtos WHERE '.implode(' AND ',$where).' ORDER BY '.($hasService?'COALESCE(is_service,0),':'').' nome,id LIMIT 120');$st->execute($params);
    $rows=$st->fetchAll(PDO::FETCH_ASSOC) ?: [];
-   foreach($rows as &$row){$img=trim((string)($row['imagem']??''));$row['image_url']=$img!==''?('/uploads/products/'.rawurlencode($img)):'/assets/no-image.svg';$row['available_qty']=max(0,(float)($row['estoque_atual']??0)-(float)($row['estoque_reservado']??0));}unset($row);
+   foreach($rows as &$row){$img=trim((string)($row['imagem']??''));$row['image_url']=$img!==''?('/uploads/products/'.rawurlencode($img)):'/assets/no-image.svg';$row['available_qty']=(float)($row['estoque_atual']??0)-(float)($row['estoque_reservado']??0); /* pode ser negativo (vendido sem saldo) */}unset($row);
    orc_json(['ok'=>true,'rows'=>$rows]);
  }
  orc_json(['ok'=>false,'message'=>'Ação não encontrada.'],404);
