@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/helpers.php';
+require_once __DIR__ . '/schema_runtime.php';
 
 require_once __DIR__ . '/fiscal_module.php';
 require_once __DIR__ . '/fiscal_operational.php';
@@ -12,6 +13,11 @@ require_once __DIR__ . '/inventory_module.php';
 
 if (!function_exists('accounting_ensure_schema')) {
   function accounting_ensure_schema(PDO $pdo): void {
+    // Desempenho: uma vez por requisição e conferência completa no máximo a cada 15 min (schema_runtime.php).
+    static $done = false;
+    if ($done || $pdo->inTransaction()) return;
+    $done = true;
+    if (function_exists('nexa_schema_ensure_recent') && nexa_schema_ensure_recent($pdo, 'accounting', __FILE__)) return;
     $pdo->exec("CREATE TABLE IF NOT EXISTS accountants (
       id BIGINT NOT NULL AUTO_INCREMENT,
       name VARCHAR(160) NOT NULL,
@@ -107,6 +113,7 @@ if (!function_exists('accounting_ensure_schema')) {
     try { $pdo->exec("ALTER TABLE accounting_closure_files ADD UNIQUE KEY ux_accounting_closure_file_type_name (closure_id,file_type,file_name)"); } catch (Throwable $e) {}
     inventory_ensure_schema($pdo);
     accounting_storage_root();
+    if (function_exists('nexa_schema_ensure_done')) nexa_schema_ensure_done($pdo, 'accounting', __FILE__);
   }
 }
 
@@ -475,7 +482,7 @@ if (!function_exists('accounting_search_documents')) {
   /** @return array{rows:array<int,array<string,mixed>>,total:int,page:int,per_page:int,pages:int} */
   function accounting_search_documents(PDO $pdo, int $companyId, array $filters, int $page = 1, int $perPage = 100): array {
     fiscal_nfce_ensure_schema($pdo);
-    fiscal_xml_ensure_schema($pdo);
+    if (empty($GLOBALS['NEXA_MULTI_COMPANY_NO_RUNTIME_DDL'])) fiscal_xml_ensure_schema($pdo);
     $page = max(1, $page);
     $perPage = max(20, min(200, $perPage));
     $union = accounting_document_union_sql($pdo, $companyId, $filters, false);
@@ -507,7 +514,7 @@ if (!function_exists('accounting_export_documents')) {
   /** @return array<int,array<string,mixed>> */
   function accounting_export_documents(PDO $pdo, int $companyId, array $filters, int $limit = 50000): array {
     fiscal_nfce_ensure_schema($pdo);
-    fiscal_xml_ensure_schema($pdo);
+    if (empty($GLOBALS['NEXA_MULTI_COMPANY_NO_RUNTIME_DDL'])) fiscal_xml_ensure_schema($pdo);
     $limit = max(1, min(50000, $limit));
     $union = accounting_document_union_sql($pdo, $companyId, $filters, false);
     $sql = 'SELECT * FROM (' . $union['sql'] . ') documents_union '
@@ -522,7 +529,7 @@ if (!function_exists('accounting_document_filter_options')) {
   /** @return array{series:array<int,string>,statuses:array<int,string>} */
   function accounting_document_filter_options(PDO $pdo, int $companyId): array {
     fiscal_nfce_ensure_schema($pdo);
-    fiscal_xml_ensure_schema($pdo);
+    if (empty($GLOBALS['NEXA_MULTI_COMPANY_NO_RUNTIME_DDL'])) fiscal_xml_ensure_schema($pdo);
     $series=[];$statuses=[];
     $st=$pdo->prepare("SELECT DISTINCT series FROM fiscal_documents fd WHERE fd.company_id=? AND fd.model IN ('55','65') AND COALESCE(fd.series,'')<>'' AND " . accounting_exclude_locally_discarded_sql('fd') . " ORDER BY CAST(series AS UNSIGNED),series");
     $st->execute([$companyId]);
@@ -577,7 +584,7 @@ if (!function_exists('accounting_document_totals')) {
    */
   function accounting_document_totals(PDO $pdo, int $companyId, array $filters): array {
     fiscal_nfce_ensure_schema($pdo);
-    fiscal_xml_ensure_schema($pdo);
+    if (empty($GLOBALS['NEXA_MULTI_COMPANY_NO_RUNTIME_DDL'])) fiscal_xml_ensure_schema($pdo);
 
     $parts = accounting_document_search_parts($companyId, $filters, true);
     $whereSql = implode(' AND ', $parts['where']);

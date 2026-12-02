@@ -40,7 +40,7 @@ try {
 </style>
 </head>
 <body>
-<?php contador_shell_open(['active'=>'documents','title'=>'Documentos fiscais — '.(string)$company['name'],'companies'=>array_values($allowed),'selected'=>(int)$companyId,'pending'=>contador_shell_pending($pdo,(int)$accountantId),'company_view'=>'documents']); ?>
+<?php contador_shell_open(['active'=>'documents','title'=>'Documentos fiscais — '.(string)$company['name'],'companies'=>array_values($allowed),'cnpjs'=>contador_company_cnpjs($pdo,array_values($allowed)),'selected'=>(int)$companyId,'pending'=>contador_shell_pending($pdo,(int)$accountantId),'company_view'=>'documents']); ?>
 <main class="page">
   <div class="head"><div><h1>NF-e de entrada nº <?= $e((string)($xml['number'] ?? '')) ?></h1><p>Série <?= $e((string)($xml['series'] ?? '')) ?> · <?= $isReturn?'Devolução de entrada':'Entrada recebida por XML' ?></p></div><a class="btn" href="index.php?company=<?= (int)$companyId ?>&view=documents">Voltar</a></div>
   <div class="kpis">

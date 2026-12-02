@@ -138,7 +138,7 @@ $modelLabel = (string)($doc['model'] ?? '') === '55' ? 'NF-e' : 'NFC-e';
 </style>
 </head>
 <body>
-<?php contador_shell_open(['active'=>'documents','title'=>'Documentos fiscais — '.(string)$company['name'],'companies'=>array_values($allowed),'selected'=>(int)$companyId,'pending'=>contador_shell_pending($pdo,(int)$accountantId),'company_view'=>'documents']); ?>
+<?php contador_shell_open(['active'=>'documents','title'=>'Documentos fiscais — '.(string)$company['name'],'companies'=>array_values($allowed),'cnpjs'=>contador_company_cnpjs($pdo,array_values($allowed)),'selected'=>(int)$companyId,'pending'=>contador_shell_pending($pdo,(int)$accountantId),'company_view'=>'documents']); ?>
 <main class="page">
   <div class="head"><div><h1><?= $e($modelLabel) ?> <?= $e((string)($doc['series'] ?? '')) ?>/<?= $e((string)($doc['number'] ?? '')) ?></h1><p>Conferência completa do documento fiscal, participantes, produtos, tributação, IBS/CBS, pagamentos e eventos.</p></div><a class="btn" href="index.php?company=<?= $companyId ?>&view=documents">← Voltar aos documentos</a></div>
 

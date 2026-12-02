@@ -36,9 +36,13 @@ if (!function_exists('acc_pc_screen_css')) {
 .pc-cols-panel small{display:block;color:var(--muted);margin-top:8px}
 .pc-cols-panel .btn{height:32px;font-size:12px;margin-top:8px}
 .pc-wrap{overflow:auto;max-height:calc(100vh - 250px);min-height:220px;border:1px solid #e5edf8;border-radius:14px}
-.pc-grid{border-collapse:separate;border-spacing:0;table-layout:fixed;font-size:12.5px;width:max-content;min-width:100%}
+.pc-grid{border-collapse:separate;border-spacing:0;table-layout:fixed;font-size:12.5px;width:max-content}
 .pc-grid th,.pc-grid td{padding:7px 9px;border-bottom:1px solid #e9eff8;border-right:1px solid #f1f5f9;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;vertical-align:middle}
-.pc-grid thead th{position:sticky;top:0;z-index:5;background:#f7faff;color:#243b70;font-size:11px;text-transform:uppercase;letter-spacing:.02em;font-weight:900;overflow:visible}
+.pc-grid thead th{position:sticky;top:0;z-index:5;background:#f7faff;color:#243b70;font-size:11px;text-transform:uppercase;letter-spacing:.02em;font-weight:900;overflow:hidden}
+.pc-grid thead th.pc-narrow{padding-left:4px;padding-right:4px}
+.pc-grid th.pc-narrow .pc-drag,.pc-grid th.pc-narrow .pc-sort i{display:none}
+.pc-grid th.pc-tiny .pc-sort{display:none}
+.pc-grid td.pc-tight{padding-left:4px;padding-right:4px}
 .pc-grid tbody tr:nth-child(even) td{background:#f3f7fd}
 .pc-grid tbody tr:hover td{background:#e3ecfa}
 .pc-grid .pc-num{text-align:right}
@@ -67,10 +71,9 @@ if (!function_exists('acc_pc_screen_css')) {
 .pc-pop div{display:flex;gap:7px;margin-top:9px}
 .pc-pop button{flex:1;height:32px;border-radius:9px;border:1px solid var(--line);background:#fff;font-weight:850;cursor:pointer}
 .pc-pop button.go{background:var(--s);border-color:var(--s);color:#fff}
-.pc-resize{position:absolute;top:0;right:-3px;width:7px;height:100%;cursor:col-resize;z-index:6;touch-action:none}
+.pc-resize{position:absolute;top:0;right:0;width:7px;height:100%;cursor:col-resize;z-index:6;touch-action:none}
 .pc-resize:after{content:"";position:absolute;top:22%;bottom:22%;left:3px;width:1px;background:#c8d4e8}
 .pc-resize:hover:after{background:#2454d6;width:2px}
-.pc-grid thead th{position:sticky}
 .pc-grid thead th.pc-drop{box-shadow:inset 3px 0 0 #2454d6}
 .pc-legend{margin-top:10px;font-size:12px;color:var(--muted)}
 .pc-import>summary{cursor:pointer;list-style:none;font-weight:900;color:var(--p);font-size:17px}
@@ -225,22 +228,25 @@ if (!function_exists('acc_pc_screen')) {
     if(!visible.length)visible=cols.filter(function(c){return hiddenDef.indexOf(c)<0;});
     var widths=prefs.widths&&typeof prefs.widths==='object'?prefs.widths:{};
     function save(){try{localStorage.setItem(KEY,JSON.stringify({order:order,visible:visible,widths:widths,known:cols}));}catch(e){}}
-    function w(c){var n=Number(widths[c]);return n>=40&&n<=700?n:defW[c];}
-    function apply(){
+    function w(c){var n=Number(widths[c]);return n>=28&&n<=700?n:defW[c];}
+    // Reordenar move as células no HTML; só quando a ordem muda (mover durante o ajuste de largura soltava o mouse).
+    function applyOrder(){
       [].forEach.call(table.rows,function(tr){
         var map={};[].forEach.call(tr.cells,function(td){if(td.dataset.col)map[td.dataset.col]=td;});
         if(!Object.keys(map).length)return;
         order.forEach(function(c){if(map[c])tr.appendChild(map[c]);});
       });
+    }
+    function apply(){
       var sum=0;
-      cols.forEach(function(c){var on=visible.indexOf(c)>=0;if(on)sum+=w(c);table.querySelectorAll('[data-col="'+c+'"]').forEach(function(el){el.classList.toggle('pc-hide',!on);});var th=table.tHead.querySelector('th[data-col="'+c+'"]');if(th){th.style.width=w(c)+'px';}});
+      cols.forEach(function(c){var on=visible.indexOf(c)>=0;if(on)sum+=w(c);table.querySelectorAll('[data-col="'+c+'"]').forEach(function(el){el.classList.toggle('pc-hide',!on);});var th=table.tHead.querySelector('th[data-col="'+c+'"]');if(th){th.style.width=w(c)+'px';th.classList.toggle('pc-narrow',w(c)<90);th.classList.toggle('pc-tiny',w(c)<46);}table.querySelectorAll('td[data-col="'+c+'"]').forEach(function(td){td.classList.toggle('pc-tight',w(c)<60);});});
       table.style.width=sum+'px';
       var empty=table.querySelector('td.empty');if(empty)empty.colSpan=visible.length;
     }
     // Colunas
     var list=document.getElementById('pcColsList');
     function buildList(){list.innerHTML='';order.forEach(function(c){var l=document.createElement('label');var i=document.createElement('input');i.type='checkbox';i.checked=visible.indexOf(c)>=0;i.addEventListener('change',function(){if(!i.checked&&visible.length===1){i.checked=true;return;}visible=i.checked?visible.concat([c]):visible.filter(function(x){return x!==c;});apply();save();});l.appendChild(i);l.appendChild(document.createTextNode(labels[c]));list.appendChild(l);});}
-    document.getElementById('pcColsReset').addEventListener('click',function(){order=cols.slice();visible=cols.filter(function(c){return hiddenDef.indexOf(c)<0;});widths={};buildList();apply();save();});
+    document.getElementById('pcColsReset').addEventListener('click',function(){order=cols.slice();visible=cols.filter(function(c){return hiddenDef.indexOf(c)<0;});widths={};buildList();applyOrder();apply();save();});
     document.addEventListener('pointerdown',function(e){document.querySelectorAll('.pc-cols[open]').forEach(function(d){if(!d.contains(e.target))d.open=false;});document.querySelectorAll('.pc-filter[open]').forEach(function(d){if(!d.contains(e.target))d.open=false;});});
     // Arrastar e largura
     ths.forEach(function(th){
@@ -248,9 +254,9 @@ if (!function_exists('acc_pc_screen')) {
       drag.addEventListener('dragstart',function(e){e.dataTransfer.setData('text/plain',c);e.dataTransfer.effectAllowed='move';});
       th.addEventListener('dragover',function(e){e.preventDefault();th.classList.add('pc-drop');});
       th.addEventListener('dragleave',function(){th.classList.remove('pc-drop');});
-      th.addEventListener('drop',function(e){e.preventDefault();th.classList.remove('pc-drop');var src=e.dataTransfer.getData('text/plain');if(!src||src===c||cols.indexOf(src)<0)return;order=order.filter(function(x){return x!==src;});order.splice(order.indexOf(c),0,src);apply();buildList();save();});
+      th.addEventListener('drop',function(e){e.preventDefault();th.classList.remove('pc-drop');var src=e.dataTransfer.getData('text/plain');if(!src||src===c||cols.indexOf(src)<0)return;order=order.filter(function(x){return x!==src;});order.splice(order.indexOf(c),0,src);applyOrder();apply();buildList();save();});
       rs.addEventListener('pointerdown',function(ev){ev.preventDefault();ev.stopPropagation();var x0=ev.clientX,w0=w(c);rs.setPointerCapture(ev.pointerId);
-        function mv(e){widths[c]=Math.max(40,Math.min(700,Math.round(w0+e.clientX-x0)));apply();}
+        function mv(e){widths[c]=Math.max(28,Math.min(700,Math.round(w0+e.clientX-x0)));apply();}
         function up(){rs.removeEventListener('pointermove',mv);rs.removeEventListener('pointerup',up);save();}
         rs.addEventListener('pointermove',mv);rs.addEventListener('pointerup',up);});
       // Filtro: abre em posição fixa (a rolagem da tabela não esconde).
@@ -261,7 +267,7 @@ if (!function_exists('acc_pc_screen')) {
     document.querySelector('.pc-wrap').addEventListener('scroll',function(){document.querySelectorAll('.pc-filter[open]').forEach(function(d){d.open=false;});});
     // Filtros vazios não vão para o endereço.
     document.getElementById('pcForm').addEventListener('submit',function(){document.querySelectorAll('input[form="pcForm"]').forEach(function(i){if(!i.value.trim())i.disabled=true;});});
-    buildList();apply();
+    buildList();applyOrder();apply();
     var oi=document.getElementById('pcOpenImport');if(oi)oi.addEventListener('click',function(){var d=document.getElementById('pcImport');if(d)d.open=true;});
   })();
   <?php if ($importReady): ?>

@@ -37,6 +37,23 @@ if (!function_exists('contador_shell_pending')) {
   }
 }
 
+if (!function_exists('contador_company_cnpjs')) {
+  /** CNPJ de cada empresa liberada (para pesquisar no seletor F8). Só as empresas já conferidas. */
+  function contador_company_cnpjs(PDO $pdo, array $companies): array {
+    $ids = array_values(array_filter(array_map(static fn($c) => (int)($c['id'] ?? 0), $companies)));
+    if (!$ids) return [];
+    try {
+      $st = $pdo->prepare('SELECT company_id, MAX(company_cnpj) cnpj FROM fiscal_company_config WHERE company_id IN (' . implode(',', array_fill(0, count($ids), '?')) . ') GROUP BY company_id');
+      $st->execute($ids);
+      $out = [];
+      foreach ($st->fetchAll(PDO::FETCH_ASSOC) ?: [] as $r) $out[(int)$r['company_id']] = preg_replace('/\D+/', '', (string)$r['cnpj']) ?: '';
+      return $out;
+    } catch (Throwable $e) {
+      return [];
+    }
+  }
+}
+
 if (!function_exists('contador_shell_css')) {
   function contador_shell_css(): string {
     return <<<'CSS'
@@ -61,9 +78,28 @@ if (!function_exists('contador_shell_css')) {
 .cx-burger:hover{background:#f1f5ff}
 .cx-top-title{font-weight:900;color:#0b1f5b;font-size:16px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .cx-top-right{margin-left:auto;display:flex;align-items:center;gap:12px;min-width:0}
-.cx-company{display:flex;align-items:center;gap:8px;margin:0}
-.cx-company label{font-size:12px;color:#64748b;font-weight:800}
-.cx-company select{height:40px;max-width:330px;border:1px solid #dbe4f0;border-radius:12px;padding:0 10px;background:#fff;font:inherit;font-weight:750;color:#0f172a}
+.cx-company-btn{display:inline-flex;align-items:center;gap:8px;height:40px;max-width:380px;border:1px solid #dbe4f0;border-radius:12px;padding:0 8px 0 12px;background:#fff;font:inherit;font-weight:800;color:#0f172a;cursor:pointer}
+.cx-company-btn:hover{border-color:#2454d6;background:#f5f8ff}
+.cx-company-btn span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.cx-company-btn small{color:#64748b;font-weight:800;font-size:11px}
+.cx-company-btn kbd,.cx-modal kbd{font:inherit;font-size:11px;font-weight:900;color:#1e3a8a;background:#e8efff;border:1px solid #c7d7fb;border-radius:6px;padding:2px 6px}
+.cx-modal{position:fixed;inset:0;z-index:200;background:rgba(15,23,42,.45);display:flex;align-items:flex-start;justify-content:center;padding:9vh 14px 14px}
+.cx-modal[hidden]{display:none}
+.cx-modal-box{width:min(560px,100%);max-height:78vh;display:flex;flex-direction:column;background:#fff;border-radius:18px;box-shadow:0 30px 80px rgba(15,23,42,.35);overflow:hidden}
+.cx-modal-head{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:14px 16px;border-bottom:1px solid #e5edf8}
+.cx-modal-head strong{color:#0b1f5b;font-size:16px}
+.cx-modal-head button{width:34px;height:34px;border:1px solid #dbe4f0;border-radius:10px;background:#fff;font-size:20px;line-height:1;cursor:pointer}
+.cx-modal-search{margin:12px 16px 8px;height:42px;border:1px solid #cdd9ec;border-radius:12px;padding:0 12px;font:inherit;font-size:15px}
+.cx-modal-search:focus{outline:none;border-color:#2454d6;box-shadow:0 0 0 3px rgba(36,84,214,.14)}
+.cx-company-list{overflow:auto;padding:4px 8px 8px}
+.cx-company-list a{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:12px;color:#0f172a;text-decoration:none}
+.cx-company-list a b{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:800}
+.cx-company-list a small{color:#64748b;font-size:12px;white-space:nowrap}
+.cx-company-list a.cur b:after{content:" · atual";color:#047857;font-size:12px}
+.cx-company-list a.on,.cx-company-list a:hover{background:#eaf1ff}
+.cx-company-list a[hidden],.cx-company-list .cx-none[hidden]{display:none}
+.cx-company-list .cx-none{padding:16px;color:#64748b;text-align:center}
+.cx-modal-foot{padding:9px 16px;border-top:1px solid #e5edf8;color:#64748b;font-size:12px}
 .cx-user{font-size:13px;color:#475569;font-weight:700;white-space:nowrap}
 .cx-overlay{display:none}
 @media(min-width:921px){
@@ -77,8 +113,8 @@ if (!function_exists('contador_shell_css')) {
   body.cx-open .cx-side{transform:translateX(0)}
   body.cx-open .cx-overlay{display:block;position:fixed;inset:0;z-index:55;background:rgba(15,23,42,.42)}
   .cx-user{display:none}
-  .cx-company label{display:none}
-  .cx-company select{max-width:52vw}
+  .cx-company-btn{max-width:58vw}
+  .cx-company-btn small,.cx-company-btn kbd{display:none}
 }
 @media(max-width:520px){.cx-top{padding:8px 10px;gap:8px}.cx-top-title{display:none}}
 @media print{.cx-side,.cx-top,.cx-overlay{display:none!important}.cx-main{margin-left:0!important}}
@@ -115,14 +151,32 @@ if (!function_exists('contador_shell_open')) {
     echo '<a class="cx-logout" href="logout.php">Sair</a></nav></aside>';
     echo '<div class="cx-main"><header class="cx-top"><button class="cx-burger" type="button" aria-label="Abrir ou recolher o menu" data-cx-toggle>☰</button>';
     echo '<div class="cx-top-title">' . $e($o['title'] ?? 'Central do Contador') . '</div><div class="cx-top-right">';
+    $modal = '';
     if ($companies) {
-      echo '<form class="cx-company" method="get" action="index.php"><label for="cxCompany">Empresa</label><input type="hidden" name="view" value="' . $e(in_array($companyView, $companyViews, true) ? $companyView : 'closures') . '"><select id="cxCompany" name="company" onchange="this.form.submit()">';
-      foreach ($companies as $c) echo '<option value="' . (int)$c['id'] . '"' . ((int)$c['id'] === $selected ? ' selected' : '') . '>' . $e($c['name'] ?? '') . '</option>';
-      echo '</select></form>';
+      $cnpjs = (array)($o['cnpjs'] ?? []);
+      $target = in_array($companyView, $companyViews, true) ? $companyView : 'closures';
+      $curName = 'Escolher empresa';
+      foreach ($companies as $c) if ((int)$c['id'] === $selected) $curName = (string)($c['name'] ?? '');
+      echo '<button type="button" class="cx-company-btn" data-cx-company title="Trocar a empresa (F8)"><small>Empresa</small><span>' . $e($curName) . '</span><kbd>F8</kbd></button>';
+      $fmt = static function (string $d): string {
+        return strlen($d) === 14 ? substr($d, 0, 2) . '.' . substr($d, 2, 3) . '.' . substr($d, 5, 3) . '/' . substr($d, 8, 4) . '-' . substr($d, 12, 2) : $d;
+      };
+      $modal .= '<div class="cx-modal" id="cxCompanyModal" hidden><div class="cx-modal-box" role="dialog" aria-modal="true" aria-label="Selecionar empresa">';
+      $modal .= '<div class="cx-modal-head"><strong>Selecionar a empresa para trabalhar</strong><button type="button" data-cx-mclose aria-label="Fechar">×</button></div>';
+      $modal .= '<input class="cx-modal-search" id="cxCompanySearch" type="search" placeholder="Pesquisar pelo nome ou CNPJ" autocomplete="off">';
+      $modal .= '<div class="cx-company-list" id="cxCompanyList">';
+      foreach ($companies as $c) {
+        $id = (int)$c['id'];
+        $cnpj = (string)($cnpjs[$id] ?? '');
+        $search = mb_strtolower((string)($c['name'] ?? '')) . ' ' . $cnpj . ' ' . $fmt($cnpj);
+        $modal .= '<a href="index.php?company=' . $id . '&amp;view=' . $e($target) . '" data-s="' . $e($search) . '" class="' . ($id === $selected ? 'cur' : '') . '"><b>' . $e($c['name'] ?? '') . '</b>' . ($cnpj !== '' ? '<small>' . $e($fmt($cnpj)) . '</small>' : '') . '</a>';
+      }
+      $modal .= '<div class="cx-none" hidden>Nenhuma empresa encontrada.</div></div>';
+      $modal .= '<div class="cx-modal-foot"><kbd>↑</kbd> <kbd>↓</kbd> escolher · <kbd>Enter</kbd> abrir · <kbd>Esc</kbd> fechar · <kbd>F8</kbd> abre esta janela em qualquer tela</div></div></div>';
     }
     $name = function_exists('accountant_name') ? accountant_name() : '';
     if ($name !== '') echo '<span class="cx-user">' . $e($name) . '</span>';
-    echo '</div></header>';
+    echo '</div></header>' . $modal;
   }
 }
 
@@ -140,6 +194,29 @@ if (!function_exists('contador_shell_close')) {
   });});
   document.querySelectorAll('[data-cx-close]').forEach(function(el){el.addEventListener('click',function(){b.classList.remove('cx-open');});});
   document.addEventListener('keydown',function(e){if(e.key==='Escape')b.classList.remove('cx-open');});
+  // Seletor de empresa (F8)
+  var m=document.getElementById('cxCompanyModal');
+  if(m){
+    var q=document.getElementById('cxCompanySearch'),items=[].slice.call(m.querySelectorAll('#cxCompanyList a')),none=m.querySelector('.cx-none'),idx=-1;
+    var norm=function(t){return String(t||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');};
+    var shown=function(){return items.filter(function(a){return !a.hidden;});};
+    var mark=function(i){var v=shown();v.forEach(function(a){a.classList.remove('on');});if(!v.length){idx=-1;return;}idx=Math.max(0,Math.min(i,v.length-1));v[idx].classList.add('on');v[idx].scrollIntoView({block:'nearest'});};
+    var filter=function(){var t=norm(q.value).trim(),d=t.replace(/\D+/g,'');items.forEach(function(a){var s=norm(a.dataset.s);a.hidden=t!==''&&s.indexOf(t)<0&&!(d.length>=3&&s.replace(/\D+/g,'').indexOf(d)>=0);});none.hidden=shown().length>0;var cur=shown().findIndex(function(a){return a.classList.contains('cur');});mark(t===''&&cur>=0?cur:0);};
+    var open=function(){b.classList.remove('cx-open');m.hidden=false;q.value='';filter();setTimeout(function(){q.focus();},10);};
+    var close=function(){m.hidden=true;};
+    document.querySelectorAll('[data-cx-company]').forEach(function(x){x.addEventListener('click',open);});
+    m.querySelector('[data-cx-mclose]').addEventListener('click',close);
+    m.addEventListener('click',function(e){if(e.target===m)close();});
+    q.addEventListener('input',filter);
+    document.addEventListener('keydown',function(e){
+      if(e.key==='F8'){e.preventDefault();if(m.hidden)open();else close();return;}
+      if(m.hidden)return;
+      if(e.key==='Escape'){e.preventDefault();close();}
+      else if(e.key==='ArrowDown'){e.preventDefault();mark(idx+1);}
+      else if(e.key==='ArrowUp'){e.preventDefault();mark(idx-1);}
+      else if(e.key==='Enter'){var v=shown();if(v[idx]){e.preventDefault();location.href=v[idx].href;}}
+    });
+  }
 })();
 </script>
 JS;

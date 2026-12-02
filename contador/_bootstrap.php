@@ -16,6 +16,8 @@ if (session_status() !== PHP_SESSION_ACTIVE) {
   ]);
   session_start();
 }
+// Central do Contador só consulta as tabelas fiscais (criadas pelo painel da empresa): sem DDL a cada tela.
+$GLOBALS['NEXA_MULTI_COMPANY_NO_RUNTIME_DDL'] = true;
 header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
 header('Pragma: no-cache');
 try { accounting_ensure_schema($pdo); } catch (Throwable $e) { http_response_code(500); echo 'Não foi possível inicializar a Central do Contador.'; exit; }
