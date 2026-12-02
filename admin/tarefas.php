@@ -85,6 +85,15 @@ $item = static function (array $r) use ($escopo, $uid, $selfUrl, $pdo, $cid): st
   <div class="tf-kpi red"><small>Atrasadas</small><strong><?= count($groups['atrasada']) ?></strong></div>
   <div class="tf-kpi org"><small>Para hoje</small><strong><?= count($groups['hoje']) ?></strong></div>
   <div class="tf-kpi grn"><small>Concluídas (7 dias)</small><strong><?= $concl ?></strong></div>
+  <?php
+    // V5: o próprio % no prazo do mês (mesma regra dos Indicadores).
+    [$tfYm, $tfIni, $tfFim] = tf_ind_mes(date('Y-m'));
+    $meu = tf_ind_periodo($pdo, $cid, $tfIni, $tfFim)['pessoas'][$uid] ?? null;
+    if ($meu && $meu['pct'] !== null):
+      $meuCor = $meu['pct'] >= 90 ? 'grn' : ($meu['pct'] >= 70 ? 'org' : 'red');
+  ?>
+    <div class="tf-kpi <?= $meuCor ?>" title="Das suas tarefas que venceram em <?= tf_h(tf_ind_mes_label($tfYm)) ?>, quantas você concluiu até o prazo"><small>Meu mês no prazo</small><strong><?= (int)$meu['pct'] ?>%</strong><span class="tf-hint"><?= (int)$meu['no_prazo'] ?> de <?= (int)$meu['vencidas'] ?> em <?= tf_h(tf_ind_mes_label($tfYm)) ?></span></div>
+  <?php endif; ?>
 </div>
 <?php if ($abertas === 0): ?>
   <div class="tf-card"><div class="tf-empty"><?= $escopo === 'passei' ? 'Nenhuma tarefa que você passou está aberta.' : 'Nenhuma tarefa aberta. 🎉' ?> <?= $escopo === 'minhas' ? 'Use "+ Nova tarefa" para anotar o que precisa ser feito.' : '' ?></div></div>

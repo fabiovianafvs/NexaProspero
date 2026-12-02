@@ -14,6 +14,7 @@ if (!function_exists('tf_menu_items')) {
       'minhas' => ['Minhas tarefas', 'tarefas.php', 'tarefas', 'tarefas'],
       'quadro' => ['Quadro da equipe', 'tarefas_quadro.php', 'tarefas_equipe', 'tarefas_quadro'],
       'rotinas' => ['Rotinas', 'tarefas_rotinas.php', 'tarefas_equipe', 'tarefas_rotinas'],
+      'indicadores' => ['Indicadores', 'tarefas_indicadores.php', 'tarefas_equipe', 'tarefas_indicadores'],
       'setores' => ['Setores', 'tarefas_setores.php', 'tarefas_equipe', 'tarefas_setores'],
       'config' => ['Avisos', 'tarefas_config.php', 'tarefas_equipe', 'tarefas_config'],
     ];
