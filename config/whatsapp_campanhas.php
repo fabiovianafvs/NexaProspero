@@ -526,7 +526,8 @@ if (!function_exists('wa_camp_audience')) {
         if ($occ === null) continue;
         $vars['data_aniversario'] = substr($occ, 8, 2) . '/' . substr($occ, 5, 2);
         $age = (int)substr($occ, 0, 4) - (int)$m[1];
-        $vars['idade'] = ($age > 0 && $age < 130) ? (string)$age : '';
+        // Ano 1900 (ou 1904, para 29/02) = ano de nascimento não informado: sem idade na mensagem.
+        $vars['idade'] = ((int)$m[1] > 1904 && $age > 0 && $age < 130) ? (string)$age : '';
       } elseif ($audience === 'COMPRARAM') {
         if (!isset($purchases[$pid]) || $purchases[$pid] < $limitAt) continue;
       } elseif ($audience === 'SEM_COMPRA') {
