@@ -61,6 +61,7 @@ try{
         'create_new'=>!empty($_POST['create_new']),
         'update_existing'=>!empty($_POST['update_existing']),
         'use_source_number'=>!empty($_POST['use_source_number']),
+        'match_phone'=>!empty($_POST['match_phone']),
         'unknown_type_action'=>$unknownAction,
         'ignore_source_codes'=>$ignoreSourceCodes,
         'offset'=>$batchOffset,
@@ -78,6 +79,7 @@ try{
         'create_new'=>!empty($_POST['create_new']),
         'update_existing'=>!empty($_POST['update_existing']),
         'use_source_number'=>!empty($_POST['use_source_number']),
+        'match_phone'=>!empty($_POST['match_phone']),
         'unknown_type_action'=>$unknownAction,
         'ignore_source_codes'=>$ignoreSourceCodes,
       ]);
@@ -172,6 +174,7 @@ gestao_tabs('gestao_clientes');
   <div class="ci-grid three">
     <label class="ci-check"><input type="checkbox" name="create_new" value="1" <?= !isset($_POST['create_new'])||!empty($_POST['create_new'])?'checked':''?>><span><strong>Criar clientes novos</strong><br><small class="ci-muted">Inclui documentos/códigos ainda inexistentes.</small></span></label>
     <label class="ci-check"><input type="checkbox" name="update_existing" value="1" <?= !isset($_POST['update_existing'])||!empty($_POST['update_existing'])?'checked':''?>><span><strong>Atualizar existentes</strong><br><small class="ci-muted">Localiza pelo Código já importado, CPF/CNPJ, Código integração e nº de cadastro. Marque para completar o Código integração de quem já foi importado.</small></span></label>
+    <label class="ci-check"><input type="checkbox" name="match_phone" value="1" <?= !empty($_POST['match_phone'])?'checked':''?>><span><strong>Achar cliente já cadastrado pelo celular</strong><br><small class="ci-muted">Para planilhas sem CPF: mesmo celular <b>e</b> mesmo primeiro nome = mesmo cliente. Achado assim, o cadastro só recebe o que estiver vazio nele (ex.: data de nascimento); nome, observações e dados já preenchidos não mudam.</small></span></label>
     <label class="ci-check"><input type="checkbox" name="use_source_number" value="1" <?= !isset($_POST['use_source_number'])||!empty($_POST['use_source_number'])?'checked':''?>><span><strong>Usar Código como nº do cadastro</strong><br><small class="ci-muted">Quando o número estiver livre. O código original com zeros fica preservado no mapa de origem; o nº visível ainda é inteiro.</small></span></label>
   </div>
   <div class="ci-grid" style="margin-top:12px"><div class="ci-field"><label>Códigos de origem a ignorar</label><input type="text" name="ignore_source_codes" value="<?=customer_import_h($ignoreSourceCodes)?>" placeholder="Ex.: 000002, 000015"><small class="ci-muted">Opcional. Informe códigos separados por vírgula, espaço ou ponto e vírgula. Eles não serão criados nem atualizados e também não entrarão no mapa de códigos antigos.</small></div></div>
@@ -200,7 +203,7 @@ gestao_tabs('gestao_clientes');
   const bar=document.getElementById('customerImportProgressBar');
   const resultBox=document.getElementById('customerImportResult');
   let running=false;
-  const totals={inserted:0,updated:0,skipped:0,ignored_code:0,mapped:0,integration:0,errors:0,fisica:0,juridica:0};
+  const totals={inserted:0,updated:0,phone_matched:0,skipped:0,ignored_code:0,mapped:0,integration:0,errors:0,fisica:0,juridica:0};
   const esc=(v)=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'}[c]));
   function update(r){
     const total=Math.max(1,Number(r.data_total||1));
@@ -250,7 +253,7 @@ gestao_tabs('gestao_clientes');
       }
       title.textContent='Importação concluída.';bar.style.width='100%';text.textContent='100% · todos os lotes processados.';
       resultBox.className='ci-msg '+(totals.errors>0?'warn':'ok');
-      resultBox.innerHTML='<strong>Resultado acumulado:</strong> '+totals.inserted+' incluído(s), '+totals.updated+' atualizado(s), '+totals.skipped+' ignorado(s), '+totals.mapped+' código(s) mapeado(s), '+totals.integration+' código(s) integração gravado(s), '+totals.ignored_code+' código(s) excluído(s) e '+totals.errors+' erro(s).';
+      resultBox.innerHTML='<strong>Resultado acumulado:</strong> '+totals.inserted+' incluído(s), '+totals.updated+' atualizado(s)'+(totals.phone_matched?' ('+totals.phone_matched+' achado(s) pelo celular)':'')+', '+totals.skipped+' ignorado(s), '+totals.mapped+' código(s) mapeado(s), '+totals.integration+' código(s) integração gravado(s), '+totals.ignored_code+' código(s) excluído(s) e '+totals.errors+' erro(s).';
       resultBox.style.display='block';
     }catch(e){
       progress.className='ci-msg err';title.textContent='Importação interrompida.';text.textContent=e&&e.message?e.message:String(e);

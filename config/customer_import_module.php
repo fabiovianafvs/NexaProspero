@@ -530,6 +530,50 @@ if (!function_exists('customer_import_has_integration_column')) {
   }
 }
 
+if (!function_exists('customer_import_phone_key')) {
+  /** Chave do celular para comparar cadastros: DDD + 8 últimos dígitos (com ou sem o 9º dígito e o 55). */
+  function customer_import_phone_key($value): string {
+    $d=preg_replace('/\D+/','',(string)$value)??'';
+    if((strlen($d)===12||strlen($d)===13)&&strncmp($d,'55',2)===0)$d=substr($d,2);
+    $d=ltrim($d,'0');
+    if(strlen($d)<10||strlen($d)>11)return '';
+    return substr($d,0,2).substr($d,-8);
+  }
+}
+
+if (!function_exists('customer_import_first_name_key')) {
+  function customer_import_first_name_key($name): string {
+    $key=customer_import_normalize_key($name);
+    $parts=array_values(array_filter(explode('_',$key),'strlen'));
+    return (string)($parts[0]??'');
+  }
+}
+
+if (!function_exists('customer_import_phone_index')) {
+  /** Cadastros ativos da empresa por celular/telefone (para achar quem já existe sem CPF). */
+  function customer_import_phone_index(PDO $pdo,int $companyId): array {
+    $idx=[];
+    $st=$pdo->prepare('SELECT id,name,phone,whatsapp FROM finance_people WHERE company_id=? AND active=1');
+    $st->execute([$companyId]);
+    while($r=$st->fetch(PDO::FETCH_ASSOC)){
+      $first=customer_import_first_name_key((string)$r['name']);if($first==='')continue;
+      foreach([(string)($r['whatsapp']??''),(string)($r['phone']??'')] as $tel){$k=customer_import_phone_key($tel);if($k!=='')$idx[$k][(int)$r['id']]=$first;}
+    }
+    return $idx;
+  }
+}
+
+if (!function_exists('customer_import_phone_match')) {
+  /** Id do cadastro com o mesmo celular e o mesmo primeiro nome; 0 = nenhum; -1 = mais de um (ambíguo). */
+  function customer_import_phone_match(array $index,array $phones,string $name): int {
+    $first=customer_import_first_name_key($name);if($first==='')return 0;
+    $found=[];
+    foreach($phones as $tel){$k=customer_import_phone_key($tel);if($k===''||empty($index[$k]))continue;foreach($index[$k] as $id=>$f)if($f===$first)$found[$id]=true;}
+    if(!$found)return 0;
+    return count($found)===1?(int)array_key_first($found):-1;
+  }
+}
+
 if (!function_exists('customer_import_preview')) {
   function customer_import_preview(PDO $pdo,int $companyId,array $analysis,array $mapping,array $typeMap,string $unknownAction='AUTO_DOCUMENTO',int $limit=30): array {
     $rows=(array)($analysis['matrix']['rows']??[]);$start=(int)$analysis['header_index']+1;$out=[];
@@ -554,6 +598,8 @@ if (!function_exists('customer_import_execute')) {
   function customer_import_execute(PDO $pdo,int $companyId,array $analysis,array $mapping,array $typeMap,array $options=[]): array {
     if(!isset($mapping['name']))throw new RuntimeException('Vincule a coluna Nome / Razão social antes de importar.');
     $createNew=!empty($options['create_new']);$updateExisting=!empty($options['update_existing']);$useSourceNumber=!empty($options['use_source_number']);
+    // "Achar pelo celular": cliente sem CPF já cadastrado é reconhecido pelo celular + primeiro nome.
+    $matchPhone=!empty($options['match_phone']);$phoneIndex=$matchPhone?customer_import_phone_index($pdo,$companyId):[];
     $sourceSystem=(string)($analysis['upload']['source_system'] ?? 'PROSPERO_EXCEL');
     if (!in_array($sourceSystem, ['PROSPERO_EXCEL','CPLUS4'], true)) throw new RuntimeException('Origem de clientes inválida no arquivo enviado.');
     $ignoredCodes=customer_import_ignored_codes($options['ignore_source_codes']??'');
@@ -568,7 +614,7 @@ if (!function_exists('customer_import_execute')) {
     $offset=max(0,(int)($options['offset']??0));if($offset>$dataTotal)$offset=$dataTotal;
     $maxRows=max(0,(int)($options['max_rows']??0));$maxSeconds=max(0.0,(float)($options['max_seconds']??0));$startedAt=microtime(true);$processed=0;
     $start=$dataStart+$offset;
-    $result=['inserted'=>0,'updated'=>0,'skipped'=>0,'ignored_code'=>0,'mapped'=>0,'integration'=>0,'errors'=>0,'messages'=>[],'fisica'=>0,'juridica'=>0,'offset'=>$offset,'processed'=>0,'next_offset'=>$offset,'data_total'=>$dataTotal,'done'=>false];
+    $result=['inserted'=>0,'updated'=>0,'phone_matched'=>0,'skipped'=>0,'ignored_code'=>0,'mapped'=>0,'integration'=>0,'errors'=>0,'messages'=>[],'fisica'=>0,'juridica'=>0,'offset'=>$offset,'processed'=>0,'next_offset'=>$offset,'data_total'=>$dataTotal,'done'=>false];
     for($i=$start;$i<$total;$i++){
       if($maxRows>0 && $processed>=$maxRows)break;
       if($maxSeconds>0 && $processed>0 && (microtime(true)-$startedAt)>=$maxSeconds)break;
@@ -594,6 +640,11 @@ if (!function_exists('customer_import_execute')) {
       // Planilha refeita: o Código antigo (de uma importação anterior) virou o Código integração.
       if(!$existing && $integrationCode!==''){$existing=customer_import_source_map_person($pdo,$companyId,$sourceSystem,$integrationCode);if($existing)$matchOrigin='MAPA_INTEGRACAO';}
       if(!$existing && $sourceSystem!=='CPLUS4' && $hasNumero && $sourceNumber>0){$st=$pdo->prepare('SELECT * FROM finance_people WHERE company_id=? AND numero_cadastro=? LIMIT 1');$st->execute([$companyId,$sourceNumber]);$existing=$st->fetch(PDO::FETCH_ASSOC)?:null;if($existing)$matchOrigin='NUMERO';}
+      if(!$existing && $matchPhone && $document===''){
+        $phoneHit=customer_import_phone_match($phoneIndex,[customer_import_value($source,$mapping,'whatsapp'),customer_import_value($source,$mapping,'phone')],$name);
+        if($phoneHit<0){$result['skipped']++;if(count($result['messages'])<30)$result['messages'][]='Linha '.($i+1).': mais de um cadastro com o mesmo celular e o mesmo nome; não foi alterado nem criado (confira em Pessoas).';continue;}
+        if($phoneHit>0){$st=$pdo->prepare('SELECT * FROM finance_people WHERE company_id=? AND id=? LIMIT 1');$st->execute([$companyId,$phoneHit]);$existing=$st->fetch(PDO::FETCH_ASSOC)?:null;if($existing)$matchOrigin='TELEFONE';}
+      }
       if($existing){
         $existingDoc=customer_import_digits((string)($existing['document']??''),30);
         if($document!=='' && $existingDoc!=='' && $existingDoc!==$document)throw new RuntimeException('Linha '.($i+1).': o código de origem '.$sourceCode.' já está ligado a uma pessoa com CPF/CNPJ diferente. Importação bloqueada para evitar vínculo incorreto.');
@@ -645,10 +696,22 @@ if (!function_exists('customer_import_execute')) {
         if($existing){
           $sets=['is_customer=1','active=1','person_type=?','updated_at=NOW()'];$params=[$personType];
           $fields=['integration_code'=>$hasIntegration?$integrationCode:'','name'=>$name,'fantasy_name'=>$fantasy,'document'=>$document,'state_registration'=>$stateReg,'municipal_registration'=>$municipal,'identity_document'=>$identity,'identity_issuer'=>$issuer,'identity_state'=>$identityState,'birth_opening_date'=>$birth,'email'=>$email,'phone'=>$phone,'whatsapp'=>$whatsapp,'zip_code'=>$zip,'address'=>$address,'number'=>$number,'complement'=>$complement,'district'=>$district,'city'=>$city,'city_ibge'=>$cityIbge,'state'=>$state,'notes'=>$notes];
-          foreach($fields as $col=>$val){if($val===null||$val==='')continue;$sets[]="`{$col}`=?";$params[]=$val;}
+          if($matchOrigin==='TELEFONE'){
+            // Achado pelo celular: não troca nome, tipo, observações nem nada já preenchido no cadastro.
+            $sets=['is_customer=1','updated_at=NOW()'];$params=[];
+            foreach($fields as $col=>$val){
+              if($val===null||$val===''||in_array($col,['name','notes'],true))continue;
+              $cur=trim((string)($existing[$col]??''));
+              if($cur!==''&&$cur!=='0000-00-00')continue;
+              $sets[]="`{$col}`=?";$params[]=$val;
+            }
+            if(trim((string)($existing['person_type']??''))===''){$sets[]='person_type=?';$params[]=$personType;}
+          }else{
+            foreach($fields as $col=>$val){if($val===null||$val==='')continue;$sets[]="`{$col}`=?";$params[]=$val;}
+          }
           $params[]=$companyId;$params[]=(int)$existing['id'];
           $pdo->prepare('UPDATE finance_people SET '.implode(',',$sets).' WHERE company_id=? AND id=?')->execute($params);
-          $personId=(int)$existing['id'];$result['updated']++;if($hasIntegration&&$integrationCode!=='')$result['integration']++;
+          $personId=(int)$existing['id'];$result['updated']++;if($matchOrigin==='TELEFONE')$result['phone_matched']++;if($hasIntegration&&$integrationCode!=='')$result['integration']++;
         }else{
           $cols=['company_id'];$vals=['?'];$params=[$companyId];
           if($hasNumero){
