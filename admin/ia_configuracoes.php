@@ -171,12 +171,19 @@ admin_topbar('Agentes de IA', 'ia_configuracoes');
     <div class="iac-field"><label>Grupo padrão para produtos novos</label><input type="text" name="entrada_default_category" maxlength="60" value="<?= iac_h($cfg['entrada']['default_category']) ?>"><div class="iac-muted" style="margin-top:4px">Usado quando a IA não achar um grupo que combine.</div></div>
     <div class="iac-field"><label>Margem quando não houver produto parecido (%)</label><input type="number" step="0.01" min="0" max="1000" name="entrada_default_margin" value="<?= iac_h($cfg['entrada']['default_margin']) ?>"><div class="iac-muted" style="margin-top:4px">0 = cadastra sem preço para você definir.</div></div>
   </div>
-  <div class="iac-next">Próximas etapas: opção de dar entrada direto, sem conferência, e tarefas agendadas (ex.: fechamento de caixa todo dia às 19h por e-mail ou WhatsApp).</div>
+  <div class="iac-next">Próxima etapa: opção de dar entrada direto, sem conferência.</div>
   <div class="iac-foot">
     <button class="btn btn-primary" type="submit">Salvar</button>
   </div>
 </section>
 </form>
+
+<section class="iac-card">
+  <div class="iac-head">
+    <div><h2>✨ Nexa Brain com IA</h2><div class="iac-muted">Perguntas livres sobre a empresa no Brain e pelo WhatsApp, Análise do dia, "Explicar com IA" nos alertas e resumos programados (ex.: fechamento de caixa todo dia às 19h por WhatsApp ou e-mail). Limite de perguntas por dia e consumo.</div></div>
+    <div><a class="btn btn-primary" href="ia_brain.php">Configurar</a></div>
+  </div>
+</section>
 
 <section class="iac-card">
   <div class="iac-head">

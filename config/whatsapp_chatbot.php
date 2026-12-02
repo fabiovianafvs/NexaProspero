@@ -1834,6 +1834,21 @@ if (!function_exists('whatsapp_bot_handle')) {
     if (whatsapp_chat_message_exists($pdo, $companyId, $messageId)) return 'repetida';
     $text = trim((string)($payload['text'] ?? ''));
     $type = (string)($payload['type'] ?? 'text');
+    // Nexa Brain com IA: pergunta de número autorizado começando pela palavra-chave ("nexa ...").
+    // Responde fora do Atendimento (a conversa não aparece para os atendentes).
+    if ($type === 'text' && $phone !== '' && $text !== '' && is_file(__DIR__ . '/brain_ia.php')) {
+      try {
+        require_once __DIR__ . '/config_store.php';
+        $biaCfg = config_store_get($pdo, $companyId, 'brain_ia');
+        if (is_array($biaCfg) && !empty($biaCfg['whatsapp']['enabled'])) {
+          require_once __DIR__ . '/brain_ia.php';
+          $biaDone = bia_whatsapp_hook($pdo, $companyId, $phone, $text, $type, $messageId);
+          if ($biaDone !== null) return $biaDone;
+        }
+      } catch (Throwable $e) {
+        error_log('[brain_ia] whatsapp: ' . $e->getMessage());
+      }
+    }
     $wa = whatsapp_load_config($pdo, $companyId, false, true);
     $media = whatsapp_chat_media_from_payload($companyId, $wa, $sid, $payload);
 

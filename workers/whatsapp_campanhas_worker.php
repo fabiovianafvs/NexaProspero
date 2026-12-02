@@ -28,6 +28,7 @@ require_once $root . '/config/whatsapp_campanhas.php';
 require_once $root . '/config/whatsapp_cobrancas.php';
 require_once $root . '/config/whatsapp_programadas.php';
 if (is_file($root . '/config/tarefas_alertas.php')) require_once $root . '/config/tarefas_alertas.php';
+if (is_file($root . '/config/brain_ia.php')) require_once $root . '/config/brain_ia.php';
 app_apply_company_timezone($pdo, 'America/Sao_Paulo');
 
 $lock = fopen(sys_get_temp_dir() . '/nexa_whatsapp_campanhas.lock', 'c');
@@ -42,6 +43,11 @@ try {
     if (function_exists('tf_wa_dispatch')) {
         try { $items = array_merge($items, tf_wa_dispatch($pdo)); }
         catch (Throwable $e) { $items[] = ['tarefas' => 'erro', 'mensagem' => $e->getMessage()]; }
+    }
+    // Nexa Brain com IA: resumos programados por WhatsApp/e-mail (nunca derruba as campanhas).
+    if (function_exists('bia_agendados_dispatch')) {
+        try { $items = array_merge($items, bia_agendados_dispatch($pdo)); }
+        catch (Throwable $e) { $items[] = ['brain_ia' => 'erro', 'mensagem' => $e->getMessage()]; }
     }
     foreach ($items as $item) {
         echo '[' . date('c') . '] ' . json_encode($item, JSON_UNESCAPED_UNICODE) . "\n";

@@ -803,6 +803,8 @@ if (!function_exists('saas_admin_page_required_modules')) {
       'whatsapp.php', 'whatsapp_api.php', 'whatsapp_modelos.php', 'whatsapp_fila.php' => ['*'],
       'whatsapp_chatbot.php', 'whatsapp_chatbot_fluxo.php', 'whatsapp_atendimento.php', 'whatsapp_atendimento_api.php', 'whatsapp_midia.php', 'whatsapp_painel.php', 'whatsapp_ao_vivo.php', 'whatsapp_campanhas.php', 'whatsapp_cobrancas.php' => ['whatsapp_chatbot'],
       'ia_configuracoes.php' => ['ia_agentes'],
+      'ia_brain.php' => ['ia_agentes'],
+      'brain_ia_api.php' => ['ia_agentes'],
       'tarefas.php', 'tarefa.php', 'tarefas_quadro.php', 'tarefas_rotinas.php', 'tarefas_rotina.php', 'tarefas_setores.php', 'tarefas_config.php', 'tarefas_indicadores.php', 'tarefas_api.php', 'tarefa_arquivo.php' => ['rotinas_tarefas'],
       'backup_empresa.php' => ['backup_empresa'],
       'ponto_arquivos.php', 'ponto_acesso.php', 'ponto_acesso_bloqueado.php', 'ponto_biometria.php', 'ponto_auditoria.php', 'ponto_banco_horas.php', 'ponto_espelho.php', 'ponto_meu_espelho.php', 'ponto_bater.php', 'ponto_fechamento.php', 'ponto_cargos.php', 'ponto_colaborador_foto.php', 'ponto_coletores.php', 'ponto_marcacoes.php', 'ponto_meu_ponto.php', 'ponto_ocorrencias.php', 'ponto_tipos_ocorrencia.php', 'ponto_tratamento.php', 'ponto_colaboradores.php', 'ponto_configuracoes.php', 'ponto_departamentos.php', 'ponto_escalas.php', 'ponto_estabelecimentos.php', 'ponto_feriados.php', 'ponto_jornadas.php', 'ponto_locais.php', 'ponto_painel.php' => ['ponto_eletronico'],

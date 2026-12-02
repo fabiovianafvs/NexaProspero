@@ -11,7 +11,8 @@
     status.textContent = text;
   };
 
-  if (form && input && messages) {
+  // Com o assistente com IA ligado (data-ia="1"), quem cuida da conversa é o assets/brain-ia.js.
+  if (form && input && messages && form.dataset.ia !== '1') {
     const submit = form.querySelector('button[type="submit"]');
     const cache = new Map();
     const CACHE_TTL_MS = 60_000;

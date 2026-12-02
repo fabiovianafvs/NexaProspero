@@ -33,6 +33,26 @@ $moduleLabels = ['rentabilidade'=>'Rentabilidade','estoque'=>'Estoque','financei
 // Rotinas e Tarefas (V4): "📋 Criar tarefa" em cada alerta.
 $tfBotoes = [];
 if (is_file(__DIR__ . '/_tarefas_widget.php')) { try { require_once __DIR__ . '/_tarefas_widget.php'; $tfBotoes = tf_brain_botoes($pdo, $companyId, $actionAlerts); } catch (Throwable $e) { $tfBotoes = []; } }
+// Nexa Brain com IA: assistente, Análise do dia e "Explicar com IA" (permissão brain_ia ou admin).
+$bia = null;
+if (is_file(__DIR__ . '/../config/brain_ia.php')) {
+  try {
+    require_once __DIR__ . '/../config/brain_ia.php';
+    $biaCtx = bia_ctx_session($pdo, $companyId);
+    if ($biaCtx && bia_can_use($pdo, $companyId, $biaCtx)) {
+      $biaReason = bia_unavailable_reason($pdo, $companyId, $biaCtx);
+      $bia = ['ok' => $biaReason === '', 'motivo' => $biaReason, 'restantes' => 0, 'analise' => null, 'hist' => []];
+      if ($bia['ok']) {
+        [, $bia['restantes']] = bia_limit_reason($pdo, $companyId, (int)$biaCtx['id']);
+        $c = bia_cached($pdo, $companyId, (int)$biaCtx['id'], 'ANALISE', null, date('Y-m-d 00:00:00'));
+        if ($c) $bia['analise'] = ['texto' => (string)$c['resposta'], 'hora' => substr((string)$c['created_at'], 11, 5)];
+        $bia['hist'] = is_array($_SESSION['bia_hist_' . $companyId] ?? null) ? $_SESSION['bia_hist_' . $companyId] : [];
+        $bia['csrf'] = brain_actions_csrf_token('brain_ia');
+      }
+    }
+  } catch (Throwable $e) { error_log('[brain_ia] tela: ' . $e->getMessage()); $bia = null; }
+}
+$biaOn = $bia && $bia['ok'];
 $GLOBALS['ADMIN_LAYOUT_WIDE'] = true;
 admin_topbar('Nexa Brain', 'brain');
 ?>
@@ -70,6 +90,17 @@ admin_topbar('Nexa Brain', 'brain');
     <article><span>Estoque crítico</span><strong><?= number_format($s['lowStock'],0,',','.') ?></strong><small><?= (int)$s['productsWithoutCost'] ?> sem custo</small></article>
   </section>
 
+
+  <?php if ($bia && !$bia['ok']): ?><div class="brain-system-warning"><strong>Assistente com IA indisponível:</strong> <?= brain_h($bia['motivo']) ?></div><?php endif; ?>
+  <?php if ($biaOn): ?>
+  <section class="brain-card bia-analise" id="biaAnalise">
+    <div class="brain-card-head">
+      <div><span class="brain-dot"></span><h2>✨ Análise do dia</h2></div>
+      <div class="bia-analise-tools"><small id="biaAnaliseHora"><?= $bia['analise'] ? 'Gerada às ' . brain_h($bia['analise']['hora']) : 'A IA lê os números de hoje e diz o que fazer' ?></small><button type="button" class="brain-secondary-button" id="biaAnaliseBtn"><?= $bia['analise'] ? 'Gerar de novo' : 'Gerar a análise de hoje' ?></button></div>
+    </div>
+    <div class="bia-md" id="biaAnaliseTexto" <?= $bia['analise'] ? '' : 'hidden' ?>></div>
+  </section>
+  <?php endif; ?>
 
   <?php if ($brainFlash): ?><div class="brain-flash <?= brain_h((string)($brainFlash['type'] ?? 'ok')) ?>"><?= brain_h((string)($brainFlash['message'] ?? '')) ?></div><?php endif; ?>
 
@@ -112,12 +143,14 @@ admin_topbar('Nexa Brain', 'brain');
               <h3><?= brain_h((string)$alert['title']) ?></h3>
               <p><?= brain_h((string)$alert['description']) ?></p>
               <?php if (!empty($alert['recommendation'])): ?><div class="brain-alert-recommendation"><strong>Ação recomendada:</strong> <?= brain_h((string)$alert['recommendation']) ?></div><?php endif; ?>
+              <?php if ($biaOn): ?><div class="bia-md bia-alert-out" data-bia-out="<?= (int)$alert['id'] ?>" hidden></div><?php endif; ?>
             </div>
             <div class="brain-alert-side">
               <?php if ($alert['financial_impact'] !== null): ?><div class="brain-alert-impact"><span>Valores envolvidos</span><strong><?= brain_money((float)$alert['financial_impact']) ?></strong></div><?php endif; ?>
               <div class="brain-alert-buttons">
                 <?php if (!empty($alert['action_url'])): ?><a href="<?= brain_h((string)$alert['action_url']) ?>">Abrir ação</a><?php endif; ?>
                 <?= $tfBotoes[(int)$alert['id']] ?? '' ?>
+                <?php if ($biaOn): ?><button type="button" class="bia-explicar" data-bia-alert="<?= (int)$alert['id'] ?>">✨ Explicar com IA</button><?php endif; ?>
                 <form method="post" action="brain_alert_action.php"><input type="hidden" name="csrf" value="<?= brain_h($brainCsrf) ?>"><input type="hidden" name="alert_id" value="<?= (int)$alert['id'] ?>"><input type="hidden" name="action" value="resolve"><button type="submit">Resolvido</button></form>
                 <form method="post" action="brain_alert_action.php"><input type="hidden" name="csrf" value="<?= brain_h($brainCsrf) ?>"><input type="hidden" name="alert_id" value="<?= (int)$alert['id'] ?>"><input type="hidden" name="action" value="snooze"><button type="submit" class="secondary">Adiar 24h</button></form>
                 <form method="post" action="brain_alert_action.php" onsubmit="return confirm('Ignorar este alerta até que seja reaberto manualmente?')"><input type="hidden" name="csrf" value="<?= brain_h($brainCsrf) ?>"><input type="hidden" name="alert_id" value="<?= (int)$alert['id'] ?>"><input type="hidden" name="action" value="ignore"><button type="submit" class="ghost">Ignorar</button></form>
@@ -131,6 +164,20 @@ admin_topbar('Nexa Brain', 'brain');
 
   <section class="brain-grid">
     <div class="brain-card brain-assistant">
+      <?php if ($biaOn): ?>
+      <div class="brain-card-head"><div><span class="brain-dot"></span><h2>Converse com o Brain <span class="bia-badge">IA</span></h2></div><small>Restam <span id="biaRestantes"><?= (int)$bia['restantes'] ?></span> pergunta(s) hoje · <a href="#" id="biaNova">Nova conversa</a></small></div>
+      <div id="brainMessages" class="brain-messages bia-messages"><div class="brain-message brain-bot">Olá! Pergunte o que quiser sobre a empresa, com as suas palavras. Ex.: “Quanto vendi esta semana comparado com a passada?”, “Quais clientes pararam de comprar?”, “Que produtos estão parados no estoque?”.</div></div>
+      <form id="brainForm" class="brain-form" data-ia="1"><input id="brainQuestion" maxlength="1000" autocomplete="off" placeholder="Pergunte qualquer coisa sobre a sua empresa..."><button type="submit">Perguntar</button></form>
+      <div class="brain-chips">
+        <button data-q="Quanto vendi esta semana comparado com a semana passada? Por dia.">Semana × anterior</button>
+        <button data-q="Quais os 10 produtos que mais venderam este mês e qual o lucro de cada um?">Mais vendidos</button>
+        <button data-q="Quais produtos estão parados no estoque há mais de 60 dias?">Estoque parado</button>
+        <button data-q="Quais bons clientes pararam de comprar?">Clientes sumidos</button>
+        <button data-q="Qual dia da semana e horário vendo mais?">Melhores horários</button>
+        <button data-q="Quais alertas devo resolver primeiro e por quê?">Prioridades</button>
+        <?php if ($ponto): ?><button data-q="Como está a equipe hoje no ponto?">Equipe hoje</button><?php endif; ?>
+      </div>
+      <?php else: ?>
       <div class="brain-card-head"><div><span class="brain-dot"></span><h2>Converse com o Brain</h2></div><small>Consultas seguras e determinísticas</small></div>
       <div id="brainMessages" class="brain-messages"><div class="brain-message brain-bot">Olá! Pergunte: “Qual meu lucro hoje?”, “Qual categoria vende mais?”, “Qual canal é mais rentável?” ou “O que posso fazer para aumentar o lucro?”.</div></div>
       <form id="brainForm" class="brain-form"><input id="brainQuestion" maxlength="240" autocomplete="off" placeholder="Faça uma pergunta sobre sua empresa..."><button type="submit">Perguntar</button></form>
@@ -143,6 +190,7 @@ admin_topbar('Nexa Brain', 'brain');
         <button data-q="Quais alertas devo resolver primeiro?">Prioridades</button>
         <?php if ($ponto): ?><button data-q="Quem faltou hoje?">Quem faltou</button><button data-q="Quantas horas extras no mês?">Horas extras</button><button data-q="Como está a equipe hoje no ponto?">Equipe hoje</button><?php endif; ?>
       </div>
+      <?php endif; ?>
     </div>
 
     <div class="brain-card">
@@ -286,5 +334,10 @@ admin_topbar('Nexa Brain', 'brain');
   </section>
 </main>
 <script>window.NEXA_BRAIN_REALTIME = <?= json_encode($realtimeConfig, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?>;</script>
-<script src="/assets/brain.js?v=2.3.2"></script>
+<script src="/assets/brain.js?v=2.4.0"></script>
+<?php if ($biaOn): ?>
+<link rel="stylesheet" href="/assets/brain-ia.css?v=1.0.1">
+<script>window.NEXA_BIA = <?= json_encode(['csrf' => $bia['csrf'], 'hist' => array_values($bia['hist']), 'analise' => $bia['analise']['texto'] ?? ''], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;</script>
+<script src="/assets/brain-ia.js?v=1.0.0"></script>
+<?php endif; ?>
 <?php admin_footer(); ?>

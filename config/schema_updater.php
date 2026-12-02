@@ -990,6 +990,16 @@ if (!function_exists('nexa_schema_updater_registry')) {
         'sha256' => '54e5e3a44cb79d2569af0afea3ecd8b96a47d54ef49562a530d8898b95078b4f',
         'order' => 202612020400,
       ],
+      [
+        'id' => '20261202_brain_ia_v1',
+        'module' => 'brain_ia',
+        'version' => 202612020500,
+        'label' => 'Nexa Brain com IA v1',
+        'description' => 'Cria a tabela que registra as perguntas e respostas do assistente com IA do Nexa Brain (tela, WhatsApp, análise do dia, explicação de alertas e resumos programados). Serve para o limite diário de uso e o consumo. Sem ela o Brain continua com o assistente antigo.',
+        'file' => __DIR__ . '/../db/20261202_brain_ia_v1.sql',
+        'sha256' => 'aad251d52a0f6e2116c7e6af32d5830c545cff798b67a9420b476fd37f449639',
+        'order' => 202612020500,
+      ],
     ];
   }
 }

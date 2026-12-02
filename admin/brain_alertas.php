@@ -69,6 +69,18 @@ $historyActions = [
   'ignore'=>'Ignorado','reopen'=>'Reaberto','tarefa'=>'Tarefa',
 ];
 
+// Nexa Brain com IA: "✨ Explicar com IA" em cada alerta.
+$biaOn = false;
+$biaCsrf = '';
+if (is_file(__DIR__ . '/../config/brain_ia.php')) {
+  try {
+    require_once __DIR__ . '/../config/brain_ia.php';
+    $biaCtx = bia_ctx_session($pdo, $companyId);
+    $biaOn = $biaCtx && bia_unavailable_reason($pdo, $companyId, $biaCtx) === '';
+    if ($biaOn) $biaCsrf = brain_actions_csrf_token('brain_ia');
+  } catch (Throwable $e) { $biaOn = false; }
+}
+
 admin_topbar('Central de Ações do Nexa Brain','brain');
 ?>
 <link rel="stylesheet" href="/assets/brain.css?v=2.3.0">
@@ -106,6 +118,7 @@ admin_topbar('Central de Ações do Nexa Brain','brain');
             <h3><?= brain_alert_h((string)$alert['title']) ?></h3>
             <p><?= brain_alert_h((string)$alert['description']) ?></p>
             <?php if (!empty($alert['recommendation'])): ?><div class="brain-alert-recommendation"><strong>Ação recomendada:</strong> <?= brain_alert_h((string)$alert['recommendation']) ?></div><?php endif; ?>
+            <?php if ($biaOn): ?><div class="bia-md bia-alert-out" data-bia-out="<?= $aid ?>" hidden></div><?php endif; ?>
             <div class="brain-alert-dates"><span>Primeira detecção: <?= brain_alert_h(brain_alert_date($alert['first_detected_at'])) ?></span><span>Última detecção: <?= brain_alert_h(brain_alert_date($alert['last_detected_at'])) ?></span><?php if ($alertStatus==='snoozed'): ?><span>Adiado até: <?= brain_alert_h(brain_alert_date($alert['snoozed_until'])) ?></span><?php endif; ?></div>
 
             <?php if (!empty($historyByAlert[$aid])): ?>
@@ -117,6 +130,7 @@ admin_topbar('Central de Ações do Nexa Brain','brain');
             <div class="brain-alert-buttons">
               <?php if (!empty($alert['action_url'])): ?><a href="<?= brain_alert_h(brain_actions_safe_url((string)$alert['action_url'])) ?>">Abrir ação</a><?php endif; ?>
               <?= $tfBotoes[$aid] ?? '' ?>
+              <?php if ($biaOn): ?><button type="button" class="bia-explicar" data-bia-alert="<?= $aid ?>">✨ Explicar com IA</button><?php endif; ?>
               <?php if ($alertStatus==='open'): ?>
                 <form method="post" action="brain_alert_action.php"><input type="hidden" name="csrf" value="<?= brain_alert_h($csrf) ?>"><input type="hidden" name="return" value="<?= brain_alert_h($returnUrl) ?>"><input type="hidden" name="alert_id" value="<?= $aid ?>"><input type="hidden" name="action" value="resolve"><button type="submit">Resolvido</button></form>
                 <form method="post" action="brain_alert_action.php"><input type="hidden" name="csrf" value="<?= brain_alert_h($csrf) ?>"><input type="hidden" name="return" value="<?= brain_alert_h($returnUrl) ?>"><input type="hidden" name="alert_id" value="<?= $aid ?>"><input type="hidden" name="action" value="snooze"><button type="submit" class="secondary">Adiar 24h</button></form>
@@ -132,4 +146,9 @@ admin_topbar('Central de Ações do Nexa Brain','brain');
     <?php if (count($alerts)>=100): ?><p class="brain-list-limit">A consulta mostra os 100 registros mais recentes para os filtros selecionados.</p><?php endif; ?>
   <?php endif; ?>
 </main>
+<?php if ($biaOn): ?>
+<link rel="stylesheet" href="/assets/brain-ia.css?v=1.0.1">
+<script>window.NEXA_BIA = <?= json_encode(['csrf' => $biaCsrf], JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;</script>
+<script src="/assets/brain-ia.js?v=1.0.0"></script>
+<?php endif; ?>
 <?php admin_footer(); ?>

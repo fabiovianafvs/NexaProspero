@@ -1,0 +1,28 @@
+/* Nexa Brain com IA */
+.bia-badge{display:inline-block;vertical-align:middle;margin-left:6px;font-size:10px;font-weight:900;letter-spacing:.06em;color:#fff;background:linear-gradient(135deg,#0b5f73,#7c3aed);border-radius:999px;padding:3px 8px}
+.bia-messages{height:360px}
+.brain-message.bia-md{max-width:92%}
+.bia-md{line-height:1.5;color:#1e293b;font-size:14px;overflow-wrap:anywhere}
+.bia-md h4{margin:10px 0 4px;font-size:14px;color:#0b5f73}
+.bia-md h4:first-child{margin-top:0}
+.bia-md p{margin:4px 0}
+.bia-md ul,.bia-md ol{margin:4px 0 6px;padding-left:20px}
+.bia-md li{margin:2px 0}
+.bia-md code{background:#f1f5f9;border-radius:5px;padding:1px 5px;font-size:12px}
+.bia-table{overflow-x:auto;margin:6px 0}
+.bia-table table{border-collapse:collapse;min-width:0;width:auto;font-size:13px;background:#fff}
+.bia-table th,.bia-table td{border:1px solid #dbe5ec;padding:4px 8px;text-align:left;white-space:nowrap}
+.bia-table th{background:#f1f7f8;font-weight:800;color:#334155}
+.bia-wait{color:#64748b;font-style:italic;animation:biaPulse 1.4s ease-in-out infinite}
+@keyframes biaPulse{0%,100%{opacity:1}50%{opacity:.45}}
+.bia-erro{color:#991b1b!important;background:#fee2e2!important}
+p.bia-erro{padding:8px 10px;border-radius:8px}
+.bia-analise{margin:18px 0;border-left:5px solid #7c3aed}
+.bia-analise .brain-card-head{flex-wrap:wrap;gap:10px;margin-bottom:10px}
+.bia-analise-tools{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.bia-analise-tools .brain-secondary-button{padding:8px 12px;font-size:13px}
+.bia-analise .bia-md{max-width:1100px}
+.brain-alert-buttons button.bia-explicar{background:#f3e8ff;color:#6b21a8}
+.bia-alert-out{margin-top:10px;background:#faf5ff;border:1px solid #e9d5ff;border-radius:10px;padding:10px 12px}
+.bia-foot{margin-top:8px;font-size:11px;color:#7c3aed}
+@media(max-width:700px){.bia-messages{height:300px}}
