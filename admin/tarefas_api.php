@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-// Rotinas e Tarefas: ações rápidas em JSON (arrastar o cartão no Quadro da equipe).
+// Rotinas e Tarefas: ações rápidas em JSON (arrastar o cartão no Quadro da equipe; marcar item do checklist).
 require __DIR__ . '/_bootstrap.php';
 require_once __DIR__ . '/../config/tarefas_module.php';
 require_once __DIR__ . '/_tarefas.php';
@@ -23,6 +23,10 @@ try {
   if ($action === 'status') {
     $msg = tf_set_status($pdo, $cid, $uid, tf_is_gestor($pdo, $cid), $id, (string)($_POST['status'] ?? ''));
     tf_json(['ok' => true, 'message' => $msg]);
+  }
+  if ($action === 'item') {
+    $r = tf_item_set($pdo, $cid, $uid, tf_is_gestor($pdo, $cid), $id, (int)($_POST['item'] ?? 0), !empty($_POST['feito']), null);
+    tf_json(['ok' => true] + $r);
   }
   throw new RuntimeException('Ação inválida.');
 } catch (Throwable $e) {

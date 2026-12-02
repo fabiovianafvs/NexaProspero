@@ -37,7 +37,9 @@ $item = static function (array $r) use ($escopo, $uid, $selfUrl, $pdo, $cid): st
   $prio = tf_prioridades()[(string)$r['prioridade']] ?? tf_prioridades()['NORMAL'];
   $h = '<li class="tf-item' . ($open ? '' : ' done') . '" style="--p:' . $prio[1] . '">';
   if ($open && $r['can']['work']) {
-    if (!empty($r['exige_foto']) && (int)$r['n_fotos'] === 0) {
+    if ((int)$r['n_itens_pend'] > 0) {
+      $h .= '<a class="tf-check cam" href="tarefa.php?id=' . $id . '#checklist" title="Abrir o checklist">☑</a>';
+    } elseif (!empty($r['exige_foto']) && (int)$r['n_fotos'] === 0) {
       $h .= '<a class="tf-check cam" href="tarefa.php?id=' . $id . '#comentar" title="Exige foto: abrir para enviar a foto e concluir">📷</a>';
     } else {
       $h .= '<form method="post" action="tarefa.php">' . tf_csrf_field() . '<input type="hidden" name="action" value="status"><input type="hidden" name="id" value="' . $id . '"><input type="hidden" name="status" value="CONCLUIDA"><input type="hidden" name="back" value="' . tf_h($selfUrl) . '"><button type="submit" class="tf-check" title="Concluir">✓</button></form>';
@@ -49,7 +51,8 @@ $item = static function (array $r) use ($escopo, $uid, $selfUrl, $pdo, $cid): st
   $h .= tf_prazo_html($r);
   if ((string)$r['prioridade'] !== 'NORMAL') $h .= tf_prio_badge((string)$r['prioridade']);
   if ((string)$r['status'] === 'FAZENDO') $h .= tf_status_badge('FAZENDO');
-  if (!$open) $h .= tf_status_badge((string)$r['status']);
+  if (!$open) $h .= tf_status_badge((string)$r['status'], $r);
+  $h .= tf_extra_html($r);
   $h .= tf_setor_html($r);
   if ($escopo !== 'minhas' || (int)$r['responsavel_id'] !== $uid) $h .= '<span>👤 ' . ((int)$r['responsavel_id'] ? tf_h($r['responsavel_nome']) : '<em>sem responsável</em>') . '</span>';
   if ((int)$r['created_by'] !== $uid && $escopo !== 'passei') $h .= '<span>de ' . tf_h($r['criador_nome']) . '</span>';

@@ -960,6 +960,16 @@ if (!function_exists('nexa_schema_updater_registry')) {
         'sha256' => 'd9f392841936271ead8a524505461bdbec7994dd2e09271e91d8b198a0a95fc0',
         'order' => 202612020100,
       ],
+      [
+        'id' => '20261202_rotinas_tarefas_v2',
+        'module' => 'rotinas_tarefas',
+        'version' => 202612020200,
+        'label' => 'Rotinas e Tarefas v2',
+        'description' => 'Rotinas (checklists que se repetem em dias da semana ou uma vez por mês e criam as tarefas sozinhas) e checklist dentro da tarefa. Cria 3 tabelas novas e acrescenta a coluna data_ref (dia da rotina) e um índice em rt_tarefas. Precisa da v1.',
+        'file' => __DIR__ . '/../db/20261202_rotinas_tarefas_v2.sql',
+        'sha256' => '1895fa3e0b272f1c79fef38b68b8b86e56c707dcf74b3910f780b041bf7db3bc',
+        'order' => 202612020200,
+      ],
     ];
   }
 }

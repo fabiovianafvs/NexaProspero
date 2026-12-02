@@ -18,12 +18,14 @@ $f = [
   'prioridade' => (string)($_GET['prioridade'] ?? ''),
   'prazo' => (string)($_GET['prazo'] ?? ''),
   'q' => trim((string)($_GET['q'] ?? '')),
+  'origem' => (string)($_GET['origem'] ?? ''),
   'concluidas_dias' => 7,
 ];
+if (!in_array($f['origem'], ['', 'rotina', 'avulsa'], true)) $f['origem'] = '';
 if ($f['responsavel'] !== 'sem') $f['responsavel'] = (string)(int)$f['responsavel'];
 if ($f['responsavel'] === '0') $f['responsavel'] = '';
 if (!in_array($f['prazo'], ['', 'atrasadas', 'hoje', 'semana', 'sem'], true)) $f['prazo'] = '';
-$qs = http_build_query(array_filter(['responsavel' => $f['responsavel'], 'setor' => $f['setor'] ?: '', 'prioridade' => $f['prioridade'], 'prazo' => $f['prazo'], 'q' => $f['q']], static fn($v) => $v !== '' && $v !== null));
+$qs = http_build_query(array_filter(['responsavel' => $f['responsavel'], 'setor' => $f['setor'] ?: '', 'prioridade' => $f['prioridade'], 'prazo' => $f['prazo'], 'origem' => $f['origem'], 'q' => $f['q']], static fn($v) => $v !== '' && $v !== null));
 $selfUrl = 'tarefas_quadro.php' . ($qs !== '' ? '?' . $qs : '');
 
 tf_start($pdo, 'quadro', 'Quadro da equipe', 'Todas as tarefas da equipe. Arraste o cartão para mudar a situação; abra o cartão para ver o histórico e as fotos.',
@@ -47,7 +49,7 @@ foreach ($rows as $r) {
 }
 $resumo = tf_resumo_pessoas($pdo, $cid, 30);
 $link = static function (array $over) use ($f): string {
-  $p = array_merge(['responsavel' => $f['responsavel'], 'setor' => $f['setor'] ?: '', 'prioridade' => $f['prioridade'], 'prazo' => $f['prazo'], 'q' => $f['q']], $over);
+  $p = array_merge(['responsavel' => $f['responsavel'], 'setor' => $f['setor'] ?: '', 'prioridade' => $f['prioridade'], 'prazo' => $f['prazo'], 'origem' => $f['origem'], 'q' => $f['q']], $over);
   $qs = http_build_query(array_filter($p, static fn($v) => $v !== '' && $v !== null));
   return 'tarefas_quadro.php' . ($qs !== '' ? '?' . $qs : '');
 };
@@ -69,6 +71,8 @@ $link = static function (array $over) use ($f): string {
     <select name="prazo">
       <?php foreach (['' => 'Todos', 'atrasadas' => 'Atrasadas', 'hoje' => 'Para hoje', 'semana' => 'Até 7 dias', 'sem' => 'Sem prazo'] as $v => $lb): ?><option value="<?= tf_h($v) ?>"<?= $v === $f['prazo'] ? ' selected' : '' ?>><?= tf_h($lb) ?></option><?php endforeach; ?>
     </select></label>
+  <label class="f">Origem
+    <select name="origem"><?php foreach (['' => 'Todas', 'rotina' => 'Rotinas', 'avulsa' => 'Avulsas'] as $v => $lb): ?><option value="<?= tf_h($v) ?>"<?= $v === $f['origem'] ? ' selected' : '' ?>><?= tf_h($lb) ?></option><?php endforeach; ?></select></label>
   <label class="f grow">Pesquisar<input type="search" name="q" value="<?= tf_h($f['q']) ?>" placeholder="Título ou nº da tarefa"></label>
   <button type="submit" class="tf-btn pri">Filtrar</button>
   <a class="tf-btn" href="tarefas_quadro.php">Limpar</a>
@@ -86,9 +90,9 @@ $link = static function (array $over) use ($f): string {
       <div class="tf-col-h"><?= tf_h($label) ?><span class="n" data-count><?= count($byCol[$st]) ?></span></div>
       <div class="tf-col-b">
         <?php foreach ($byCol[$st] as $r): $prio = tf_prioridades()[(string)$r['prioridade']] ?? tf_prioridades()['NORMAL']; ?>
-          <article class="tf-tk" draggable="true" data-id="<?= (int)$r['id'] ?>" data-foto="<?= (!empty($r['exige_foto']) && (int)$r['n_fotos'] === 0) ? '1' : '0' ?>" style="--p:<?= tf_h($prio[1]) ?>">
+          <article class="tf-tk" draggable="true" data-id="<?= (int)$r['id'] ?>" data-block="<?= (int)$r['n_itens_pend'] > 0 ? 'checklist' : ((!empty($r['exige_foto']) && (int)$r['n_fotos'] === 0) ? 'foto' : '') ?>" style="--p:<?= tf_h($prio[1]) ?>">
             <a class="tf-tt" href="tarefa.php?id=<?= (int)$r['id'] ?>" draggable="false"><?= tf_h($r['titulo']) ?></a>
-            <div class="tf-meta"><?= tf_prazo_html($r) ?><?= (string)$r['prioridade'] !== 'NORMAL' ? tf_prio_badge((string)$r['prioridade']) : '' ?><?= tf_setor_html($r) ?></div>
+            <div class="tf-meta"><?= tf_prazo_html($r) ?><?= (string)$r['prioridade'] !== 'NORMAL' ? tf_prio_badge((string)$r['prioridade']) : '' ?><?= tf_setor_html($r) ?><?= tf_extra_html($r) ?></div>
             <div class="tf-foot">
               <?php if ((int)$r['responsavel_id']): ?><span class="tf-av" title="<?= tf_h($r['responsavel_nome']) ?>"><?= tf_h(tf_initials((string)$r['responsavel_nome'])) ?></span><span><?= tf_h($r['responsavel_nome']) ?></span><?php else: ?><span class="tf-av none">?</span><em>sem responsável</em><?php endif; ?>
               <span class="r"><?php if ((int)$r['n_coment'] > 0): ?><span title="Comentários e fotos">💬 <?= (int)$r['n_coment'] ?></span><?php endif; ?><?php if (!empty($r['exige_foto'])): ?><span title="Exige foto para concluir">📷<?= (int)$r['n_fotos'] > 0 ? '✓' : '' ?></span><?php endif; ?>#<?= (int)$r['id'] ?></span>
@@ -102,10 +106,10 @@ $link = static function (array $over) use ($f): string {
 </div>
 <div class="tf-card" style="margin-top:10px">
   <h2>Por pessoa <span class="n">últimos 30 dias</span></h2>
-  <p class="tf-sub">Abertas e atrasadas agora; concluídas e % no prazo nos últimos 30 dias (só tarefas com prazo contam no %).</p>
+  <p class="tf-sub">Abertas e atrasadas agora; concluídas, não feitas (rotinas que passaram do dia) e % no prazo nos últimos 30 dias (só tarefas com prazo contam no %).</p>
   <?php if (!$resumo): ?><div class="tf-empty">Ainda não há tarefas com responsável.</div><?php else: ?>
   <table class="tf-table cards">
-    <thead><tr><th>Pessoa</th><th class="num">Abertas</th><th class="num">Atrasadas</th><th class="num">Concluídas</th><th class="num">No prazo</th><th></th></tr></thead>
+    <thead><tr><th>Pessoa</th><th class="num">Abertas</th><th class="num">Atrasadas</th><th class="num">Concluídas</th><th class="num">Não feitas</th><th class="num">No prazo</th><th></th></tr></thead>
     <tbody>
       <?php foreach ($resumo as $p): ?>
         <tr>
@@ -113,6 +117,7 @@ $link = static function (array $over) use ($f): string {
           <td class="num" data-l="Abertas"><?= (int)$p['abertas'] ?></td>
           <td class="num" data-l="Atrasadas"><?= (int)$p['atrasadas'] > 0 ? '<span style="color:#dc2626;font-weight:900">' . (int)$p['atrasadas'] . '</span>' : '0' ?></td>
           <td class="num" data-l="Concluídas"><?= (int)$p['concluidas'] ?></td>
+          <td class="num" data-l="Não feitas" title="Tarefas de rotina que passaram do dia sem ser feitas"><?= (int)$p['nao_feitas'] > 0 ? '<span style="color:#dc2626;font-weight:900">' . (int)$p['nao_feitas'] . '</span>' : '0' ?></td>
           <td class="num" data-l="No prazo"><?= $p['pct_prazo'] === null ? '—' : '<span class="tf-badge ' . ($p['pct_prazo'] >= 80 ? 'g' : ($p['pct_prazo'] >= 50 ? 'y' : 'r')) . '">' . (int)$p['pct_prazo'] . '%</span>' ?></td>
           <td class="act"><a class="tf-btn sm" href="<?= tf_h($link(['responsavel' => (string)$p['user_id']])) ?>">Ver tarefas</a></td>
         </tr>
@@ -136,7 +141,8 @@ $link = static function (array $over) use ($f): string {
       e.preventDefault();col.classList.remove('over');if(!drag)return;
       const tk=drag,src=from,dest=col.querySelector('.tf-col-b'),status=col.dataset.status;drag=null;
       if(dest===src)return;
-      if(status==='CONCLUIDA'&&tk.dataset.foto==='1'){if(confirm('Esta tarefa exige foto para ser concluída. Abrir a tarefa para enviar a foto?'))location.href='tarefa.php?id='+tk.dataset.id+'#comentar';return;}
+      if(status==='CONCLUIDA'&&tk.dataset.block==='foto'){if(confirm('Esta tarefa exige foto para ser concluída. Abrir a tarefa para enviar a foto?'))location.href='tarefa.php?id='+tk.dataset.id+'#comentar';return;}
+      if(status==='CONCLUIDA'&&tk.dataset.block==='checklist'){if(confirm('Esta tarefa tem itens do checklist ainda não marcados. Abrir a tarefa para ver o checklist?'))location.href='tarefa.php?id='+tk.dataset.id+'#checklist';return;}
       dest.prepend(tk);count();
       try{
         const fd=new FormData();fd.append('action','status');fd.append('id',tk.dataset.id);fd.append('status',status);

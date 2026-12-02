@@ -19,6 +19,10 @@ declare(strict_types=1);
  * cancelada/reaberta → responsável.
  * Fotos fora da pasta pública em /var/www/nexa_private/tarefas/<pasta do app>/ (ou env NEXA_TAREFAS_DIR),
  * servidas por admin/tarefa_arquivo.php. Toda consulta filtra por company_id.
+ *
+ * V2 (db/20261202_rotinas_tarefas_v2.sql; sem ela tudo da V1 continua igual): checklist na tarefa
+ * (rt_tarefa_itens; item pode exigir foto; concluir exige todos os itens marcados) e rotinas
+ * (config/tarefas_rotinas.php, carregado no fim deste arquivo).
  */
 
 if (!function_exists('tf_h')) {
@@ -33,6 +37,23 @@ if (!function_exists('tf_ready')) {
     if (isset($memo[$k])) return $memo[$k];
     try {
       foreach (['rt_tarefas', 'rt_tarefa_eventos', 'rt_setores', 'rt_setor_usuarios'] as $t) $pdo->query('SELECT 1 FROM ' . $t . ' LIMIT 0');
+      return $memo[$k] = true;
+    } catch (Throwable $e) {
+      return $memo[$k] = false;
+    }
+  }
+}
+
+if (!function_exists('tf_v2_ready')) {
+  /** Migração "Rotinas e Tarefas v2" aplicada? (checklist e rotinas) */
+  function tf_v2_ready(PDO $pdo): bool {
+    static $memo = [];
+    $k = spl_object_id($pdo);
+    if (isset($memo[$k])) return $memo[$k];
+    if (!tf_ready($pdo)) return $memo[$k] = false;
+    try {
+      foreach (['rt_rotinas', 'rt_rotina_itens', 'rt_tarefa_itens'] as $t) $pdo->query('SELECT 1 FROM ' . $t . ' LIMIT 0');
+      $pdo->query('SELECT data_ref FROM rt_tarefas LIMIT 0');
       return $memo[$k] = true;
     } catch (Throwable $e) {
       return $memo[$k] = false;
@@ -302,6 +323,101 @@ if (!function_exists('tf_notify')) {
   }
 }
 
+if (!function_exists('tf_itens')) {
+  /** Itens do checklist da tarefa (V2), na ordem. [] sem a migração. */
+  function tf_itens(PDO $pdo, int $companyId, int $taskId): array {
+    if (!tf_v2_ready($pdo)) return [];
+    $st = $pdo->prepare('SELECT * FROM rt_tarefa_itens WHERE company_id = ? AND tarefa_id = ? ORDER BY ordem, id');
+    $st->execute([$companyId, $taskId]);
+    return $st->fetchAll(PDO::FETCH_ASSOC) ?: [];
+  }
+  /** Quantos itens ainda impedem concluir (não marcados, ou marcados sem a foto pedida). */
+  function tf_itens_pendentes(PDO $pdo, int $companyId, int $taskId): int {
+    if (!tf_v2_ready($pdo)) return 0;
+    $st = $pdo->prepare('SELECT COUNT(*) FROM rt_tarefa_itens WHERE company_id = ? AND tarefa_id = ? AND (feito = 0 OR (exige_foto = 1 AND arquivo IS NULL))');
+    $st->execute([$companyId, $taskId]);
+    return (int)$st->fetchColumn();
+  }
+  /** Texto do formulário (um item por linha; "(foto)" no fim = exige foto) → [[texto, exige_foto], ...]. */
+  function tf_itens_parse(string $txt): array {
+    $out = [];
+    foreach (preg_split('/\R/u', $txt) ?: [] as $line) {
+      $line = trim(preg_replace('/\s+/u', ' ', $line) ?? '');
+      $line = preg_replace('/^[\-•*☐☑✓\s]+/u', '', $line) ?? $line;
+      $foto = false;
+      if (preg_match('/^(.*?)\s*\((?:foto|📷)\)$/iu', $line, $m)) { $line = trim($m[1]); $foto = true; }
+      if (preg_match('/^📷\s*(.+)$/u', $line, $m)) { $line = trim($m[1]); $foto = true; }
+      if ($line === '') continue;
+      if (mb_strlen($line) > 200) throw new RuntimeException('Cada item do checklist pode ter no máximo 200 letras.');
+      $out[] = [$line, $foto];
+    }
+    if (count($out) > 60) throw new RuntimeException('O checklist pode ter no máximo 60 itens.');
+    return $out;
+  }
+  /** Itens → texto do formulário. */
+  function tf_itens_text(array $itens): string {
+    return implode("\n", array_map(static fn($i) => (string)$i['texto'] . (!empty($i['exige_foto']) ? ' (foto)' : ''), $itens));
+  }
+  /**
+   * Grava o checklist da tarefa a partir da lista [[texto, exige_foto], ...]: itens com o mesmo texto
+   * ficam (com a marcação e a foto), os que saíram são apagados e os novos entram. true = mudou algo.
+   */
+  function tf_itens_sync(PDO $pdo, int $companyId, int $taskId, array $lista): bool {
+    $atuais = tf_itens($pdo, $companyId, $taskId);
+    $porTexto = [];
+    foreach ($atuais as $i) $porTexto[mb_strtolower((string)$i['texto'])][] = $i;
+    $now = date('Y-m-d H:i:s');
+    $mudou = false;
+    $ficam = [];
+    $upd = $pdo->prepare('UPDATE rt_tarefa_itens SET ordem = ?, exige_foto = ? WHERE company_id = ? AND id = ?');
+    $ins = $pdo->prepare('INSERT INTO rt_tarefa_itens (company_id, tarefa_id, ordem, texto, exige_foto, created_at) VALUES (?,?,?,?,?,?)');
+    foreach (array_values($lista) as $n => [$texto, $foto]) {
+      $k = mb_strtolower((string)$texto);
+      if (!empty($porTexto[$k])) {
+        $i = array_shift($porTexto[$k]);
+        $ficam[(int)$i['id']] = true;
+        if ((int)$i['ordem'] !== $n + 1 || (int)$i['exige_foto'] !== ($foto ? 1 : 0)) { $upd->execute([$n + 1, $foto ? 1 : 0, $companyId, (int)$i['id']]); $mudou = true; }
+      } else {
+        $ins->execute([$companyId, $taskId, $n + 1, (string)$texto, $foto ? 1 : 0, $now]);
+        $mudou = true;
+      }
+    }
+    $del = $pdo->prepare('DELETE FROM rt_tarefa_itens WHERE company_id = ? AND id = ?');
+    foreach ($atuais as $i) if (empty($ficam[(int)$i['id']])) { $del->execute([$companyId, (int)$i['id']]); $mudou = true; }
+    return $mudou;
+  }
+  /**
+   * Marca/desmarca um item do checklist (com foto opcional, obrigatória se o item exigir).
+   * Marcar o primeiro item de uma tarefa "A fazer" já a coloca em "Fazendo".
+   * Devolve ['feitos', 'total', 'pendentes', 'mudou_status'].
+   */
+  function tf_item_set(PDO $pdo, int $companyId, int $uid, bool $gestor, int $taskId, int $itemId, bool $feito, ?array $file = null): array {
+    if (!tf_v2_ready($pdo)) throw new RuntimeException('O checklist precisa da atualização "Rotinas e Tarefas v2" no banco.');
+    $t = tf_get($pdo, $companyId, $taskId);
+    if (!$t) throw new RuntimeException('Tarefa não encontrada.');
+    if (!tf_can($t, $uid, $gestor, tf_my_setores($pdo, $companyId, $uid))['work']) throw new RuntimeException('Esta tarefa não é sua nem do seu setor.');
+    if (!in_array((string)$t['status'], ['A_FAZER', 'FAZENDO'], true)) throw new RuntimeException('A tarefa está fechada. Reabra para mexer no checklist.');
+    $st = $pdo->prepare('SELECT * FROM rt_tarefa_itens WHERE company_id = ? AND tarefa_id = ? AND id = ? LIMIT 1');
+    $st->execute([$companyId, $taskId, $itemId]);
+    $item = $st->fetch(PDO::FETCH_ASSOC);
+    if (!$item) throw new RuntimeException('Item do checklist não encontrado.');
+    $hasFile = $file && (int)($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE;
+    if ($feito && !empty($item['exige_foto']) && empty($item['arquivo']) && !$hasFile) throw new RuntimeException('O item "' . $item['texto'] . '" exige foto: tire a foto para marcar.');
+    $rel = $hasFile ? tf_store_photo($companyId, $file) : null;
+    $now = date('Y-m-d H:i:s');
+    $pdo->prepare('UPDATE rt_tarefa_itens SET feito = ?, feito_em = ?, feito_por = ?, arquivo = COALESCE(?, arquivo) WHERE company_id = ? AND id = ?')
+      ->execute([$feito ? 1 : 0, $feito ? $now : null, $feito ? $uid : null, $rel, $companyId, $itemId]);
+    if ($rel) tf_event($pdo, $companyId, $taskId, $uid, 'FOTO', '☑ ' . (string)$item['texto'], $rel);
+    $pdo->prepare('UPDATE rt_tarefas SET updated_at = ? WHERE company_id = ? AND id = ?')->execute([$now, $companyId, $taskId]);
+    $mudouStatus = false;
+    if ($feito && (string)$t['status'] === 'A_FAZER') { tf_set_status($pdo, $companyId, $uid, $gestor, $taskId, 'FAZENDO'); $mudouStatus = true; }
+    $c = $pdo->prepare('SELECT COUNT(*) total, COALESCE(SUM(feito),0) feitos FROM rt_tarefa_itens WHERE company_id = ? AND tarefa_id = ?');
+    $c->execute([$companyId, $taskId]);
+    $r = $c->fetch(PDO::FETCH_ASSOC) ?: ['total' => 0, 'feitos' => 0];
+    return ['feitos' => (int)$r['feitos'], 'total' => (int)$r['total'], 'pendentes' => tf_itens_pendentes($pdo, $companyId, $taskId), 'mudou_status' => $mudouStatus];
+  }
+}
+
 if (!function_exists('tf_save')) {
   /**
    * Cria ($id = 0) ou altera uma tarefa. $in: titulo, descricao, responsavel_id, setor_id, prioridade,
@@ -329,6 +445,8 @@ if (!function_exists('tf_save')) {
       if ($setor > 0 && $resp === 0 && !in_array($setor, $mine, true)) throw new RuntimeException('Seu usuário só pode passar tarefas para um setor de que participa.');
     }
     if ($resp === 0 && $setor === 0) $resp = $uid; // sem responsável e sem setor = para quem criou
+    // Checklist (V2): só quando o formulário traz o campo; um item por linha, "(foto)" no fim = exige foto.
+    $checklist = (array_key_exists('checklist', $in) && tf_v2_ready($pdo)) ? tf_itens_parse((string)$in['checklist']) : null;
     $now = date('Y-m-d H:i:s');
 
     if ($id <= 0) {
@@ -337,6 +455,7 @@ if (!function_exists('tf_save')) {
       $id = (int)$pdo->lastInsertId();
       $quem = $resp ? tf_user_name($pdo, $companyId, $resp) : ('setor ' . ($setores[$setor]['nome'] ?? ''));
       tf_event($pdo, $companyId, $id, $uid, 'CRIADA', 'Tarefa criada para ' . $quem . '.');
+      if ($checklist) tf_itens_sync($pdo, $companyId, $id, $checklist);
       $t = tf_get($pdo, $companyId, $id);
       if ($t && $resp) tf_notify($pdo, $companyId, $uid, $resp, tf_notify_text($t, '📋 Nova tarefa para você'));
       elseif ($t && $setor) foreach ($setores[$setor]['membros'] ?? [] as $m) tf_notify($pdo, $companyId, $uid, (int)$m, tf_notify_text($t, '📋 Nova tarefa para o setor ' . ($setores[$setor]['nome'] ?? '')));
@@ -363,6 +482,7 @@ if (!function_exists('tf_save')) {
     if ((string)($old['descricao'] ?? '') !== $descricao) $mudou[] = 'descrição';
     if ((string)$old['prioridade'] !== $prioridade) $mudou[] = 'prioridade (' . tf_prioridades()[$prioridade][0] . ')';
     if ((int)$old['exige_foto'] !== $exigeFoto) $mudou[] = $exigeFoto ? 'passou a exigir foto' : 'deixou de exigir foto';
+    if ($checklist !== null && tf_itens_sync($pdo, $companyId, $id, $checklist)) $mudou[] = 'checklist';
     if ($mudou) tf_event($pdo, $companyId, $id, $uid, 'EDITADA', 'Alterou: ' . implode(', ', $mudou) . '.');
     return $id;
   }
@@ -401,6 +521,8 @@ if (!function_exists('tf_set_status')) {
         $sets[] = 'concluida_em = NULL'; $sets[] = 'concluida_por = NULL'; $sets[] = 'cancelada_em = NULL'; $sets[] = 'cancelada_por = NULL';
       } elseif ($novo === 'CONCLUIDA') {
         if (!empty($t['exige_foto']) && !tf_has_photo($pdo, $companyId, $id)) throw new RuntimeException('Esta tarefa exige foto: envie a foto antes de concluir.');
+        $pend = tf_itens_pendentes($pdo, $companyId, $id);
+        if ($pend > 0) throw new RuntimeException('Falta' . ($pend > 1 ? 'm ' . $pend . ' itens' : ' 1 item') . ' do checklist: marque todos (e envie as fotos pedidas) antes de concluir.');
         $sets[] = 'concluida_em = ?'; $params[] = $now; $sets[] = 'concluida_por = ?'; $params[] = $uid;
         if (empty($t['iniciada_em'])) { $sets[] = 'iniciada_em = ?'; $params[] = $now; }
       } elseif ($novo === 'FAZENDO' && empty($t['iniciada_em'])) {
@@ -419,7 +541,7 @@ if (!function_exists('tf_set_status')) {
     }
     $t = tf_get($pdo, $companyId, $id);
     if ($t) {
-      if ($novo === 'CONCLUIDA') tf_notify($pdo, $companyId, $uid, (int)$t['created_by'], tf_notify_text($t, '✅ Tarefa concluída por ' . tf_user_name($pdo, $companyId, $uid)));
+      if ($novo === 'CONCLUIDA' && (string)$t['origem'] !== 'ROTINA') tf_notify($pdo, $companyId, $uid, (int)$t['created_by'], tf_notify_text($t, '✅ Tarefa concluída por ' . tf_user_name($pdo, $companyId, $uid)));
       if ($novo === 'CANCELADA') tf_notify($pdo, $companyId, $uid, (int)$t['responsavel_id'], tf_notify_text($t, '🚫 Tarefa cancelada'));
       if (!$open && $novo !== 'CANCELADA') tf_notify($pdo, $companyId, $uid, (int)$t['responsavel_id'], tf_notify_text($t, '↩️ Tarefa reaberta'));
     }
@@ -499,6 +621,8 @@ if (!function_exists('tf_list')) {
       else { $where[] = 't.responsavel_id = ?'; $p[] = (int)$f['responsavel']; }
     }
     if (!empty($f['setor'])) { $where[] = 't.setor_id = ?'; $p[] = (int)$f['setor']; }
+    if (($f['origem'] ?? '') === 'rotina') $where[] = "t.origem = 'ROTINA'";
+    elseif (($f['origem'] ?? '') === 'avulsa') $where[] = "t.origem <> 'ROTINA'";
     if (!empty($f['prioridade']) && isset(tf_prioridades()[(string)$f['prioridade']])) { $where[] = 't.prioridade = ?'; $p[] = (string)$f['prioridade']; }
     $prazo = (string)($f['prazo'] ?? '');
     $now = date('Y-m-d H:i:s');
@@ -514,7 +638,10 @@ if (!function_exists('tf_list')) {
     $limit = max(1, min(1000, (int)($f['limit'] ?? 500)));
     $sql = 'SELECT t.*, s.nome AS setor_nome, s.cor AS setor_cor,
               (SELECT COUNT(*) FROM rt_tarefa_eventos e WHERE e.company_id = t.company_id AND e.tarefa_id = t.id AND e.tipo IN (\'COMENTARIO\',\'FOTO\')) AS n_coment,
-              (SELECT COUNT(*) FROM rt_tarefa_eventos e WHERE e.company_id = t.company_id AND e.tarefa_id = t.id AND e.tipo = \'FOTO\') AS n_fotos
+              (SELECT COUNT(*) FROM rt_tarefa_eventos e WHERE e.company_id = t.company_id AND e.tarefa_id = t.id AND e.tipo = \'FOTO\') AS n_fotos'
+              . (tf_v2_ready($pdo) ? ',
+              (SELECT COUNT(*) FROM rt_tarefa_itens i WHERE i.company_id = t.company_id AND i.tarefa_id = t.id) AS n_itens,
+              (SELECT COUNT(*) FROM rt_tarefa_itens i WHERE i.company_id = t.company_id AND i.tarefa_id = t.id AND (i.feito = 0 OR (i.exige_foto = 1 AND i.arquivo IS NULL))) AS n_itens_pend' : ', 0 AS n_itens, 0 AS n_itens_pend') . '
             FROM rt_tarefas t LEFT JOIN rt_setores s ON s.id = t.setor_id AND s.company_id = t.company_id
             WHERE ' . implode(' AND ', $where) . '
             ORDER BY (t.status IN (\'CONCLUIDA\',\'CANCELADA\')), (t.prazo IS NULL), t.prazo,
@@ -547,9 +674,10 @@ if (!function_exists('tf_resumo_pessoas')) {
         SUM(status IN ('A_FAZER','FAZENDO') AND prazo IS NOT NULL AND prazo < ?) AS atrasadas,
         SUM(status = 'CONCLUIDA' AND concluida_em >= ?) AS concluidas,
         SUM(status = 'CONCLUIDA' AND concluida_em >= ? AND prazo IS NOT NULL) AS com_prazo,
-        SUM(status = 'CONCLUIDA' AND concluida_em >= ? AND prazo IS NOT NULL AND concluida_em <= prazo) AS no_prazo
+        SUM(status = 'CONCLUIDA' AND concluida_em >= ? AND prazo IS NOT NULL AND concluida_em <= prazo) AS no_prazo,
+        SUM(status = 'CANCELADA' AND origem = 'ROTINA' AND cancelada_por IS NULL AND cancelada_em >= ?) AS nao_feitas
       FROM rt_tarefas WHERE company_id = ? AND responsavel_id IS NOT NULL GROUP BY responsavel_id");
-    $st->execute([$now, $desde, $desde, $desde, $companyId]);
+    $st->execute([$now, $desde, $desde, $desde, $desde, $companyId]);
     $out = [];
     foreach ($st->fetchAll(PDO::FETCH_ASSOC) ?: [] as $r) {
       $uid = (int)$r['responsavel_id'];
@@ -560,6 +688,7 @@ if (!function_exists('tf_resumo_pessoas')) {
         'abertas' => (int)$r['abertas'],
         'atrasadas' => (int)$r['atrasadas'],
         'concluidas' => (int)$r['concluidas'],
+        'nao_feitas' => (int)$r['nao_feitas'],
         'pct_prazo' => $comPrazo > 0 ? (int)round((int)$r['no_prazo'] * 100 / $comPrazo) : null,
       ];
     }
@@ -567,3 +696,5 @@ if (!function_exists('tf_resumo_pessoas')) {
     return $out;
   }
 }
+
+require_once __DIR__ . '/tarefas_rotinas.php';

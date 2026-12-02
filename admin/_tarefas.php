@@ -13,6 +13,7 @@ if (!function_exists('tf_menu_items')) {
     return [
       'minhas' => ['Minhas tarefas', 'tarefas.php', 'tarefas', 'tarefas'],
       'quadro' => ['Quadro da equipe', 'tarefas_quadro.php', 'tarefas_equipe', 'tarefas_quadro'],
+      'rotinas' => ['Rotinas', 'tarefas_rotinas.php', 'tarefas_equipe', 'tarefas_rotinas'],
       'setores' => ['Setores', 'tarefas_setores.php', 'tarefas_equipe', 'tarefas_setores'],
     ];
   }
@@ -57,7 +58,7 @@ if (!function_exists('tf_csrf')) {
   /** Volta só para telas do próprio módulo (evita redirecionar para fora). */
   function tf_back(string $back, string $default = 'tarefas.php'): string {
     $back = trim($back);
-    return preg_match('#^(tarefas|tarefas_quadro|tarefa)\.php(\?[A-Za-z0-9_=&%.\[\]+-]*)?(\#[a-z0-9_-]*)?$#', $back) ? $back : $default;
+    return preg_match('#^(tarefas|tarefas_quadro|tarefa|tarefas_rotinas|tarefas_rotina)\.php(\?[A-Za-z0-9_=&%.\[\]+-]*)?(\#[a-z0-9_-]*)?$#', $back) ? $back : $default;
   }
   /** Ação POST com CSRF; erro volta como aviso (PRG). $fn devolve a mensagem ou [mensagem, URL]. */
   function tf_post_handle(string $back, callable $fn): void {
@@ -80,9 +81,22 @@ if (!function_exists('tf_prio_badge')) {
     $p = tf_prioridades()[$code] ?? tf_prioridades()['NORMAL'];
     return '<span class="tf-prio" style="color:' . $p[1] . ';border-color:' . $p[1] . '55;background:' . $p[1] . '12">' . tf_h($p[0]) . '</span>';
   }
-  function tf_status_badge(string $st): string {
+  /** $t (opcional) = a tarefa: rotina encerrada sozinha aparece como "Não feita". */
+  function tf_status_badge(string $st, array $t = []): string {
+    if ($st === 'CANCELADA' && (string)($t['origem'] ?? '') === 'ROTINA' && empty($t['cancelada_por'])) return '<span class="tf-badge r">Não feita</span>';
     $cls = ['A_FAZER' => 'n', 'FAZENDO' => '', 'CONCLUIDA' => 'g', 'CANCELADA' => 'r'][$st] ?? 'n';
     return '<span class="tf-badge ' . $cls . '">' . tf_h(tf_status_list()[$st] ?? $st) . '</span>';
+  }
+  /** "🔁" de rotina e "☑ 3/7" do checklist (para listas e cartões). */
+  function tf_extra_html(array $t): string {
+    $h = '';
+    if ((string)($t['origem'] ?? '') === 'ROTINA') $h .= '<span class="tf-rot" title="Gerada por uma rotina">🔁 Rotina</span>';
+    $n = (int)($t['n_itens'] ?? 0);
+    if ($n > 0) {
+      $pend = (int)($t['n_itens_pend'] ?? 0);
+      $h .= '<span class="tf-ckc' . ($pend === 0 ? ' ok' : '') . '" title="Checklist">☑ ' . ($n - $pend) . '/' . $n . '</span>';
+    }
+    return $h;
   }
   function tf_prazo_html(array $t): string {
     $estado = $t['prazo_estado'] ?? (in_array((string)$t['status'], ['A_FAZER', 'FAZENDO'], true) ? tf_prazo_estado($t) : 'fechada');
@@ -137,7 +151,7 @@ if (!function_exists('tf_start')) {
 .tf input:focus,.tf select:focus,.tf textarea:focus{outline:2px solid rgba(36,84,214,.25);border-color:var(--tf-blue)}
 .tf label.ck{display:flex!important;gap:8px;align-items:center;font-size:13px;font-weight:700;color:#0f172a;margin:0!important;min-height:0!important;cursor:pointer}
 .tf label.ck input{width:17px;height:17px;flex:0 0 17px;margin:0}
-.tf-table{width:100%;border-collapse:separate;border-spacing:0}
+.tf-table{width:100%;min-width:0!important;border-collapse:separate;border-spacing:0}
 .tf-table th{background:#f8fbff;color:#334155;font-size:11px;text-align:left;padding:7px 8px;border-bottom:1px solid var(--tf-line);text-transform:uppercase;letter-spacing:.02em}
 .tf-table td{padding:6px 8px;border-bottom:1px solid #edf2f8;font-size:13px;vertical-align:middle}
 .tf-table .num{text-align:right;white-space:nowrap}.tf-table tr.off td{color:#94a3b8}.tf-table .act{text-align:right;white-space:nowrap}
@@ -193,6 +207,29 @@ dialog.tf-modal::backdrop{background:rgba(15,23,42,.55)}
 .tf-det{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(280px,1fr);gap:10px;align-items:start}
 .tf-dl{display:grid;grid-template-columns:auto 1fr;gap:6px 12px;font-size:13px;margin:0}.tf-dl dt{color:#64748b;font-weight:800}.tf-dl dd{margin:0}
 .tf-desc{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13.5px;line-height:1.5;margin:6px 0 0}
+.tf-rot{display:inline-flex;align-items:center;gap:3px;font-size:11.5px;font-weight:800;color:#7c3aed;white-space:nowrap}
+.tf-ckc{display:inline-flex;align-items:center;font-size:11.5px;font-weight:900;color:#a16207;background:#fffbeb;border:1px solid #fde68a;border-radius:999px;padding:0 7px;white-space:nowrap}.tf-ckc.ok{color:#15803d;background:#f0fdf4;border-color:#bbf7d0}
+/* Checklist da tarefa */
+.tf-bar{height:8px;border-radius:99px;background:#e2e8f0;overflow:hidden;margin:2px 0 10px}.tf-bar i{display:block;height:100%;background:linear-gradient(90deg,#16a34a,#22c55e);border-radius:99px;transition:width .25s}
+.tf-ck{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+.tf-ck li{border:1px solid #e5edf7;border-radius:12px;background:#fff}
+.tf-ck li.done{background:#f6fef9;border-color:#bbf7d0}
+.tf-ck form{display:flex;gap:10px;align-items:center;margin:0;padding:8px 10px}
+.tf-ckb{width:34px;height:34px;flex:0 0 34px;border-radius:9px;border:2px solid #94a3b8;background:#fff;color:transparent;font-size:18px;font-weight:900;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;padding:0}
+.tf-ckb:hover{border-color:#16a34a;color:#86efac}.tf-ck li.done .tf-ckb{background:#16a34a;border-color:#16a34a;color:#fff}
+.tf-ckb.cam{color:#475569;font-size:16px;border-style:dashed;position:relative;overflow:hidden}.tf-ckb.cam input{position:absolute;inset:0;opacity:0;cursor:pointer}
+.tf-ck .tx{flex:1;min-width:0;font-size:14px;font-weight:700;color:#0f172a;overflow-wrap:anywhere}.tf-ck li.done .tx{color:#166534}
+.tf-ck .tx small{display:block;font-size:11.5px;font-weight:700;color:#64748b;margin-top:1px}
+.tf-ck .tx .need{color:#a16207}
+.tf-ck .ph{flex:0 0 auto}.tf-ck .ph img{width:44px;height:44px;object-fit:cover;border-radius:8px;border:1px solid #e2e8f0;display:block}
+.tf-ck li.busy{opacity:.6;pointer-events:none}
+/* Rotinas */
+.tf-days{display:flex;flex-wrap:wrap;gap:6px}.tf-days label{display:inline-flex!important;align-items:center;gap:5px;border:1px solid #cbd5e1;border-radius:10px;padding:6px 10px;font-weight:800;font-size:13px;cursor:pointer;background:#fff;margin:0!important}
+.tf-days label:has(input:checked){background:#eef4ff;border-color:var(--tf-blue);color:#1e3a8a}.tf-days input{margin:0;width:15px;height:15px}
+.tf-items{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+.tf-items li{display:flex;gap:8px;align-items:center}.tf-items li .h{cursor:grab;color:#94a3b8;font-size:16px;user-select:none;flex:0 0 auto}
+.tf-items li input[type=text]{flex:1}.tf-items li .ck{white-space:nowrap;font-size:12.5px!important}
+.tf-items li.drag{opacity:.4}
 @media(max-width:900px){.tf-board{grid-template-columns:1fr}.tf-det{grid-template-columns:1fr}}
 @media(max-width:760px){
   .tf-grid{grid-template-columns:1fr}.tf-item{flex-wrap:wrap}.tf-item .tf-go{width:100%;justify-content:flex-end}
@@ -227,6 +264,7 @@ dialog.tf-modal::backdrop{background:rgba(15,23,42,.55)}
       admin_footer();
       exit;
     }
+    tf_rotinas_gerar($pdo, (int)COMPANY_ID);
     $f = tf_flash_take();
     if ($f) echo '<div class="tf-msg ' . ($f[0] === 'ok' ? 'ok' : ($f[0] === 'warn' ? 'warn' : 'err')) . '">' . nl2br(tf_h($f[1])) . '</div>';
   }
@@ -281,6 +319,12 @@ if (!function_exists('tf_task_modal')) {
           </select>
         </label>
         <div class="f" style="display:flex;align-items:flex-end"><label class="ck"><input type="checkbox" name="exige_foto" value="1"<?= !empty($t['exige_foto']) ? ' checked' : '' ?>> Exigir foto para concluir</label></div>
+        <?php if (tf_v2_ready($pdo)): ?>
+          <label class="f s2">Checklist (opcional — um item por linha)
+            <textarea name="checklist" rows="4" placeholder="Ex.:&#10;Conferir o corredor A&#10;Conferir o corredor B&#10;Separar os vencidos (foto)"><?= tf_h($id ? tf_itens_text(tf_itens($pdo, $companyId, $id)) : '') ?></textarea>
+            <span class="tf-hint" style="font-weight:600">Para exigir foto num item, termine a linha com <b>(foto)</b>. A tarefa só é concluída com todos os itens marcados.</span>
+          </label>
+        <?php endif; ?>
       </div>
       <?php if (!$gestor): ?><p class="tf-hint" style="margin:10px 0 0">Você pode criar tarefas para você mesmo ou para um setor de que participa. Para passar tarefas para outras pessoas, peça ao gestor a permissão "Tarefas da equipe".</p><?php endif; ?>
       <?php if (!$setores && $gestor): ?><p class="tf-hint" style="margin:10px 0 0">Dica: cadastre setores (ex.: Caixa, Estoque, Cozinha) na aba Setores para passar tarefas para um time inteiro.</p><?php endif; ?>
