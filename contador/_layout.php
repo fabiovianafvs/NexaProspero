@@ -15,6 +15,7 @@ if (!function_exists('contador_shell_menu')) {
       $items['closures'] = 'Fechamentos contábeis';
       $items['documents'] = 'Documentos fiscais';
       $items['reports'] = 'Relatórios fiscais';
+      $items['inventory'] = 'Inventário';
       $items['catalog'] = 'Produtos';
       $items['products'] = 'Produtos movimentados';
     }
@@ -160,7 +161,7 @@ if (!function_exists('contador_shell_open')) {
     $pending = (int)($o['pending'] ?? 0);
     $companyView = (string)($o['company_view'] ?? 'closures');
     $items = contador_shell_menu((bool)$companies);
-    $companyViews = ['closures', 'documents', 'reports', 'catalog', 'products'];
+    $companyViews = ['closures', 'documents', 'reports', 'inventory', 'catalog', 'products'];
     echo '<div class="cx-overlay" data-cx-close></div>';
     echo '<aside class="cx-side" aria-label="Menu da Central do Contador">';
     echo '<div class="cx-side-head"><a class="cx-brand" href="index.php' . ($selected > 0 ? '?company=' . $selected : '') . '"><span class="cx-logo"><img src="/assets/logo-nexa-v6-2.png" alt="Nexa Próspero"></span><span><strong>Central do Contador</strong><small>Próspero · área contábil e fiscal</small></span></a><button class="cx-side-close" type="button" aria-label="Fechar menu" data-cx-close>×</button></div>';

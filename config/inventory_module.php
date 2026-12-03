@@ -7,6 +7,10 @@ require_once __DIR__ . '/fiscal_document_reports.php';
 
 if (!function_exists('inventory_ensure_schema')) {
   function inventory_ensure_schema(PDO $pdo): void {
+    // Uma vez por requisição (as telas de inventário chamam várias funções seguidas).
+    static $done = false;
+    if ($done) return;
+    $done = true;
     $pdo->exec("CREATE TABLE IF NOT EXISTS fiscal_inventories (
       id BIGINT NOT NULL AUTO_INCREMENT,
       company_id INT NOT NULL,
@@ -299,6 +303,25 @@ if (!function_exists('inventory_generate')) {
         json_encode(array_values($collected['excluded_groups']),JSON_UNESCAPED_UNICODE),(int)count($rows),(float)$collected['total_quantity'],(float)$collected['total_value'],(string)$collected['warning_message'],$notes,$userId
       ]);
       $inventoryId = (int)$pdo->lastInsertId();
+      if (inventory_edit_ready($pdo)) {
+        // Nome, situação e quem gerou (migração 20261203_inventario_edicao_v1). Sem "status" = FINALIZADO (fechamento contábil).
+        $status = strtoupper((string)($options['status'] ?? 'FINALIZADO')) === 'EM_EDICAO' ? 'EM_EDICAO' : 'FINALIZADO';
+        $origin = strtoupper((string)($options['generated_origin'] ?? 'NEXA'));
+        if (!in_array($origin, ['NEXA','CONTADOR','FECHAMENTO'], true)) $origin = 'NEXA';
+        $byName = inventory_text((string)($options['generated_by_name'] ?? ''), 160);
+        if ($byName === '' && $userId) {
+          try {
+            $su = $pdo->prepare('SELECT name FROM users WHERE id=? LIMIT 1');
+            $su->execute([$userId]);
+            $byName = inventory_text((string)($su->fetchColumn() ?: ''), 160);
+          } catch (Throwable $e) {}
+        }
+        $name = inventory_text((string)($options['name'] ?? ''), 120);
+        if ($name === '') $name = 'Inventário ' . date('d/m/Y', strtotime($date));
+        $accId = (int)($options['generated_by_accountant_id'] ?? 0);
+        $pdo->prepare('UPDATE fiscal_inventories SET name=?,status=?,generated_by_name=?,generated_origin=?,generated_by_accountant_id=? WHERE company_id=? AND id=?')
+          ->execute([$name,$status,$byName !== '' ? $byName : null,$origin,$accId > 0 ? $accId : null,$companyId,$inventoryId]);
+      }
       $ins = $pdo->prepare("INSERT INTO fiscal_inventory_items (inventory_id,company_id,product_id,product_code,product_name,product_group,unit,quantity,last_cost,average_cost,valuation_cost,total_value,stock_source,cost_source,ncm,cest,cfop,icms_cst,icms_csosn,pis_cst,cofins_cst,created_at)
         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,NOW())");
       foreach ($rows as $row) {
@@ -317,9 +340,14 @@ if (!function_exists('inventory_list')) {
   function inventory_list(PDO $pdo, int $companyId, int $limit = 100): array {
     inventory_ensure_schema($pdo);
     $limit = max(1,min(300,$limit));
-    $st = $pdo->prepare("SELECT * FROM fiscal_inventories WHERE company_id=? ORDER BY inventory_date DESC,id DESC LIMIT {$limit}");
+    $extra = inventory_edit_ready($pdo)
+      ? ",(SELECT COUNT(*) FROM fiscal_inventory_items i WHERE i.company_id=f.company_id AND i.inventory_id=f.id AND i.original_cost IS NOT NULL AND i.original_cost<>i.valuation_cost) AS edited_count
+         ,(SELECT COUNT(*) FROM fiscal_inventory_items i WHERE i.company_id=f.company_id AND i.inventory_id=f.id AND i.valuation_cost<=0) AS zero_cost_count"
+      : '';
+    $st = $pdo->prepare("SELECT f.*{$extra} FROM fiscal_inventories f WHERE f.company_id=? ORDER BY f.generated_at DESC,f.id DESC LIMIT {$limit}");
     $st->execute([$companyId]);
-    return $st->fetchAll(PDO::FETCH_ASSOC) ?: [];
+    $rows = $st->fetchAll(PDO::FETCH_ASSOC) ?: [];
+    return inventory_fill_user_names($pdo, $rows);
   }
 }
 if (!function_exists('inventory_get')) {
@@ -329,6 +357,7 @@ if (!function_exists('inventory_get')) {
     $st->execute([$companyId,$inventoryId]);
     $row = $st->fetch(PDO::FETCH_ASSOC);
     if (!$row) return null;
+    $row = inventory_fill_user_names($pdo, [$row])[0];
     if ((int)($row['page_count'] ?? 0) <= 0 || (int)($row['final_page'] ?? 0) <= 0 || (int)($row['final_sheet'] ?? 0) <= 0) {
       try {
         $items = inventory_items($pdo, $companyId, $inventoryId);
@@ -376,3 +405,184 @@ if (!function_exists('inventory_pdf_content')) {
     return fiscal_pdf_inventory($inventory,$items,$identity);
   }
 }
+
+/* ===================== Edição do custo, finalização e exclusão (Nexa e Central do Contador) =====================
+ * Migração 20261203_inventario_edicao_v1. Inventário novo gerado pelas telas nasce EM_EDICAO: o "Custo usado" de
+ * cada produto pode ser corrigido (o custo gerado fica em original_cost). FINALIZADO = não edita mais; só consultar,
+ * imprimir ou excluir. Sem a migração tudo continua como antes (inventário gravado = finalizado).
+ */
+if (!function_exists('inventory_edit_ready')) {
+  function inventory_edit_ready(PDO $pdo): bool {
+    static $ready = null;
+    if ($ready !== null) return $ready;
+    try {
+      $ready = fiscal_table_exists($pdo, 'fiscal_inventories') && fiscal_column_exists($pdo, 'fiscal_inventories', 'status')
+        && fiscal_column_exists($pdo, 'fiscal_inventories', 'name') && fiscal_column_exists($pdo, 'fiscal_inventories', 'generated_by_name')
+        && fiscal_column_exists($pdo, 'fiscal_inventory_items', 'original_cost');
+    } catch (Throwable $e) { $ready = false; }
+    return $ready;
+  }
+}
+if (!function_exists('inventory_text')) {
+  function inventory_text(string $value, int $max): string {
+    $value = trim(preg_replace('/\s+/u', ' ', $value) ?? '');
+    return function_exists('mb_substr') ? mb_substr($value, 0, $max, 'UTF-8') : substr($value, 0, $max);
+  }
+}
+if (!function_exists('inventory_status')) {
+  /** EM_EDICAO ou FINALIZADO (sem a migração, todo inventário gravado é FINALIZADO). */
+  function inventory_status(array $inventory): string {
+    return strtoupper((string)($inventory['status'] ?? '')) === 'EM_EDICAO' ? 'EM_EDICAO' : 'FINALIZADO';
+  }
+}
+if (!function_exists('inventory_fill_user_names')) {
+  /** Nome de quem gerou: o gravado no inventário ou, nos antigos, o do usuário do Nexa. */
+  function inventory_fill_user_names(PDO $pdo, array $rows): array {
+    $need = [];
+    foreach ($rows as $r) if (trim((string)($r['generated_by_name'] ?? '')) === '' && (int)($r['generated_by_user_id'] ?? 0) > 0) $need[(int)$r['generated_by_user_id']] = true;
+    $names = [];
+    if ($need) {
+      try {
+        $ids = array_keys($need);
+        $st = $pdo->prepare('SELECT id,name FROM users WHERE id IN (' . implode(',', array_fill(0, count($ids), '?')) . ')');
+        $st->execute($ids);
+        foreach ($st->fetchAll(PDO::FETCH_ASSOC) ?: [] as $u) $names[(int)$u['id']] = (string)$u['name'];
+      } catch (Throwable $e) {}
+    }
+    foreach ($rows as &$r) {
+      $n = trim((string)($r['generated_by_name'] ?? ''));
+      if ($n === '') $n = $names[(int)($r['generated_by_user_id'] ?? 0)] ?? '';
+      $r['generated_by_label'] = $n;
+      $r['status'] = inventory_status($r);
+      if (trim((string)($r['name'] ?? '')) === '') $r['name'] = 'Inventário ' . date('d/m/Y', strtotime((string)($r['inventory_date'] ?? 'now')));
+    }
+    unset($r);
+    return $rows;
+  }
+}
+if (!function_exists('inventory_parse_cost')) {
+  /** Aceita "12,5", "1.234,56" ou "1234.56". Devolve string decimal com até 4 casas ou null. */
+  function inventory_parse_cost($value): ?string {
+    $v = trim((string)$value);
+    $v = str_replace(['R$', ' '], '', $v);
+    if ($v === '') return null;
+    if (strpos($v, ',') !== false) $v = str_replace(['.', ','], ['', '.'], $v);
+    if (!preg_match('/^\d{1,12}(\.\d{1,6})?$/', $v)) return null;
+    return number_format(round((float)$v, 4), 4, '.', '');
+  }
+}
+if (!function_exists('inventory_lock_editable')) {
+  function inventory_lock_editable(PDO $pdo, int $companyId, int $inventoryId): array {
+    $st = $pdo->prepare('SELECT * FROM fiscal_inventories WHERE company_id=? AND id=? LIMIT 1 FOR UPDATE');
+    $st->execute([$companyId, $inventoryId]);
+    $inv = $st->fetch(PDO::FETCH_ASSOC);
+    if (!$inv) throw new RuntimeException('Inventário não encontrado.');
+    if (inventory_status($inv) !== 'EM_EDICAO') throw new RuntimeException('Este inventário já foi finalizado e não pode mais ser editado.');
+    return $inv;
+  }
+}
+if (!function_exists('inventory_update_costs')) {
+  /**
+   * Corrige o "Custo usado" de itens de um inventário EM_EDICAO. $changes = [item_id => custo].
+   * Guarda o custo gerado em original_cost (na 1ª correção; voltar ao valor gerado limpa a marca),
+   * recalcula o total do item (quantidade × custo, 2 casas) e o total do inventário.
+   */
+  function inventory_update_costs(PDO $pdo, int $companyId, int $inventoryId, array $changes, string $actorName): array {
+    if (!inventory_edit_ready($pdo)) throw new RuntimeException('Aplique a atualização "Inventário - edição do custo" no Atualizador do Banco.');
+    if (!$changes) throw new RuntimeException('Nenhuma alteração recebida.');
+    if (count($changes) > 2000) throw new RuntimeException('Envie no máximo 2.000 alterações por vez.');
+    $clean = [];
+    foreach ($changes as $itemId => $cost) {
+      $itemId = (int)$itemId;
+      if ($itemId <= 0) continue;
+      $c = inventory_parse_cost($cost);
+      if ($c === null) throw new RuntimeException('Custo inválido: "' . inventory_text((string)$cost, 30) . '". Use números, ex.: 12,50.');
+      if ((float)$c > 999999999) throw new RuntimeException('Custo muito alto: ' . $c . '.');
+      $clean[$itemId] = $c;
+    }
+    if (!$clean) throw new RuntimeException('Nenhuma alteração válida recebida.');
+    $actorName = inventory_text($actorName, 160);
+    $pdo->beginTransaction();
+    try {
+      inventory_lock_editable($pdo, $companyId, $inventoryId);
+      // A ordem do SET importa: original_cost é calculado com o valuation_cost ainda antigo.
+      $up = $pdo->prepare('UPDATE fiscal_inventory_items SET
+          original_cost = CASE WHEN COALESCE(original_cost, valuation_cost) = ? THEN NULL ELSE COALESCE(original_cost, valuation_cost) END,
+          valuation_cost = ?, total_value = ROUND(quantity * ?, 2), cost_edited_at = NOW(), cost_edited_by = ?
+        WHERE company_id=? AND inventory_id=? AND id=?');
+      $missing = 0;
+      foreach ($clean as $itemId => $c) {
+        $up->execute([$c, $c, $c, $actorName !== '' ? $actorName : null, $companyId, $inventoryId, $itemId]);
+        if ($up->rowCount() === 0) {
+          $chk = $pdo->prepare('SELECT COUNT(*) FROM fiscal_inventory_items WHERE company_id=? AND inventory_id=? AND id=?');
+          $chk->execute([$companyId, $inventoryId, $itemId]);
+          if ((int)$chk->fetchColumn() === 0) $missing++;
+        }
+      }
+      if ($missing > 0) throw new RuntimeException('Item não pertence a este inventário.');
+      $pdo->prepare('UPDATE fiscal_inventories SET total_value=(SELECT COALESCE(ROUND(SUM(i.total_value),2),0) FROM fiscal_inventory_items i WHERE i.company_id=? AND i.inventory_id=?),updated_at=NOW() WHERE company_id=? AND id=?')
+        ->execute([$companyId, $inventoryId, $companyId, $inventoryId]);
+      $ids = array_keys($clean);
+      $st = $pdo->prepare('SELECT id,valuation_cost,total_value,original_cost FROM fiscal_inventory_items WHERE company_id=? AND inventory_id=? AND id IN (' . implode(',', array_fill(0, count($ids), '?')) . ')');
+      $st->execute(array_merge([$companyId, $inventoryId], $ids));
+      $items = [];
+      foreach ($st->fetchAll(PDO::FETCH_ASSOC) ?: [] as $r) {
+        $items[(int)$r['id']] = [
+          'cost' => (float)$r['valuation_cost'],
+          'total' => (float)$r['total_value'],
+          'original' => $r['original_cost'] === null ? null : (float)$r['original_cost'],
+        ];
+      }
+      $tot = inventory_edit_totals($pdo, $companyId, $inventoryId);
+      $pdo->commit();
+      return ['items' => $items] + $tot;
+    } catch (Throwable $e) {
+      if ($pdo->inTransaction()) $pdo->rollBack();
+      throw $e;
+    }
+  }
+}
+if (!function_exists('inventory_edit_totals')) {
+  function inventory_edit_totals(PDO $pdo, int $companyId, int $inventoryId): array {
+    $st = $pdo->prepare('SELECT COALESCE(SUM(total_value),0) tv,
+        SUM(CASE WHEN original_cost IS NOT NULL AND original_cost<>valuation_cost THEN 1 ELSE 0 END) ed,
+        SUM(CASE WHEN valuation_cost<=0 THEN 1 ELSE 0 END) zc
+      FROM fiscal_inventory_items WHERE company_id=? AND inventory_id=?');
+    $st->execute([$companyId, $inventoryId]);
+    $r = $st->fetch(PDO::FETCH_ASSOC) ?: [];
+    return ['total_value' => round((float)($r['tv'] ?? 0), 2), 'edited_count' => (int)($r['ed'] ?? 0), 'zero_cost_count' => (int)($r['zc'] ?? 0)];
+  }
+}
+if (!function_exists('inventory_finalize')) {
+  /** EM_EDICAO -> FINALIZADO. Depois disso o custo não se altera mais. */
+  function inventory_finalize(PDO $pdo, int $companyId, int $inventoryId, string $actorName): void {
+    if (!inventory_edit_ready($pdo)) throw new RuntimeException('Aplique a atualização "Inventário - edição do custo" no Atualizador do Banco.');
+    $pdo->beginTransaction();
+    try {
+      inventory_lock_editable($pdo, $companyId, $inventoryId);
+      $actorName = inventory_text($actorName, 160);
+      $pdo->prepare("UPDATE fiscal_inventories SET status='FINALIZADO',finalized_at=NOW(),finalized_by_name=?,updated_at=NOW() WHERE company_id=? AND id=? AND status='EM_EDICAO'")
+        ->execute([$actorName !== '' ? $actorName : null, $companyId, $inventoryId]);
+      $pdo->commit();
+    } catch (Throwable $e) {
+      if ($pdo->inTransaction()) $pdo->rollBack();
+      throw $e;
+    }
+  }
+}
+if (!function_exists('inventory_delete_checked')) {
+  /** Exclui o inventário (em edição ou finalizado), menos o que está ligado a um fechamento contábil. */
+  function inventory_delete_checked(PDO $pdo, int $companyId, int $inventoryId): void {
+    if ($inventoryId <= 0) throw new RuntimeException('Inventário inválido.');
+    $st = $pdo->prepare('SELECT id FROM fiscal_inventories WHERE company_id=? AND id=? LIMIT 1');
+    $st->execute([$companyId, $inventoryId]);
+    if (!$st->fetchColumn()) throw new RuntimeException('Inventário não encontrado.');
+    if (fiscal_table_exists($pdo, 'accounting_closures') && fiscal_column_exists($pdo, 'accounting_closures', 'inventory_id')) {
+      $st = $pdo->prepare('SELECT COUNT(*) FROM accounting_closures WHERE company_id=? AND inventory_id=?');
+      $st->execute([$companyId, $inventoryId]);
+      if ((int)$st->fetchColumn() > 0) throw new RuntimeException('Este inventário está vinculado a um fechamento contábil e não pode ser removido.');
+    }
+    inventory_delete($pdo, $companyId, $inventoryId);
+  }
+}
+

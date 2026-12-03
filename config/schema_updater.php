@@ -1010,6 +1010,16 @@ if (!function_exists('nexa_schema_updater_registry')) {
         'sha256' => '13723adb390620358eb963e34d296118bf0bf18054359027aefaaab495ece9a9',
         'order' => 202612030100,
       ],
+      [
+        'id' => '20261203_inventario_edicao_v1',
+        'module' => 'inventario_edicao',
+        'version' => 202612030200,
+        'label' => 'Inventário - edição do custo v1',
+        'description' => 'Inventário de estoque com nome, situação Em edição/Finalizado, quem gerou (Nexa ou Central do Contador) e o custo original de cada produto corrigido. Os inventários que já existem ficam Finalizados. Sem ela o inventário continua como antes.',
+        'file' => __DIR__ . '/../db/20261203_inventario_edicao_v1.sql',
+        'sha256' => '5d62d9f6a5a943f0c4544edf5bd9482375ee6cc49a9aeff8828b17d18affc186',
+        'order' => 202612030200,
+      ],
     ];
   }
 }

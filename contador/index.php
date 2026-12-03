@@ -4,6 +4,7 @@ require __DIR__ . '/_bootstrap.php';
 require_once __DIR__ . '/_layout.php';
 require_once __DIR__ . '/_produtos.php';
 require_once __DIR__ . '/../config/accounting_product_catalog.php';
+require_once __DIR__ . '/../config/inventory_ui.php';
 $accountantId = accountant_require_login();
 $err = '';
 $ok = '';
@@ -56,8 +57,8 @@ $company = $selected > 0 ? ($allowed[$selected] ?? null) : null;
 
 $defaultView = $companies ? 'closures' : 'requests';
 $view = (string)($_GET['view'] ?? $defaultView);
-if (!in_array($view, ['closures', 'documents', 'reports', 'catalog', 'products', 'requests', 'settings'], true)) $view = $defaultView;
-if (!$companies && in_array($view, ['closures', 'documents', 'reports', 'catalog', 'products'], true)) $view = 'requests';
+if (!in_array($view, ['closures', 'documents', 'reports', 'inventory', 'catalog', 'products', 'requests', 'settings'], true)) $view = $defaultView;
+if (!$companies && in_array($view, ['closures', 'documents', 'reports', 'inventory', 'catalog', 'products'], true)) $view = 'requests';
 
 // Produtos (cadastro com a tributação): importação da tributação ajustada, em lotes (respostas em JSON).
 $pcAction = $_SERVER['REQUEST_METHOD'] === 'POST' ? (string)($_POST['action'] ?? '') : '';
@@ -80,6 +81,60 @@ if (in_array($pcAction, ['catalog_upload', 'catalog_batch'], true)) {
     echo json_encode(['ok' => false, 'error' => $e->getMessage()], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
   }
   exit;
+}
+
+// Inventário: as mesmas telas e tabelas de Relatórios fiscais > Inventário do Nexa (config/inventory_ui.php).
+$ivAction = $_SERVER['REQUEST_METHOD'] === 'POST' ? (string)($_POST['action'] ?? '') : '';
+$ivQuery = $_GET; $ivPost = [];
+if (in_array($ivAction, ['inv_generate', 'inv_save_costs', 'inv_finalize', 'inv_delete'], true)) {
+  $ivCompany = (int)($_POST['company'] ?? 0);
+  try {
+    accountant_check_csrf((string)($_POST['csrf'] ?? ''));
+    if ($ivCompany <= 0 || !isset($allowed[$ivCompany])) throw new RuntimeException('Você não possui acesso a esta empresa.');
+    $ivRes = inventory_ui_handle($pdo, $ivCompany, $_POST, ['name' => accountant_name(), 'origin' => 'CONTADOR', 'accountant_id' => $accountantId]);
+    if ($ivRes['type'] === 'json') {
+      if (!headers_sent()) header('Content-Type: application/json; charset=UTF-8');
+      echo json_encode(['ok' => true, 'data' => $ivRes['data']], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+      exit;
+    }
+    $_SESSION['contador_inv_flash'] = (string)$ivRes['msg'];
+    header('Location: ' . inventory_ui_url('index.php?company=' . $ivCompany . '&view=inventory', (array)$ivRes['q']));
+    exit;
+  } catch (Throwable $e) {
+    if ($ivAction === 'inv_save_costs') {
+      http_response_code(422);
+      if (!headers_sent()) header('Content-Type: application/json; charset=UTF-8');
+      echo json_encode(['ok' => false, 'error' => $e->getMessage()], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+      exit;
+    }
+    $err = $e->getMessage();
+    if ($ivAction === 'inv_generate') { $ivPost = $_POST; $ivQuery = ['novo' => 1]; }
+    elseif ($ivAction === 'inv_finalize' && (int)($_POST['inventory_id'] ?? 0) > 0) $ivQuery = ['inv' => (int)$_POST['inventory_id']];
+    else $ivQuery = [];
+  }
+}
+if ($view === 'inventory' && $selected > 0) {
+  if (!empty($_SESSION['contador_inv_flash'])) { $ok = (string)$_SESSION['contador_inv_flash']; unset($_SESSION['contador_inv_flash']); }
+  if ((int)($_GET['pdf'] ?? 0) > 0) {
+    try {
+      $ivPdfId = (int)$_GET['pdf'];
+      $ivInv = inventory_get($pdo, $selected, $ivPdfId);
+      if (!$ivInv) throw new RuntimeException('Inventário não encontrado.');
+      $ivPdf = inventory_pdf_content($pdo, $selected, $ivPdfId);
+      $ivName = 'INVENTARIO_' . str_replace('-', '', (string)$ivInv['inventory_date']) . '_ID_' . $ivPdfId . '.pdf';
+      while (ob_get_level() > 0) @ob_end_clean();
+      header('Content-Type: application/pdf');
+      header('Content-Disposition: ' . (!empty($_GET['download']) ? 'attachment' : 'inline') . '; filename="' . $ivName . '"');
+      header('Content-Length: ' . strlen($ivPdf));
+      header('Cache-Control: private, no-store, max-age=0');
+      echo $ivPdf;
+      exit;
+    } catch (Throwable $e) {
+      http_response_code(404);
+      echo accountant_e($e->getMessage());
+      exit;
+    }
+  }
 }
 
 // Produtos: lista com filtros e exportação (CSV/Excel) com os mesmos filtros.
@@ -224,15 +279,17 @@ $productExportUrl='produtos_exportar.php?' . http_build_query($productQueryBase)
 .cx-main .tax-grid{gap:10px;grid-template-columns:repeat(auto-fit,minmax(320px,1fr))}
 .cx-main .table.compact{min-width:0}
 <?php if($view==='catalog'): ?><?= acc_pc_screen_css() ?><?php endif; ?>
+<?php if($view==='inventory'): ?><?= inventory_ui_css() ?><?php endif; ?>
 </style>
 </head>
 <body>
 <?php
-$viewTitles = ['closures'=>'Fechamentos contábeis','documents'=>'Documentos fiscais','reports'=>'Relatórios fiscais','catalog'=>'Produtos','products'=>'Produtos movimentados','requests'=>'Empresas e acessos','settings'=>'Minha conta'];
+$viewTitles = ['closures'=>'Fechamentos contábeis','documents'=>'Documentos fiscais','reports'=>'Relatórios fiscais','inventory'=>'Inventário','catalog'=>'Produtos','products'=>'Produtos movimentados','requests'=>'Empresas e acessos','settings'=>'Minha conta'];
 $viewDescriptions = [
   'closures'=>'Fechamentos contábeis publicados pela empresa, com os arquivos para download.',
   'documents'=>'Consulte documentos fiscais, totais tributários e baixe os XMLs.',
   'reports'=>'Relatórios fiscais no mesmo modelo emitido pelo sistema.',
+  'inventory'=>'Inventário de estoque: gere, corrija os custos zerados ou errados e finalize. É o mesmo inventário da empresa no Nexa Próspero.',
   'catalog'=>'Todos os produtos da empresa com a tributação do cadastro. Exporte, ajuste no seu sistema de tributação e importe de volta.',
   'products'=>'Produtos que saíram ou entraram em NF-e e NFC-e no período, por NCM, CEST, CFOP e códigos tributários.',
   'requests'=>'Solicite acesso usando o CNPJ das empresas que você contabiliza e acompanhe a aprovação.',
@@ -241,8 +298,8 @@ $viewDescriptions = [
 $companyName = $company ? (string)$company['name'] : '';
 contador_shell_open(['active'=>$view,'title'=>($viewTitles[$view] ?? 'Central do Contador') . ($companyName!=='' && !in_array($view,['requests','settings'],true) ? ' — ' . $companyName : ''),'companies'=>$companies,'cnpjs'=>contador_company_cnpjs($pdo,$companies),'selected'=>$selected,'pending'=>$pendingRequests,'company_view'=>$view]);
 ?>
-<main class="page<?= $view==='catalog'?' page-wide':'' ?>">
-  <div class="hero"><div><h1><?php if(in_array($view,['requests','settings'],true) || $companyName===''): ?><?= accountant_e($viewTitles[$view] ?? 'Central do Contador') ?><?php elseif(in_array($view,['catalog','products'],true)): ?><?= accountant_e($viewTitles[$view]) ?> — <?= accountant_e($companyName) ?><?php else: ?><?= accountant_e($companyName) ?><?php endif; ?></h1><p><?= accountant_e($viewDescriptions[$view] ?? '') ?></p></div></div>
+<main class="page<?= in_array($view,['catalog','inventory'],true)?' page-wide':'' ?>">
+  <div class="hero"><div><h1><?php if(in_array($view,['requests','settings'],true) || $companyName===''): ?><?= accountant_e($viewTitles[$view] ?? 'Central do Contador') ?><?php elseif(in_array($view,['catalog','products','inventory'],true)): ?><?= accountant_e($viewTitles[$view]) ?> — <?= accountant_e($companyName) ?><?php else: ?><?= accountant_e($companyName) ?><?php endif; ?></h1><p><?= accountant_e($viewDescriptions[$view] ?? '') ?></p></div></div>
   <?php if($err!==''): ?><div class="msg err"><?= accountant_e($err) ?></div><?php endif; ?>
   <?php if($ok!==''): ?><div class="msg ok"><?= accountant_e($ok) ?></div><?php endif; ?>
 
@@ -274,6 +331,9 @@ contador_shell_open(['active'=>$view,'title'=>($viewTitles[$view] ?? 'Central do
     <div class="note" style="margin-top:12px">Os relatórios por CFOP consideram somente documentos autorizados (como no sistema). O PDF abre em uma nova aba, pronto para imprimir ou salvar.</div>
   </section>
   <script>(function(){var r=document.getElementById('rf-relatorio'),t=document.getElementById('rf-tipo'),s=document.getElementById('rf-situacao');function sync(){var v=r.value;if(t)t.style.display=v==='nfse'?'none':'';if(s)s.style.display=(v==='documentos'||v==='nfse')?'':'none';}r.addEventListener('change',sync);sync();})();</script>
+
+<?php elseif($view==='inventory'): ?>
+<?php if($selected>0) { try { inventory_ui_render(['pdo'=>$pdo,'company'=>$selected,'base'=>'index.php?company='.$selected.'&view=inventory','hidden'=>['csrf'=>accountant_csrf(),'company'=>$selected],'pdf'=>static fn(int $id, bool $download): string => 'index.php?company='.$selected.'&view=inventory&pdf='.$id.($download?'&download=1':''),'query'=>$ivQuery,'post'=>$ivPost,'other_side'=>'pela empresa no Nexa Próspero']); } catch (Throwable $e) { echo '<div class="msg err">'.accountant_e($e->getMessage()).'</div>'; } } ?>
 
 <?php elseif($view==='catalog'): ?>
 <?php if($pcFilters!==null) acc_pc_screen(['pdo'=>$pdo,'company'=>$selected,'cols'=>$pcCols,'filters'=>$pcFilters,'result'=>$pcResult,'jobs'=>$pcJobs,'csrf'=>accountant_csrf()]); ?>

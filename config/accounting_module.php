@@ -1679,6 +1679,8 @@ if (!function_exists('accounting_generate_closure')) {
           'initial_page' => (int)($options['inventory_initial_page'] ?? 1),
           'excluded_groups' => (array)($options['inventory_excluded_groups'] ?? []),
           'notes' => 'Gerado no fechamento contábil #' . $closureId,
+          'name' => 'Fechamento contábil #' . $closureId,
+          'generated_origin' => 'FECHAMENTO',
         ];
         accounting_closure_stage($pdo,$companyId,$closureId,'Gerando inventário...');
         $inventoryId = inventory_generate($pdo,$companyId,$inventoryOptions,$userId);
