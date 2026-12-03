@@ -232,6 +232,24 @@ fiscal_admin_start('Documentos fiscais', 'fiscal_documentos');
 <?php
 fiscal_tabs('fiscal_documentos');
 fiscal_flash();
+$dupPendingDocs = [];
+if (!$fiscalReadOnlyF11 && function_exists('fiscal_dup_pending_docs')) {
+  try { $dupPendingDocs = fiscal_dup_pending_docs($pdo, $cid, 500); } catch (Throwable $e) { $dupPendingDocs = []; }
+}
+if ($dupPendingDocs):
+  $dupNumbers = [];
+  foreach (array_slice($dupPendingDocs, 0, 12) as $dd) $dupNumbers[] = fiscal_doc_model_label((string)$dd['model']) . ' ' . (int)($dd['number'] ?? 0);
+?>
+<div class="msg err fiscal-dup-box">
+  <b><?= count($dupPendingDocs) ?> nota(s) em duplicidade</b> (o número já foi usado por outro sistema): <?= fiscal_h(implode(', ', $dupNumbers)) ?><?= count($dupPendingDocs) > 12 ? ' …' : '' ?>.<br>
+  1º confira o <b>próximo número</b> (ou cadastre uma série nova) em <a href="fiscal_configuracoes.php">Configurações fiscais &gt; Séries</a>, usando a numeração que continua depois da última nota do sistema antigo.
+  2º clique em <b>Reemitir duplicidades</b>: para cada nota o Nexa consulta a SEFAZ; se a chave não existir lá, pega o próximo número da série ativa, gera a chave nova com a data/hora de agora e transmite. Se já estiver autorizada, só recupera o protocolo.
+  <form method="post" action="fiscal_nfce_acao.php" data-fiscal-dup-all style="margin-top:8px">
+    <input type="hidden" name="action" value="reissue_duplicates_all"><input type="hidden" name="return_to" value="<?= fiscal_h($returnTo) ?>">
+    <button class="btn btn-sm btn-primary" type="submit">Reemitir duplicidades (até 30 por vez)</button>
+  </form>
+</div>
+<?php endif;
 if ($fiscalReadOnlyF11) echo '<div class="msg ok"><b>V11.49 · Fiscal Multiempresa em HOMOLOGAÇÃO.</b> Os documentos abaixo pertencem à empresa selecionada pelo F11. NF-e/NFC-e podem ser emitidas, consultadas, impressas e canceladas; NF-e modelo 55 pode receber Carta de Correção; a inutilização de numeração está liberada em tela própria. Produção, NFS-e e lote continuam bloqueados.</div>';
 if ($err !== '') echo '<div class="msg err">' . fiscal_h($err) . '</div>';
 ?>
@@ -449,10 +467,18 @@ if ($err !== '') echo '<div class="msg err">' . fiscal_h($err) . '</div>';
                       <input type="hidden" name="doc_id" value="<?= $docId ?>"><input type="hidden" name="action" value="recover_authorization"><input type="hidden" name="return_to" value="<?= fiscal_h($returnTo) ?>">
                       <button class="btn btn-sm" type="submit">Recuperar <?= fiscal_h($docLabel) ?></button>
                     </form>
+                    <?php $rowDupEligible = !$fiscalReadOnlyF11 && function_exists('fiscal_dup_eligible') && in_array($statusDoc, ['DUPLICIDADE','CONSULTADA'], true) && fiscal_dup_eligible($pdo, $cid, $r); ?>
+                    <?php if ($rowDupEligible): ?>
+                      <form method="post" action="fiscal_nfce_acao.php" data-fiscal-dup-one>
+                        <input type="hidden" name="doc_id" value="<?= $docId ?>"><input type="hidden" name="action" value="reissue_duplicate"><input type="hidden" name="return_to" value="<?= fiscal_h($returnTo) ?>">
+                        <button class="btn btn-sm btn-primary" type="submit" title="Consulta a SEFAZ e, se a chave não existir lá, reemite com o próximo número da série ativa">Reemitir com nova numeração</button>
+                      </form>
+                    <?php else: ?>
                     <form method="post" action="fiscal_nfce_acao.php">
                       <input type="hidden" name="doc_id" value="<?= $docId ?>"><input type="hidden" name="action" value="authorize_now"><input type="hidden" name="return_to" value="<?= fiscal_h($returnTo) ?>">
                       <button class="btn btn-sm btn-primary" type="submit">Reenviar <?= fiscal_h($docLabel) ?></button>
                     </form>
+                    <?php endif; ?>
                   <?php endif; ?>
                 <?php endif; ?>
               </div>
@@ -498,6 +524,15 @@ if ($err !== '') echo '<div class="msg err">' . fiscal_h($err) . '</div>';
       window.setTimeout(function(){ btn.textContent = original; btn.classList.remove('copied'); }, 1600);
     }).catch(function(){ alert('Não foi possível copiar a chave de acesso.'); });
   });
+
+  document.addEventListener('submit', function(ev){
+    var form = ev.target;
+    if (!form || !form.matches('[data-fiscal-dup-one],[data-fiscal-dup-all]')) return;
+    var txt = form.matches('[data-fiscal-dup-all]')
+      ? 'Reemitir as notas em duplicidade com a numeração da série ativa?\n\nConfira antes o próximo número em Configurações fiscais > Séries. Cada nota é consultada na SEFAZ antes; a nova nota sai com a data/hora de agora.'
+      : 'Reemitir esta nota com o próximo número da série ativa?\n\nO Nexa consulta a SEFAZ antes. A nova nota sai com a data/hora de agora.';
+    if (!window.confirm(txt)) { ev.preventDefault(); ev.stopImmediatePropagation(); }
+  }, true);
 
   document.addEventListener('submit', function(ev){
     var form = ev.target;

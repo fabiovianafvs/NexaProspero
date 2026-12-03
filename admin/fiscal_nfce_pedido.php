@@ -263,12 +263,22 @@ if ($err !== '') echo '<div class="msg err">' . fiscal_h($err) . '</div>';
         <input type="hidden" name="action" value="recover_authorization">
         <button class="btn" type="submit" <?= nfce_btn_disabled($cfgProblems, $installStatus) ?> title="Consulta a chave na SEFAZ e anexa o protocolo quando a NFC-e já estiver autorizada">Recuperar NFC-e</button>
       </form>
+      <?php $nfceDupEligible = !$nfcePedidoCrossContext && function_exists('fiscal_dup_eligible') && fiscal_dup_eligible($pdo, $cid, $doc); ?>
+      <?php if ($nfceDupEligible): ?>
+      <form method="post" action="fiscal_nfce_acao.php" style="display:inline" onsubmit="return confirm('Reemitir esta NFC-e com o próximo número da série ativa?\n\nConfira antes o próximo número em Configurações fiscais > Séries. O Nexa consulta a SEFAZ antes; a nova nota sai com a data/hora de agora.');">
+        <input type="hidden" name="doc_id" value="<?= (int)$doc['id'] ?>">
+        <input type="hidden" name="action" value="reissue_duplicate">
+        <input type="hidden" name="return_to" value="fiscal_nfce_pedido.php?pedido_id=<?= (int)$pedidoId ?>">
+        <button class="btn btn-primary" type="submit" <?= nfce_btn_disabled($cfgProblems, $installStatus) ?> title="O número já foi usado por outro sistema: consulta a SEFAZ e reemite com o próximo número da série ativa">Reemitir com nova numeração</button>
+      </form>
+      <?php else: ?>
       <form method="post" style="display:inline">
         <?php if ($nfcePedidoCrossContext): ?><input type="hidden" name="mc_csrf" value="<?= fiscal_h($nfceMcCsrf) ?>"><input type="hidden" name="mc_ctx" value="<?= fiscal_h($nfceMcCtx) ?>"><?php endif; ?>
         <input type="hidden" name="pedido_id" value="<?= (int)$pedidoId ?>">
         <input type="hidden" name="action" value="authorize_now">
         <button class="btn btn-primary" type="submit" <?= nfce_btn_disabled($cfgProblems, $installStatus) ?>>Reenviar NFC-e</button>
       </form>
+      <?php endif; ?>
       <?php endif; ?>
     </div>
   </div>

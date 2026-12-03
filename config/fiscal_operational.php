@@ -7754,6 +7754,13 @@ if (!function_exists('fiscal_nfce_authorize_order')) {
         $result['doc_id'] = (int)$existing['id'];
         return $result;
       }
+      if (function_exists('fiscal_dup_eligible') && fiscal_dup_eligible($pdo, $companyId, $existing)) {
+        // Duplicidade (número já usado por outro sistema): consulta a SEFAZ e, se a chave
+        // não existir lá, reemite com o próximo número da série ativa.
+        $result = fiscal_dup_reissue($pdo, $companyId, (int)$existing['id']);
+        $result['doc_id'] = (int)$existing['id'];
+        return $result;
+      }
       if (in_array($existingStatus, ['PENDENTE_RETORNO','EM_PROCESSAMENTO','DUPLICIDADE','CONSULTADA'], true)) {
         throw new RuntimeException('A NFC-e deste pedido possui retorno pendente ou inconclusivo. Use Consultar situação/Recuperar autorização antes de gerar ou transmitir novamente.');
       }
@@ -7784,6 +7791,13 @@ if (!function_exists('fiscal_nfe_authorize_order')) {
     if ($existing) {
       $existingStatus = strtoupper((string)($existing['status'] ?? ''));
       if ($existingStatus === 'AUTORIZADA') throw new RuntimeException('Este pedido já possui NF-e autorizada.');
+      if (function_exists('fiscal_dup_eligible') && fiscal_dup_eligible($pdo, $companyId, $existing)) {
+        // Duplicidade (número já usado por outro sistema): consulta a SEFAZ e, se a chave
+        // não existir lá, reemite com o próximo número da série ativa.
+        $result = fiscal_dup_reissue($pdo, $companyId, (int)$existing['id']);
+        $result['doc_id'] = (int)$existing['id'];
+        return $result;
+      }
       if (in_array($existingStatus, ['PENDENTE_RETORNO','EM_PROCESSAMENTO','DUPLICIDADE','CONSULTADA'], true)) {
         throw new RuntimeException('A NF-e deste pedido possui retorno pendente ou inconclusivo. Use Consultar situação/Recuperar autorização antes de gerar ou transmitir novamente.');
       }
@@ -8100,3 +8114,5 @@ if (!function_exists('fiscal_order_composition')) {
     return $map[$orderId] ?? ['item_count'=>0,'service_count'=>0,'product_count'=>0];
   }
 }
+
+require_once __DIR__ . '/fiscal_reemissao_duplicidade.php';

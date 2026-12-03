@@ -155,6 +155,50 @@ try {
     nfce_action_redirect($returnTo, 'ok', $docLabel . ' recuperada pela chave de acesso. Protocolo: ' . ($result['protocol'] ?? '-'));
   }
 
+  // Duplicidade porque o número já foi usado por outro sistema: consulta a SEFAZ e,
+  // se a chave não existir lá, reemite com o próximo número da série ativa.
+  if ($action === 'reissue_duplicate') {
+    if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'POST') throw new RuntimeException('Ação inválida.');
+    if ($nfceActionCrossContext) throw new RuntimeException('A reemissão com nova numeração não é feita no Multiempresa (F11). Entre direto na empresa.');
+    $doc = nfce_action_current_doc($pdo, $cid, $docId, $pedidoId);
+    if (!$doc) throw new RuntimeException('Documento fiscal não encontrado.');
+    $docLabel = fiscal_doc_model_label((string)($doc['model'] ?? '65'));
+    $result = fiscal_dup_reissue($pdo, $cid, (int)$doc['id']);
+    $msg = nfce_action_result_message($result, $docLabel);
+    if (!empty($result['renumbered'])) {
+      $last = end($result['renumbered']);
+      $msg = 'Nova numeração: série ' . $last['series'] . ' nº ' . $last['number'] . '. ' . $msg;
+    } elseif (!empty($result['recovered'])) {
+      $msg = $docLabel . ' já estava autorizada na SEFAZ: protocolo recuperado (' . ($result['protocol'] ?? '-') . '). Não foi preciso renumerar.';
+    }
+    nfce_action_redirect($returnTo, !empty($result['ok']) ? 'ok' : 'err', $msg);
+  }
+
+  if ($action === 'reissue_duplicates_all') {
+    if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'POST') throw new RuntimeException('Ação inválida.');
+    if ($nfceActionCrossContext) throw new RuntimeException('A reemissão com nova numeração não é feita no Multiempresa (F11). Entre direto na empresa.');
+    if (function_exists('set_time_limit')) @set_time_limit(900);
+    $pending = fiscal_dup_pending_docs($pdo, $cid, 30);
+    if (!$pending) nfce_action_redirect($returnTo, 'ok', 'Não há NFC-e/NF-e em duplicidade para reemitir.');
+    $ok = 0; $fail = 0; $errors = [];
+    foreach ($pending as $pdoc) {
+      $label = fiscal_doc_model_label((string)$pdoc['model']) . ' #' . (int)$pdoc['id'];
+      try {
+        $r = fiscal_dup_reissue($pdo, $cid, (int)$pdoc['id']);
+        if (!empty($r['ok'])) { $ok++; continue; }
+        $fail++;
+        $errors[] = $label . ': ' . trim(($r['code'] ?? '') . ' ' . ($r['message'] ?? 'não autorizada'));
+      } catch (Throwable $e) {
+        $fail++;
+        $errors[] = $label . ': ' . $e->getMessage();
+      }
+    }
+    $msg = 'Reemissão das duplicidades: autorizadas ' . $ok . ', com problema ' . $fail . '.';
+    if ($errors) $msg .= ' ' . implode(' | ', array_slice($errors, 0, 5)) . (count($errors) > 5 ? ' …' : '');
+    if (count($pending) >= 30) $msg .= ' Ainda podem haver outras: clique de novo para continuar.';
+    nfce_action_redirect($returnTo, $fail > 0 ? 'err' : 'ok', $msg);
+  }
+
 
   if ($action === 'cancel_document') {
     $doc = nfce_action_current_doc($pdo, $cid, $docId, $pedidoId);
