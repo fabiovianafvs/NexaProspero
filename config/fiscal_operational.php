@@ -6730,6 +6730,29 @@ if (!function_exists('fiscal_nfce_authorize_document')) {
       $doc = $st->fetch(PDO::FETCH_ASSOC) ?: $doc;
     }
 
+    // A chave de acesso leva o ano/mês (AAMM) da emissão. Documento preparado num mês e
+    // transmitido em outro (ex.: pré-NFC-e de novembro emitida em dezembro) ficava com a
+    // chave antiga e o dhEmi novo = rejeição 502. Ainda sem envio conclusivo, gera a chave
+    // de novo com a mesma série/número e a data de emissão atual do documento.
+    $keyNow = preg_replace('/\D+/', '', (string)($doc['access_key'] ?? ''));
+    $issueTs = strtotime((string)($doc['issue_datetime'] ?? '')) ?: 0;
+    $statusKeyCheck = strtoupper(trim((string)($doc['status'] ?? '')));
+    if (strlen($keyNow) === 44 && $issueTs > 0
+        && substr($keyNow, 2, 4) !== date('ym', $issueTs)
+        && in_array(strtoupper(trim((string)($doc['emission_type'] ?? 'NORMAL'))) ?: 'NORMAL', ['NORMAL','1'], true)
+        && !in_array($statusKeyCheck, ['AUTORIZADA','CANCELADA','DENEGADA','PENDENTE_RETORNO','EM_PROCESSAMENTO','DUPLICIDADE','CONSULTADA','CONTINGENCIA','EM_CONTINGENCIA','PENDENTE_CONTINGENCIA','OFFLINE'], true)) {
+      $fixedKey = fiscal_nfce_make_access_key($cfg, $model, (string)($doc['series'] ?? '1'), max(1, (int)($doc['number'] ?? 0)), date('Y-m-d H:i:s', $issueTs), '1');
+      $pdo->prepare('UPDATE fiscal_documents SET access_key=?, xml_raw=NULL, xml_hash=NULL, updated_at=NOW() WHERE company_id=? AND id=?')
+        ->execute([$fixedKey, $companyId, $docId]);
+      try {
+        fiscal_nfce_append_event($pdo, $companyId, $docId, 'AJUSTE_CHAVE_MES', 'INFO',
+          'Chave de acesso refeita com o mês da emissão (' . date('m/Y', $issueTs) . ').', '', '', '',
+          'Chave anterior: ' . $keyNow . ' | Nova chave: ' . $fixedKey);
+      } catch (Throwable $ignored) {}
+      $st->execute([$companyId, $docId]);
+      $doc = $st->fetch(PDO::FETCH_ASSOC) ?: $doc;
+    }
+
     if ($model === '55' && strtoupper((string)($doc['source_type'] ?? '')) === 'NFCE_REFERENCIADA') {
       fiscal_nfe_normalize_nfce_referenced_cfop($pdo, $companyId, $docId);
       $st->execute([$companyId, $docId]);
