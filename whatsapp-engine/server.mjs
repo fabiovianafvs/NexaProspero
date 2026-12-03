@@ -31,7 +31,7 @@ import { URL, fileURLToPath } from 'node:url';
 import QRCode from 'qrcode';
 import pino from 'pino';
 
-const SERVICE_VERSION = 'engine-1.12';
+const SERVICE_VERSION = 'engine-1.13';
 const HOST = process.env.HOST || '127.0.0.1';
 const PORT = Number(process.env.PORT || 3333);
 const DATA_DIR = process.env.DATA_DIR || '/var/lib/nexa-wa';
@@ -46,6 +46,7 @@ const BROWSER_NAME = String(process.env.BROWSER_NAME || 'Nexa Próspero');
 const WEBHOOK_URL = String(process.env.INBOUND_WEBHOOK_URL || '').trim();
 const WEBHOOK_HOST = String(process.env.INBOUND_WEBHOOK_HOST || '').trim();
 const WEBHOOK_SECRET = String(process.env.INBOUND_WEBHOOK_SECRET || '').trim();
+// engine-1.13: GET /profile-picture = foto de perfil (miniatura) do contato ou grupo, para a lista de conversas.
 // engine-1.12: POST /clear-for-me = "apagar para mim" no aparelho da empresa (conversa com a IA do Nexa Brain).
 // engine-1.11: arquivos de até 64 MB (o Base64 do envio ocupa cerca de 4/3 do arquivo).
 const MAX_DOCUMENT_BYTES = 64 * 1024 * 1024;
@@ -307,6 +308,7 @@ function blankState(sid) {
     recent: new Map(),
     numberCache: new Map(),
     groupNames: new Map(),
+    photoCache: new Map(),
     waiters: new Set(),
   };
 }
@@ -1172,6 +1174,43 @@ const routes = {
       .filter((g) => g.jid.endsWith('@g.us'));
     for (const g of items) if (g.name) state.groupNames.set(g.jid, { name: g.name, at: Date.now() });
     sendJson(res, 200, { ok: true, company_id: sid, items });
+  },
+
+  // Foto de perfil (miniatura) do contato ou do grupo: devolve a imagem; sem foto ou foto privada = 404.
+  // O endereço da foto fica guardado 6 h por contato (evita consultar o WhatsApp a cada abertura da lista).
+  'GET /profile-picture': async (req, res, _body, query) => {
+    const sid = safeId(query.get('company_id'));
+    if (!isCompany(req, sid)) return denied(res);
+    const state = getState(sid);
+    await waitConnected(state, WAIT_READY_MS);
+    const jid = await resolveJid(state, query.get('to'), query.get('jid'));
+    const hit = state.photoCache.get(jid);
+    let url = hit && Date.now() - hit.at < 6 * 3600000 ? hit.url : null;
+    if (url === null) {
+      try {
+        url = String(await Promise.race([state.sock.profilePictureUrl(jid, 'preview'), sleep(15000).then(() => '')]) || '');
+      } catch (_) {
+        url = '';   // sem foto ou privada
+      }
+      if (state.photoCache.size > 5000) state.photoCache.clear();
+      state.photoCache.set(jid, { url, at: Date.now() });
+    }
+    if (!url) return sendJson(res, 404, { ok: false, error: 'Contato sem foto (ou foto privada).' });
+    let data = null;
+    let mime = 'image/jpeg';
+    try {
+      const r = await fetch(url, { signal: AbortSignal.timeout(15000) });
+      if (r.ok) {
+        data = Buffer.from(await r.arrayBuffer());
+        mime = String(r.headers.get('content-type') || mime);
+      }
+    } catch (_) {}
+    if (!data || !data.length || data.length > 2 * 1024 * 1024 || !mime.startsWith('image/')) {
+      state.photoCache.delete(jid);   // endereço vencido: busca de novo na próxima
+      return sendJson(res, 404, { ok: false, error: 'Foto não disponível agora.' });
+    }
+    res.writeHead(200, { 'Content-Type': mime, 'Content-Length': data.length, 'Cache-Control': 'no-store' });
+    res.end(data);
   },
 
   'GET /media': async (req, res, _body, query) => {
