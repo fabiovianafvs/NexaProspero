@@ -804,6 +804,7 @@ if (!function_exists('saas_admin_page_required_modules')) {
       'whatsapp_chatbot.php', 'whatsapp_chatbot_fluxo.php', 'whatsapp_atendimento.php', 'whatsapp_atendimento_api.php', 'whatsapp_midia.php', 'whatsapp_painel.php', 'whatsapp_ao_vivo.php', 'whatsapp_campanhas.php', 'whatsapp_cobrancas.php' => ['whatsapp_chatbot'],
       'ia_configuracoes.php' => ['ia_agentes'],
       'ia_brain.php' => ['ia_agentes'],
+      'ia_compras_obra.php' => ['ia_agentes'],
       'brain_ia_api.php' => ['ia_agentes'],
       'tarefas.php', 'tarefa.php', 'tarefas_quadro.php', 'tarefas_rotinas.php', 'tarefas_rotina.php', 'tarefas_setores.php', 'tarefas_config.php', 'tarefas_indicadores.php', 'tarefas_api.php', 'tarefa_arquivo.php' => ['rotinas_tarefas'],
       'backup_empresa.php' => ['backup_empresa'],

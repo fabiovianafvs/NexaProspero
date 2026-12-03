@@ -566,6 +566,7 @@ const WAB_HINTS = {
   crm: ['Pergunta do robô (opcional)', 'Em branco: pede para o cliente descrever o que precisa e gera um atendimento no CRM com protocolo.'],
   repetir_pedido: ['Mensagem antes (opcional)', 'O robô acha o último pedido do cliente (pelo WhatsApp ou CPF/CNPJ), mostra os itens com o preço de hoje e pede confirmação. Confirmado, cria um pedido EM ABERTO para a loja confirmar (igual pedido do catálogo online).'],
   fluxo: ['Mensagem antes (opcional)', 'Inicia o fluxo escolhido (perguntas em sequência).'],
+  compras_obra: ['Mensagem antes (opcional)', 'Só para os celulares de gestores de obra cadastrados em Configurações > Agentes de IA > Pedido de compra da obra: o robô pergunta a obra (centro de custo), recebe a lista de produtos (texto ou foto), mostra o que entendeu e, confirmado, cria a Lista de Compras para cotação. Outros números recebem um aviso.'],
 };
 function wabNodeAction() {
   const a = document.getElementById('nAction').value;

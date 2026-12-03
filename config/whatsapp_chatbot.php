@@ -587,6 +587,7 @@ if (!function_exists('whatsapp_bot_node_actions')) {
       'crm' => 'Abrir atendimento no CRM',
       'repetir_pedido' => 'Repetir o último pedido do cliente',
       'fluxo' => 'Iniciar um fluxo (perguntas em sequência)',
+      'compras_obra' => 'Pedido de compra da obra (IA monta a Lista de Compras)',
     ];
   }
 }
@@ -1556,6 +1557,14 @@ if (!function_exists('whatsapp_bot_run_action')) {
         whatsapp_chat_send_text($pdo, $companyId, $ctx, "Para localizar seu último pedido, informe o *CPF ou CNPJ* do cadastro (só os números).");
         whatsapp_chat_update($pdo, $companyId, $chatId, ['state' => 'ASK_DOC_REPEAT']);
         return 'repetir: pede documento';
+      case 'compras_obra':
+        // Agente de IA: gestor de obra autorizado escolhe o centro de custo e manda a lista (config/ia_compras_obra.php).
+        if (is_file(__DIR__ . '/ia_compras_obra.php')) {
+          require_once __DIR__ . '/ia_compras_obra.php';
+          return ico_bot_start($pdo, $companyId, $ctx, $cfg, $chat, $msg);
+        }
+        whatsapp_bot_show_menu($pdo, $companyId, $ctx, $cfg, null, false);
+        return 'obra: agente ausente';
       case 'fluxo':
         $flowId = (int)($node['flow_id'] ?? 0);
         if ($flowId > 0 && whatsapp_bot_flows_ready($pdo) && whatsapp_bot_flow($pdo, $companyId, $flowId)) {
@@ -1965,7 +1974,7 @@ if (!function_exists('whatsapp_bot_step')) {
     // exceto quando o robô espera um texto livre (fluxo ou descrição do CRM).
     $plain = trim((string)preg_replace('/\s+/', ' ', (string)preg_replace('/[^a-z0-9 ]+/', ' ', $norm)));
     $greeting = in_array($plain, $menuWords, true)
-      || (!in_array($state, ['FLOW', 'ASK_CRM'], true) && mb_strlen($plain) <= 40 && preg_match('/^(oi|ola|opa|bom dia|boa tarde|boa noite|menu|inicio)( |$)/', $plain));
+      || (!in_array($state, ['FLOW', 'ASK_CRM', 'OBRA_LISTA', 'OBRA_CONFIRMA'], true) && mb_strlen($plain) <= 40 && preg_match('/^(oi|ola|opa|bom dia|boa tarde|boa noite|menu|inicio)( |$)/', $plain));
     if (in_array($norm, $menuWords, true) || $greeting) {
       $save(['state' => 'MENU', 'data' => []]);
       whatsapp_bot_show_menu($pdo, $companyId, $ctx, $cfg, null, false);
@@ -1976,7 +1985,7 @@ if (!function_exists('whatsapp_bot_step')) {
       $save(['state' => 'FIM', 'data' => []]);
       return 'encerrado';
     }
-    if (!in_array($type, ['text', 'button', 'list'], true) && !in_array($state, ['ASK_CRM', 'FLOW'], true)) {
+    if (!in_array($type, ['text', 'button', 'list'], true) && !in_array($state, ['ASK_CRM', 'FLOW', 'OBRA_LISTA', 'OBRA_CONFIRMA'], true)) {
       whatsapp_chat_send_text($pdo, $companyId, $ctx, "Recebi seu arquivo. 🙂 Para eu entender, responda com o *número* de uma opção ou digite *menu*.");
       return 'mídia';
     }
@@ -1984,6 +1993,18 @@ if (!function_exists('whatsapp_bot_step')) {
     switch ($state) {
       case 'FLOW':
         return whatsapp_bot_flow_answer($pdo, $companyId, $ctx, $cfg, $chat, $text, $type);
+
+      case 'OBRA_CC':
+      case 'OBRA_LISTA':
+      case 'OBRA_CONFIRMA':
+        // Pedido de compra da obra (agente de IA).
+        if (is_file(__DIR__ . '/ia_compras_obra.php')) {
+          require_once __DIR__ . '/ia_compras_obra.php';
+          return ico_bot_step($pdo, $companyId, $ctx, $cfg, $chat, $state, $text, $type);
+        }
+        $save(['state' => 'MENU', 'data' => []]);
+        whatsapp_bot_show_menu($pdo, $companyId, $ctx, $cfg, null, false);
+        return 'menu';
 
       case 'ASK_DOC_REPEAT':
         $doc = whatsapp_bot_digits($text);

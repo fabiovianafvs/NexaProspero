@@ -21,6 +21,9 @@ function cl_ready(PDO $pdo): bool {
     catch(Throwable $e){return false;}
 }
 $ready=cl_ready($pdo);
+// Pedido da obra pelo WhatsApp (agente de IA): centro de custo, origem e itens não cadastrados da lista.
+if (is_file(__DIR__.'/../config/ia_compras_obra.php')) require_once __DIR__.'/../config/ia_compras_obra.php';
+$icoReady=function_exists('ico_ready') && ico_ready($pdo);
 if (($_GET['lookup']??'')==='products') {
     header('Content-Type: application/json; charset=utf-8');
     header('Cache-Control: no-store');
@@ -107,6 +110,7 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
                 $s->execute([$listId,$companyId]);$quoteId=(int)$s->fetchColumn();
                 if (!$quoteId) {
                     if ((string)$list['status'] !== 'rascunho') throw new RuntimeException('A lista não está disponível para iniciar cotação.');
+                    if ($icoReady && ($np=ico_pendentes_count($pdo,$companyId,(int)$listId))>0) throw new RuntimeException('Vincule a um produto ou descarte '.($np===1?'o item não cadastrado':'os '.$np.' itens não cadastrados').' (vindos do WhatsApp) antes de cotar.');
                     $s=$pdo->prepare('SELECT COUNT(*) FROM compras_lista_itens WHERE lista_id=? AND company_id=?');
                     $s->execute([$listId,$companyId]);
                     if (!(int)$s->fetchColumn()) throw new RuntimeException('Inclua produtos antes de cotar.');
@@ -137,6 +141,21 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
                 $c->execute([$listId,$companyId,$pid,number_format((float)$q,3,'.','')]);
                 $pdo->commit();
             }catch(Throwable $e){if($pdo->inTransaction())$pdo->rollBack();throw $e;}
+            echo json_encode(['ok'=>true],JSON_UNESCAPED_UNICODE);exit;
+        }
+        if ($action==='pend_link' || $action==='pend_discard') {
+            if (!$icoReady) throw new RuntimeException('Aplique a migração "Compras - Pedido da obra pelo WhatsApp v1".');
+            $listId=filter_var($_POST['lista_id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+            $pendId=filter_var($_POST['pendente_id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+            if (!$listId||!$pendId) throw new RuntimeException('Identificação inválida.');
+            $pid=0;$q=0.0;
+            if ($action==='pend_link') {
+                $pid=(int)filter_var($_POST['produto_id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+                if (!$pid) throw new RuntimeException('Escolha o produto.');
+                $qs=trim((string)($_POST['quantidade']??''));
+                if ($qs!=='') { if (!preg_match('/^\d{1,9}(?:\.\d{1,3})?$/',$qs)||(float)$qs<=0) throw new RuntimeException('Quantidade inválida.'); $q=(float)$qs; }
+            }
+            ico_pendente_resolver($pdo,$companyId,(int)$listId,(int)$pendId,$pid,$q,$userId);
             echo json_encode(['ok'=>true],JSON_UNESCAPED_UNICODE);exit;
         }
         if ($action==='update_quantity' || $action==='remove_item') {
@@ -188,6 +207,11 @@ if ($ready) {
         $s->execute([$selectedId,$companyId]);$items=$s->fetchAll(PDO::FETCH_ASSOC);
     }
 }
+$pendentes=[];$listInfo=null;
+if ($selectedId && $ready && $icoReady) {
+    $pendentes=ico_pendentes($pdo,$companyId,$selectedId);
+    $listInfo=ico_lista_info($pdo,$companyId,[$selectedId])[$selectedId]??null;
+}
 $quoteId=0;$quoteReady=false;
 if ($selectedId && $ready) {
     try {
@@ -202,8 +226,10 @@ require_once __DIR__.'/_compras_ui.php';compras_ui_topbar('Lista de Compras','pr
 ?>
 <style>
 .cl-wrap{font-family:inherit;font-size:inherit;margin:18px auto;width:calc(100% - 32px);max-width:none;color:#1d355b}.cl-wrap h1{color:#09245d}.cl-box{background:#fff;border:1px solid #dce6f3;border-radius:10px;padding:16px;margin:14px 0}.cl-wrap table{border-collapse:collapse;width:100%;font-size:13px}.cl-wrap th{background:#edf4fd;color:#193c76;text-align:left}.cl-wrap td,.cl-wrap th{padding:10px;border-bottom:1px solid #e2e8f0}.cl-wrap a{color:#1254b5}.cl-btn{border:0;background:#1557ba;color:white;border-radius:7px;padding:9px 14px;cursor:pointer}.cl-wrap input[type=number]{max-width:130px;padding:7px;border:1px solid #c4d3e8;border-radius:6px}.cl-steps{display:flex;gap:6px;flex-wrap:wrap;margin:12px 0}.cl-step{border:1px solid #c8d7eb;border-radius:7px;background:#f0f5fc;padding:10px 14px;color:#174278;cursor:pointer;font-weight:600}.cl-step[aria-selected=true]{background:#1557ba;color:white}.cl-view[hidden]{display:none}.cl-embed{display:block;width:100%;min-height:70vh;height:76vh;border:0;background:white;border-radius:8px}.cl-status{padding:12px;color:#516681}.cl-products-header{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}.cl-products-header h2{margin:0 0 10px}.cl-modal[hidden]{display:none}.cl-modal{position:fixed;inset:0;z-index:20000;background:rgba(15,33,61,.55);display:flex;align-items:center;justify-content:center;padding:24px}.cl-modal-card{background:white;width:min(880px,100%);max-height:85vh;display:flex;flex-direction:column;border-radius:12px;padding:20px;box-shadow:0 18px 45px #10294b55;font-family:inherit}.cl-modal-title,.cl-modal-controls{display:flex;gap:10px;align-items:center;justify-content:space-between}.cl-modal-title h2{margin:0;color:#09245d}.cl-modal-x{background:none;border:0;font-size:28px;cursor:pointer;color:#385473}.cl-modal-controls{justify-content:flex-start;margin-top:14px;flex-wrap:wrap}.cl-modal-controls input{flex:1;min-width:220px;padding:10px;border:1px solid #b9c9df;border-radius:7px;font:inherit}.cl-btn-alt{background:#e5edf8!important;color:#174278!important;text-decoration:none}.cl-modal-help{font-size:12px;color:#526985;margin-top:12px}.cl-modal-message{font-size:13px;margin:12px 0 6px;color:#365579}.cl-modal-results{overflow-y:auto;min-height:100px;border:1px solid #cfdaea;border-radius:7px}.cl-modal-option{display:block;width:100%;text-align:left;border:0;border-bottom:1px solid #e6ebf3;background:white;color:#203e69;padding:11px;font:inherit;cursor:pointer}.cl-modal-option:hover,.cl-modal-option.is-selected{background:#deebfb}.cl-modal-active{overflow:hidden}.cl-modal{overscroll-behavior:contain}.cl-modal-results{overscroll-behavior:contain;user-select:none;-webkit-user-select:none}.cl-modal-option{user-select:none;-webkit-user-select:none;touch-action:pan-y}.cl-modal-card{overscroll-behavior:contain}
+.cl-pend{border-color:#fcd34d;background:#fffbeb}.cl-pend h2{margin:0 0 6px;color:#92400e}.cl-pend p{margin:0 0 10px;color:#78350f}.cl-pend th{background:#fef3c7!important;color:#78350f!important}.cl-pend input[type=number]{max-width:110px}.cl-pend-sug{font-size:12px;padding:6px 10px;text-align:left}.cl-origem{color:#334155;background:#f1f5f9;border-radius:8px;padding:8px 12px;display:inline-block}
 </style>
 <div class="cl-wrap cmp"><h1>Lista de Compras #<?= $selectedId ?></h1><p>Gerencie os produtos, fornecedores, propostas, comparativo e pedidos nesta lista.</p>
+<?php if($listInfo && ((int)$listInfo['cost_center_id']>0 || (string)$listInfo['origem']!=='')):?><p class="cl-origem"><?php if((int)$listInfo['cost_center_id']>0):?>🏗️ <b>Obra (centro de custo):</b> <?=cl_h($listInfo['centro']?:'#'.(int)$listInfo['cost_center_id'])?><?php endif;?><?php if((string)$listInfo['origem']==='WHATSAPP'):?> &nbsp;·&nbsp; 📱 <?=cl_h($listInfo['origem_info'])?><?php endif;?></p><?php endif;?>
 <p><a href="compras_listas.php">← Voltar às Listas de Compras</a> &nbsp;·&nbsp; <a href="compras_assistente.php">Assistente de Compras</a><?php if($selectedId):?> &nbsp;·&nbsp; <a href="compras_lista_enviar.php?lista=<?= $selectedId ?>&amp;canal=pdf" target="_blank" rel="noopener" title="Lista sem fornecedor, para cotar ou levar às compras">🖨 Imprimir lista</a> &nbsp;·&nbsp; <a href="compras_lista_enviar.php?lista=<?= $selectedId ?>&amp;canal=email&amp;voltar=lista">✉ Enviar por e-mail</a> &nbsp;·&nbsp; <a href="compras_lista_enviar.php?lista=<?= $selectedId ?>&amp;canal=whatsapp&amp;voltar=lista">💬 Enviar por WhatsApp</a><?php endif;?></p>
 <?php if(!$ready):?><div class="cl-box" role="alert">A estrutura do banco ainda não foi atualizada. Solicite ao administrador da plataforma a aplicação da migration Compras 1.8 no Atualizador do Banco.</div><?php else:?>
 <?php if($selectedId):?>
@@ -215,6 +241,8 @@ require_once __DIR__.'/_compras_ui.php';compras_ui_topbar('Lista de Compras','pr
 <button class="cl-step" data-step="compare" aria-selected="false">4. Comparativo</button>
 <button class="cl-step" data-step="orders" aria-selected="false">5. Pedidos</button>
 </div></div>
+<div class="cl-view" data-step="products"><?php if($pendentes):?><div class="cl-box cl-pend"><h2>⚠️ Itens não cadastrados (<?=count($pendentes)?>)</h2><p>O gestor pediu pelo WhatsApp, mas a IA não achou estes itens no cadastro de Produtos. <b>Vincule</b> cada um a um produto (cadastre antes, se precisar) ou <b>descarte</b>. A cotação só começa sem itens pendentes.</p>
+<table><thead><tr><th>Pedido pelo gestor</th><th>Quantidade</th><th>Sugestão da IA</th><th>Ações</th></tr></thead><tbody><?php foreach($pendentes as $pd):?><tr data-pend="<?= (int)$pd['id']?>" data-desc="<?=cl_h($pd['descricao'])?>"><td><?=cl_h($pd['descricao'])?></td><td><input type="number" min="0.001" step="0.001" value="<?=cl_h(rtrim(rtrim((string)$pd['quantidade'],'0'),'.'))?>" class="cl-pqty" aria-label="Quantidade"> <?=cl_h((string)$pd['unidade'])?></td><td><?php if((int)$pd['sugestao_produto_id']>0 && (string)$pd['sugestao_nome']!==''):?><button type="button" class="cl-btn cl-btn-alt cl-pend-sug" data-produto="<?= (int)$pd['sugestao_produto_id']?>" title="Vincular a este produto"><?=cl_h($pd['sugestao_nome'])?></button><?php else:?>—<?php endif;?></td><td style="white-space:nowrap"><button type="button" class="cl-btn cl-pend-link">Vincular…</button> <button type="button" class="cl-btn cl-btn-alt cl-pend-discard">Descartar</button></td></tr><?php endforeach;?></tbody></table></div><?php endif;?>
 <div class="cl-view" data-step="products"><div class="cl-box"><div class="cl-products-header"><h2>Produtos da lista #<?= $selectedId?></h2><button type="button" class="cl-btn" id="cl-add-open" aria-haspopup="dialog" aria-controls="cl-product-modal">Buscar F8</button></div><table><thead><tr><th>Produto</th><th>Descrição</th><th>Quantidade</th><th>Ações</th></tr></thead><tbody><?php foreach($items as $it):?><tr data-produto="<?= (int)$it['produto_id']?>"><td><?=cl_h($it['codigo_empresa']??$it['produto_id'])?></td><td><?=cl_h($it['nome'])?></td><td><input type="number" min="0.001" step="0.001" value="<?=cl_h($it['quantidade'])?>" class="cl-qty" aria-label="Quantidade de <?=cl_h($it['nome'])?>"></td><td><button type="button" class="cl-btn cl-save">Salvar</button> <button type="button" class="cl-btn cl-remove">Remover</button></td></tr><?php endforeach;?><?php if(!$items):?><tr><td colspan="4">Lista sem itens.</td></tr><?php endif;?></tbody></table></div></div>
 <div id="cl-product-modal" class="cl-modal" role="dialog" aria-modal="true" aria-labelledby="cl-modal-title" hidden>
   <div class="cl-modal-card">
@@ -237,12 +265,18 @@ require_once __DIR__.'/_compras_ui.php';compras_ui_topbar('Lista de Compras','pr
 <script>
 (()=>{const csrf=<?=json_encode($csrf)?>;document.querySelectorAll('tr[data-produto]').forEach(tr=>{async function send(action){const body=new URLSearchParams({action,csrf,lista_id:<?= (int)$selectedId ?>,produto_id:tr.dataset.produto,quantidade:tr.querySelector('.cl-qty').value});const r=await fetch('compras_lista_editar.php',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/x-www-form-urlencoded'},body});const d=await r.json();if(!r.ok||!d.ok)throw Error(d.message||'Falha ao salvar');location.reload()}tr.querySelector('.cl-save').onclick=()=>send('update_quantity').catch(e=>alert(e.message));tr.querySelector('.cl-remove').onclick=()=>{if(confirm('Remover este item?'))send('remove_item').catch(e=>alert(e.message))}});
 const modal=document.getElementById('cl-product-modal'),open=document.getElementById('cl-add-open'),search=document.getElementById('cl-product-search'),results=document.getElementById('cl-product-results'),message=document.getElementById('cl-modal-message');
-let found=[],selectedIndex=-1,previousFocus=null,searchController=null,busy=false;
+let found=[],selectedIndex=-1,previousFocus=null,searchController=null,busy=false,linkPend=null;
+async function pendSend(tr,action,produto){const body=new URLSearchParams({action,csrf,lista_id:String(<?= (int)$selectedId ?>),pendente_id:tr.dataset.pend,produto_id:String(produto||''),quantidade:tr.querySelector('.cl-pqty')?.value||''});const r=await fetch('compras_lista_editar.php',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/x-www-form-urlencoded'},body});const d=await r.json().catch(()=>({}));if(!r.ok||!d.ok)throw Error(d.message||'Falha ao salvar');location.reload()}
+document.querySelectorAll('tr[data-pend]').forEach(tr=>{
+ tr.querySelector('.cl-pend-link').onclick=()=>{linkPend=tr;modalOpen();search.value=tr.dataset.desc.split(' ').slice(0,2).join(' ');document.getElementById('cl-modal-title').textContent='Vincular: '+tr.dataset.desc;doSearch()};
+ tr.querySelector('.cl-pend-discard').onclick=()=>{if(confirm('Descartar este item? Ele não entra na cotação.'))pendSend(tr,'pend_discard',0).catch(e=>alert(e.message))};
+ const sug=tr.querySelector('.cl-pend-sug');if(sug)sug.onclick=()=>{if(confirm('Vincular a "'+sug.textContent.trim()+'"?'))pendSend(tr,'pend_link',sug.dataset.produto).catch(e=>alert(e.message))};
+});
 function modalOpen(){if(!modal)return;previousFocus=document.activeElement;modal.hidden=false;search.value='';found=[];selectedIndex=-1;results.replaceChildren();message.textContent='Digite o código ou a descrição e pressione Enter.';document.body.classList.add('cl-modal-active');search.focus();}
-function modalClose(){if(!modal)return;modal.hidden=true;document.body.classList.remove('cl-modal-active');searchController?.abort();(previousFocus||open)?.focus();}
+function modalClose(){if(!modal)return;modal.hidden=true;linkPend=null;document.getElementById('cl-modal-title').textContent='Buscar produto';document.body.classList.remove('cl-modal-active');searchController?.abort();(previousFocus||open)?.focus();}
 function chooseIndex(i){if(!found.length)return;selectedIndex=(i+found.length)%found.length;const options=[...results.querySelectorAll('[role=option]')];options.forEach((o,j)=>{o.setAttribute('aria-selected',String(j===selectedIndex));o.classList.toggle('is-selected',j===selectedIndex)});options[selectedIndex]?.scrollIntoView({block:'nearest'});}
 async function doSearch(){const query=search.value.trim();found=[];selectedIndex=-1;results.replaceChildren();if(query.length<1){message.textContent='Digite o código ou a descrição.';return;}searchController?.abort();searchController=new AbortController();message.textContent='Pesquisando...';try{const r=await fetch('compras_lista_editar.php?lookup=products&q='+encodeURIComponent(query),{credentials:'same-origin',signal:searchController.signal});const data=await r.json().catch(()=>null);if(!r.ok||!data?.ok)throw Error(data?.message||'Falha ao pesquisar produtos (HTTP '+r.status+').');if(!Array.isArray(data.items))throw Error('Resultado inválido');found=data.items;for(const [i,p] of found.entries()){const option=document.createElement('button');option.type='button';option.className='cl-modal-option';option.setAttribute('role','option');option.setAttribute('aria-selected','false');option.textContent=String(p.codigo)+' — '+String(p.nome);option.addEventListener('click',()=>{chooseIndex(i);selectProduct()});option.addEventListener('dragstart',e=>e.preventDefault());results.appendChild(option)}message.textContent=found.length?found.length+' produto(s) encontrado(s).':'Nenhum produto encontrado.';if(found.length)chooseIndex(0);search.focus()}catch(e){if(e.name!=='AbortError')message.textContent=e.message;}}
-async function selectProduct(){if(busy||selectedIndex<0||!found[selectedIndex])return;busy=true;const p=found[selectedIndex];message.textContent='Incluindo '+p.nome+'...';const data=new URLSearchParams({action:'add_item',csrf,lista_id:String(<?= (int)$selectedId ?>),produto_id:String(p.id),quantidade:'1'});try{const r=await fetch('compras_lista_editar.php',{method:'POST',credentials:'same-origin',body:data});const j=await r.json();if(!r.ok||!j.ok)throw Error(j.message||'Falha ao incluir produto');sessionStorage.setItem('cl-focus-qty',String(p.id));location.reload()}catch(e){message.textContent=e.message;busy=false;search.focus()}}
+async function selectProduct(){if(busy||selectedIndex<0||!found[selectedIndex])return;busy=true;const p=found[selectedIndex];if(linkPend){message.textContent='Vinculando '+p.nome+'...';try{await pendSend(linkPend,'pend_link',p.id)}catch(e){message.textContent=e.message;busy=false;search.focus()}return}message.textContent='Incluindo '+p.nome+'...';const data=new URLSearchParams({action:'add_item',csrf,lista_id:String(<?= (int)$selectedId ?>),produto_id:String(p.id),quantidade:'1'});try{const r=await fetch('compras_lista_editar.php',{method:'POST',credentials:'same-origin',body:data});const j=await r.json();if(!r.ok||!j.ok)throw Error(j.message||'Falha ao incluir produto');sessionStorage.setItem('cl-focus-qty',String(p.id));location.reload()}catch(e){message.textContent=e.message;busy=false;search.focus()}}
 open?.addEventListener('click',modalOpen);
 document.getElementById('cl-modal-close')?.addEventListener('click',modalClose);
 document.getElementById('cl-modal-search')?.addEventListener('click',doSearch);

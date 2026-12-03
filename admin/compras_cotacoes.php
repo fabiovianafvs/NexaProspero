@@ -37,6 +37,8 @@ if ($_SERVER['REQUEST_METHOD']==='POST'){
             if(!$l)throw new RuntimeException('Lista indisponível para cotação.');
             $s=$pdo->prepare('SELECT COUNT(*) FROM compras_lista_itens WHERE lista_id=? AND company_id=?');$s->execute([$lista,$companyId]);
             if(!(int)$s->fetchColumn())throw new RuntimeException('A lista precisa conter produtos.');
+            // Itens não cadastrados vindos do pedido da obra pelo WhatsApp precisam ser vinculados ou descartados antes.
+            if(is_file(__DIR__.'/../config/ia_compras_obra.php')){require_once __DIR__.'/../config/ia_compras_obra.php';if(ico_ready($pdo)&&($np=ico_pendentes_count($pdo,$companyId,(int)$lista))>0)throw new RuntimeException('A lista tem '.$np.' item(ns) não cadastrado(s) (vindos do WhatsApp): vincule ou descarte na Lista de Compras antes de cotar.');}
             $title=mb_substr(trim((string)($_POST['titulo']??'')),0,150);
             if($title==='')$title='Cotação — '.(string)$l['nome'];
             $s=$pdo->prepare("INSERT INTO compras_cotacoes(company_id,lista_id,titulo,status,created_by,created_at,updated_at) VALUES (?,?,?,'rascunho',?,NOW(),NOW())");

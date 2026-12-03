@@ -22,6 +22,9 @@ function cl_ready(PDO $pdo): bool {
     catch(Throwable $e){return false;}
 }
 $ready=cl_ready($pdo);
+// Pedido da obra pelo WhatsApp (agente de IA): centro de custo, origem e itens não cadastrados.
+if (is_file(__DIR__.'/../config/ia_compras_obra.php')) require_once __DIR__.'/../config/ia_compras_obra.php';
+$icoReady=function_exists('ico_ready') && ico_ready($pdo);
 /** Etapas do andamento da lista (ordem = andamento). */
 function cl_stages(): array {
     return [
@@ -166,6 +169,7 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
                 $s->execute([$listId,$companyId]);$quoteId=(int)$s->fetchColumn();
                 if (!$quoteId) {
                     if ((string)$list['status'] !== 'rascunho') throw new RuntimeException('A lista não está disponível para iniciar cotação.');
+                    if ($icoReady && ($np=ico_pendentes_count($pdo,$companyId,(int)$listId))>0) throw new RuntimeException('Vincule a um produto ou descarte '.($np===1?'o item não cadastrado':'os '.$np.' itens não cadastrados').' (vindos do WhatsApp) antes de cotar.');
                     $s=$pdo->prepare('SELECT COUNT(*) FROM compras_lista_itens WHERE lista_id=? AND company_id=?');
                     $s->execute([$listId,$companyId]);
                     if (!(int)$s->fetchColumn()) throw new RuntimeException('Inclua produtos antes de cotar.');
@@ -218,7 +222,7 @@ $stages=cl_stages();
 $stFilter=[];
 if (isset($_GET['st']) && is_array($_GET['st'])) foreach($_GET['st'] as $k){$k=(string)$k;if(isset($stages[$k])&&!in_array($k,$stFilter,true))$stFilter[]=$k;}
 if (count($stFilter)===count($stages)) $stFilter=[];
-$lists=[];$progress=[];$stCount=[];
+$lists=[];$progress=[];$stCount=[];$icoInfo=[];
 if ($ready) {
     $where=['l.company_id=?'];$args=[$companyId];
     if ($inicio!=='') {$where[]='l.created_at >= ?';$args[]=$inicio.' 00:00:00';}
@@ -235,6 +239,7 @@ if ($ready) {
           ORDER BY l.id DESC LIMIT '.($stFilter?1000:200);
     $stmt=$pdo->prepare($sql);$stmt->execute($args);$lists=$stmt->fetchAll(PDO::FETCH_ASSOC);
     $progress=cl_progress($pdo,$companyId,$lists);
+    $icoInfo=$icoReady?ico_lista_info($pdo,$companyId,array_column($lists,'id')):[];
     foreach($progress as $p)$stCount[$p['key']]=($stCount[$p['key']]??0)+1;
     if($stFilter){
         $lists=array_values(array_filter($lists,static fn($l)=>in_array($progress[(int)$l['id']]['key']??'lista',$stFilter,true)));
@@ -299,7 +304,7 @@ require_once __DIR__.'/_compras_ui.php';compras_ui_topbar('Listas de Compras','p
 <?php require_once __DIR__.'/../config/grid_preferences.php'; echo nexa_grid_assets(); ?><div class="cl-scroll"><table<?=nexa_grid_auto_attrs($pdo,'auto_compras_listas')?>><thead><tr><th>Nº</th><th>Nome</th><th>Andamento</th><th>Itens</th><th>Criação</th><th>Ações</th></tr></thead><tbody>
 <?php foreach($lists as $l):?><tr>
 <?php $pg=$progress[(int)$l['id']]??['key'=>'lista','detail'=>''];$st=$stages[$pg['key']];$ts=strtotime((string)$l['created_at']);?>
-<td><?= (int)$l['id']?></td><td><?=cl_h($l['nome'])?></td>
+<td><?= (int)$l['id']?></td><td><?=cl_h($l['nome'])?><?php $ii=$icoInfo[(int)$l['id']]??null; if($ii):?><?php if((int)$ii['cost_center_id']>0):?><small class="cl-st-det">🏗️ <?=cl_h($ii['centro']?:'#'.(int)$ii['cost_center_id'])?></small><?php endif;?><?php if((string)$ii['origem']==='WHATSAPP'):?><small class="cl-st-det" title="<?=cl_h($ii['origem_info'])?>">📱 pedido pelo WhatsApp</small><?php endif;?><?php if((int)$ii['pendentes']>0):?><small class="cl-st-det" style="color:#b45309;font-weight:700">⚠️ <?= (int)$ii['pendentes']?> não cadastrado<?= (int)$ii['pendentes']>1?'s':''?></small><?php endif;?><?php endif;?></td>
 <td><span class="cl-st" style="color:<?=$st[1]?>;background:<?=$st[2]?>"><?=cl_h($st[0])?></span><?php if($pg['detail']!==''):?><small class="cl-st-det"><?=cl_h($pg['detail'])?></small><?php endif;?></td>
 <td><?= (int)$l['itens']?></td>
 <td><?=$ts?cl_h(date('d/m/Y H:i',$ts)):''?></td><td class="cl-actions"><a href="compras_lista_editar.php?id=<?= (int)$l['id']?>">Visualizar</a> <a href="compras_lista_enviar.php?lista=<?= (int)$l['id']?>&amp;canal=pdf" target="_blank" rel="noopener" title="Imprimir a lista (PDF)">Imprimir</a> <a href="compras_lista_enviar.php?lista=<?= (int)$l['id']?>&amp;canal=email&amp;voltar=listas" title="Enviar a lista por e-mail">E-mail</a> <a href="compras_lista_enviar.php?lista=<?= (int)$l['id']?>&amp;canal=whatsapp&amp;voltar=listas" title="Enviar a lista por WhatsApp">WhatsApp</a></td>

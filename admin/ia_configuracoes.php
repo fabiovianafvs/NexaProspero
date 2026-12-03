@@ -187,6 +187,13 @@ admin_topbar('Agentes de IA', 'ia_configuracoes');
 
 <section class="iac-card">
   <div class="iac-head">
+    <div><h2>🏗️ Pedido de compra da obra (WhatsApp)</h2><div class="iac-muted">O gestor de obra escolhe no menu do WhatsApp a obra (centro de custo) e manda a lista de produtos (texto ou foto). A IA entende os itens, acha os produtos no cadastro e, depois da confirmação do gestor, cria a Lista de Compras para cotação.</div></div>
+    <div><a class="btn btn-primary" href="ia_compras_obra.php">Configurar</a></div>
+  </div>
+</section>
+
+<section class="iac-card">
+  <div class="iac-head">
     <div><h2>Últimas execuções</h2><div class="iac-muted"><?= $pending ? (int)$pending . ' nota(s) do Radar com XML completo ainda não preparada(s).' : 'Nenhuma nota do Radar esperando preparo.' ?></div></div>
     <div style="display:flex;gap:8px;flex-wrap:wrap">
       <form method="post"><input type="hidden" name="csrf" value="<?= iac_h($csrf) ?>"><input type="hidden" name="action" value="testar"><button class="btn" type="submit">Testar conexão</button></form>

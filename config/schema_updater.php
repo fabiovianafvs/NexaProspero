@@ -1050,6 +1050,16 @@ if (!function_exists('nexa_schema_updater_registry')) {
         'sha256' => 'a2c0c911128ed3ab3170639db777e2ce0dadf889c52e86539d7aa0e94f078f7e',
         'order' => 202612030500,
       ],
+      [
+        'id' => '20261203_compras_obra_whatsapp_v1',
+        'module' => 'compras_obra_whatsapp',
+        'version' => 202612030600,
+        'label' => 'Compras - Pedido da obra pelo WhatsApp v1',
+        'description' => 'Agente de IA: o gestor de obra manda pelo WhatsApp a lista de produtos de um Centro de Custo e o Nexa monta a Lista de Compras para cotação. Acrescenta centro de custo e origem em compras_listas e cria compras_lista_pendentes (itens não cadastrados) e ia_obra_pedidos.',
+        'file' => __DIR__ . '/../db/20261203_compras_obra_whatsapp_v1.sql',
+        'sha256' => '132617c501c3af3a880f881234e6b4bafceac56afb9d169788110b64ce1eccbd',
+        'order' => 202612030600,
+      ],
     ];
   }
 }
