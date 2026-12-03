@@ -6,12 +6,30 @@ declare(strict_types=1);
 // quem está com o Nexa aberto. Atualiza pelo serviço nexa-realtime (sem consultas periódicas).
 require __DIR__ . '/_bootstrap.php';
 require_once __DIR__ . '/../config/whatsapp_atendimento.php';
+require_once __DIR__ . '/../config/user_photo.php';
 if (is_file(__DIR__ . '/../config/brain_realtime.php')) require_once __DIR__ . '/../config/brain_realtime.php';
 
 $cid = (int)COMPANY_ID;
 $uid = (int)(auth_user_id() ?? 0);
 $allowed = access_is_company_master() || access_has_permission($pdo, $cid, 'whatsapp_ao_vivo') || access_has_permission($pdo, $cid, 'whatsapp_chatbot');
 $ready = whatsapp_bot_ready($pdo);
+
+// Foto de perfil do contato da conversa (a mesma do Atendimento; 404 = a tela mostra as iniciais).
+if (isset($_GET['foto'])) {
+  if (session_status() === PHP_SESSION_ACTIVE) session_write_close();
+  $photo = null;
+  try {
+    $chat = $uid > 0 && $allowed && $ready ? whatsapp_chat_get($pdo, $cid, (int)$_GET['foto']) : null;
+    $photo = $chat ? whatsapp_att_photo($pdo, $cid, $chat) : null;
+  } catch (Throwable $e) { $photo = null; }
+  if (!$photo) { http_response_code(404); header('Cache-Control: private, max-age=600'); exit; }
+  header('Content-Type: ' . $photo[1]);
+  header('Cache-Control: private, max-age=86400');
+  header('X-Content-Type-Options: nosniff');
+  header('Content-Length: ' . strlen($photo[0]));
+  echo $photo[0];
+  exit;
+}
 
 // Dados (só leitura) para a tela.
 if (isset($_GET['api'])) {
@@ -22,7 +40,7 @@ if (isset($_GET['api'])) {
   if (!$allowed) { http_response_code(403); echo '{"ok":false,"error":"Sem permissão para o Painel Ao Vivo."}'; exit; }
   if (!$ready) { http_response_code(409); echo '{"ok":false,"error":"Aplique \"WhatsApp - Atendimento\" no Atualizador do Banco."}'; exit; }
   try {
-    echo json_encode(['ok' => true] + whatsapp_att_live($pdo, $cid), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    echo json_encode(['ok' => true, 'photos' => (object)user_photo_versions($cid)] + whatsapp_att_live($pdo, $cid), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
   } catch (Throwable $e) {
     http_response_code(500);
     echo json_encode(['ok' => false, 'error' => 'Não foi possível carregar: ' . $e->getMessage()], JSON_UNESCAPED_UNICODE);
@@ -68,7 +86,8 @@ admin_topbar('Painel Ao Vivo', 'whatsapp_ao_vivo');
 .wlv-col.pend .wlv-ch{background:var(--red);color:#fff;border-bottom-color:var(--red)}
 .wlv-av{position:relative;flex:0 0 36px;width:36px;height:36px;border-radius:50%;background:#e0e7ff;color:#3730a3;font-weight:900;font-size:14px;display:flex;align-items:center;justify-content:center;text-transform:uppercase}
 .wlv-col.pend .wlv-av{background:rgba(255,255,255,.2);color:#fff;font-size:17px}
-.wlv-dot{position:absolute;right:-1px;bottom:-1px;width:12px;height:12px;border-radius:50%;border:2px solid #fff;background:#cbd5e1}
+.wlv-av img,.wlv-ia img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;border-radius:50%;background:#e0e7ff}
+.wlv-dot{z-index:1;position:absolute;right:-1px;bottom:-1px;width:12px;height:12px;border-radius:50%;border:2px solid #fff;background:#cbd5e1}
 .wlv-dot.on{background:var(--ok)}.wlv-dot.off{background:var(--off)}
 .wlv-cn{flex:1;min-width:0}
 .wlv-cn b{display:block;font-size:14px;font-weight:900;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -80,7 +99,7 @@ admin_topbar('Painel Ao Vivo', 'whatsapp_ao_vivo');
 .wlv-it{display:grid;grid-template-columns:32px minmax(0,1fr) auto;gap:8px;align-items:center;padding:8px;border-radius:10px;text-decoration:none;color:inherit;border:1px solid transparent}
 .wlv-it:hover{background:#f8fafc;border-color:var(--line)}.wlv-it:focus-visible{outline:2px solid #2454d6;outline-offset:1px}
 .wlv-it+.wlv-it{margin-top:2px}
-.wlv-ia{width:32px;height:32px;border-radius:50%;background:#dcfce7;color:#166534;font-weight:900;font-size:13px;display:flex;align-items:center;justify-content:center;text-transform:uppercase}
+.wlv-ia{position:relative;width:32px;height:32px;border-radius:50%;background:#dcfce7;color:#166534;font-weight:900;font-size:13px;display:flex;align-items:center;justify-content:center;text-transform:uppercase}
 .wlv-it.q .wlv-ia{background:#fee2e2;color:#991b1b}
 .wlv-im{min-width:0}
 .wlv-im b{display:block;font-size:13px;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -122,6 +141,26 @@ admin_topbar('Painel Ao Vivo', 'whatsapp_ao_vivo');
   const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const ini = (n) => { const p = String(n || '?').trim().split(/\s+/).filter(Boolean); return ((p[0] || '?')[0] + (p.length > 1 ? p[p.length - 1][0] : '')).toUpperCase(); };
   let data = null, mode = 'users', online = null, loading = false, again = false, timer = 0;
+  // Fotos: do atendente (cadastro do usuário) e do contato (WhatsApp, até 3 de cada vez, uma vez por conversa).
+  const uImg = (id) => id && data && data.photos && data.photos[id] ? '<img src="usuario_foto.php?id=' + Number(id) + '&v=' + Number(data.photos[id]) + '" alt="" loading="lazy" onerror="this.remove()">' : '';
+  const fotoP = new Map(), fotoFila = [], fotoV = new Date().toISOString().slice(0, 10);
+  let fotoAtivas = 0;
+  function fotoProx() {
+    while (fotoAtivas < 3 && fotoFila.length) {
+      const { id, res } = fotoFila.shift();
+      fotoAtivas++;
+      const src = 'whatsapp_ao_vivo.php?foto=' + id + '&v=' + fotoV, im = new Image();
+      const fim = (ok) => { fotoAtivas--; res(ok ? src : ''); fotoProx(); };
+      im.onload = () => fim(true); im.onerror = () => fim(false); im.src = src;
+    }
+  }
+  function fotos() {
+    document.querySelectorAll('.wlv-it[data-id] .wlv-ia').forEach((el) => {
+      const id = Number(el.parentNode.dataset.id) || 0; if (!id) return;
+      if (!fotoP.has(id)) fotoP.set(id, new Promise((res) => { fotoFila.push({ id, res }); fotoProx(); }));
+      fotoP.get(id).then((src) => { if (src && el.isConnected && !el.querySelector('img')) { const im = document.createElement('img'); im.alt = ''; im.src = src; el.appendChild(im); } });
+    });
+  }
   try { if (localStorage.getItem('nexa_wlv_mode') === 'deps') mode = 'deps'; } catch (_) {}
 
   // Diferença de relógio entre o servidor e o computador (o tempo de espera usa a hora do servidor).
@@ -143,7 +182,7 @@ admin_topbar('Painel Ao Vivo', 'whatsapp_ao_vivo');
     if (opts.showUser && !queue) tags.push('<span class="tag">' + esc(c.user || 'Pelo celular') + '</span>');
     if (opts.showDep && c.department) tags.push('<span class="tag">' + esc(c.department) + '</span>');
     const sub = tags.join('') + esc(c.preview || c.phone || '');
-    return '<a class="wlv-it' + (queue ? ' q' : '') + '" href="whatsapp_atendimento.php?id=' + c.id + '" target="_blank" rel="noopener" title="' + esc(c.name + (c.phone ? ' · ' + c.phone : '') + (queue ? ' · na fila' : ' · em atendimento')) + '">'
+    return '<a class="wlv-it' + (queue ? ' q' : '') + '" data-id="' + Number(c.id) + '" href="whatsapp_atendimento.php?id=' + c.id + '" target="_blank" rel="noopener" title="' + esc(c.name + (c.phone ? ' · ' + c.phone : '') + (queue ? ' · na fila' : ' · em atendimento')) + '">'
       + '<span class="wlv-ia">' + esc(ini(c.name)) + '</span>'
       + '<span class="wlv-im"><b>' + esc(c.name) + '</b><span>' + sub + '</span></span>'
       + '<span class="wlv-ir"><span class="wlv-t ' + a.cls + '" data-since="' + esc(since || '') + '" title="' + (queue ? 'Esperando na fila há' : 'Em atendimento há') + '">' + esc(a.txt) + '</span>'
@@ -153,7 +192,7 @@ admin_topbar('Painel Ao Vivo', 'whatsapp_ao_vivo');
   function col(opts) {
     const dot = opts.userId ? '<span class="wlv-dot ' + (online === null ? '' : (online.has(opts.userId) ? 'on' : 'off')) + '" data-user="' + opts.userId + '" title="' + (online === null ? 'Situação on-line indisponível' : (online.has(opts.userId) ? 'On-line (com o Nexa aberto)' : 'Off-line')) + '"></span>' : '';
     return '<section class="wlv-col' + (opts.pend ? ' pend' : '') + '">'
-      + '<div class="wlv-ch"><span class="wlv-av">' + (opts.icon || esc(ini(opts.title))) + dot + '</span>'
+      + '<div class="wlv-ch"><span class="wlv-av">' + (opts.icon || esc(ini(opts.title)) + uImg(opts.userId)) + dot + '</span>'
       + '<span class="wlv-cn"><b>' + esc(opts.title) + '</b>' + (opts.sub ? '<small>' + esc(opts.sub) + '</small>' : '') + '</span>'
       + '<span class="wlv-n">' + opts.items.length + '</span></div>'
       + '<div class="wlv-list">' + (opts.items.length ? opts.items.map((c) => item(c, opts)).join('') : '<div class="wlv-empty">' + esc(opts.empty || 'Nenhuma conversa.') + '</div>') + '</div></section>';
@@ -186,6 +225,7 @@ admin_topbar('Painel Ao Vivo', 'whatsapp_ao_vivo');
       if (!cols.length) cols.push('<div class="wlv-empty">Nenhum setor cadastrado no chatbot.</div>');
     }
     $('wlvBoard').innerHTML = cols.join('');
+    fotos();
   }
 
   function paintDots() {

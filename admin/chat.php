@@ -7,6 +7,7 @@ declare(strict_types=1);
 // nexa-realtime (evento chat.message), sem consultas periódicas.
 require __DIR__ . '/_bootstrap.php';
 require_once __DIR__ . '/../config/chat_interno.php';
+require_once __DIR__ . '/../config/user_photo.php';
 if (is_file(__DIR__ . '/../config/brain_realtime.php')) require_once __DIR__ . '/../config/brain_realtime.php';
 
 $cid = (int)COMPANY_ID;
@@ -18,6 +19,9 @@ if (!chat_user_allowed($pdo, $cid)) {
 }
 if (session_status() === PHP_SESSION_ACTIVE && empty($_SESSION['nexa_chat_csrf'])) $_SESSION['nexa_chat_csrf'] = bin2hex(random_bytes(20));
 $csrf = (string)($_SESSION['nexa_chat_csrf'] ?? '');
+$photoCsrf = user_photo_csrf();
+$myName = '';
+try { $st = $pdo->prepare('SELECT name FROM users WHERE id = ? LIMIT 1'); $st->execute([$uid]); $myName = (string)($st->fetchColumn() ?: ''); } catch (Throwable $e) {}
 $ready = chat_ready($pdo);
 $rt = ['enabled' => false];
 if (function_exists('nexa_realtime_browser_config')) { try { $rt = nexa_realtime_browser_config($cid, $uid); } catch (Throwable $e) {} }
@@ -42,7 +46,9 @@ if ($embed) {
 .ci-btn.g{background:var(--g);border-color:var(--g);color:#fff}.ci-btn.r{color:#b91c1c}
 .ci-list{flex:1;overflow-y:auto;min-height:0}
 .ci-item{display:flex;gap:10px;padding:10px 12px;border-bottom:1px solid var(--line);cursor:pointer;align-items:center}.ci-item:hover{background:#f5f6f6}.ci-item.on{background:#eef2ff}
-.ci-av{width:40px;height:40px;border-radius:50%;background:#dbe4ff;color:#2454d6;display:flex;align-items:center;justify-content:center;font-weight:800;flex:0 0 40px}
+.ci-av{width:40px;height:40px;border-radius:50%;background:#dbe4ff;color:#2454d6;display:flex;align-items:center;justify-content:center;font-weight:800;flex:0 0 40px;position:relative;overflow:hidden}
+.ci-av img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:#dbe4ff}
+.ci-me{border:0;padding:0;background:none;cursor:pointer;border-radius:50%;flex:0 0 auto}.ci-me .ci-av{width:34px;height:34px;flex-basis:34px;font-size:13px}.ci-me:hover .ci-av{box-shadow:0 0 0 2px #2454d6}
 .ci-meta{flex:1;min-width:0}.ci-row{display:flex;justify-content:space-between;gap:6px;align-items:baseline}
 .ci-name{font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.ci-time{font-size:11px;color:var(--mut);white-space:nowrap}
 .ci-prev{font-size:13px;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -84,7 +90,7 @@ if ($embed) {
 <?php else: ?>
 <div class="ci<?= $embed ? ' embed' : '' ?>" id="ci">
   <aside class="ci-side">
-    <div class="ci-head"><input id="ciSearch" placeholder="Pesquisar conversa" autocomplete="off"><button class="ci-btn g" type="button" id="ciNew">+ Nova</button><?php if ($embed): ?><a class="ci-btn" href="chat.php" target="_top" title="Abrir em tela cheia">⤢</a><?php endif; ?></div>
+    <div class="ci-head"><button class="ci-me" type="button" id="ciMe" title="Minha foto (clique para trocar)"><span class="ci-av" id="ciMeAv"></span></button><input type="file" id="ciMeFile" accept="image/jpeg,image/png,image/webp,image/gif" hidden><input id="ciSearch" placeholder="Pesquisar conversa" autocomplete="off"><button class="ci-btn g" type="button" id="ciNew">+ Nova</button><?php if ($embed): ?><a class="ci-btn" href="chat.php" target="_top" title="Abrir em tela cheia">⤢</a><?php endif; ?></div>
     <div class="ci-list" id="ciList"><div class="ci-empty">Carregando…</div></div>
   </aside>
   <section class="ci-main">
@@ -115,11 +121,16 @@ if ($embed) {
 <script>
 (() => {
   const API = 'chat_api.php', CSRF = <?= json_encode($csrf) ?>, ME = <?= (int)$uid ?>, EMBED = <?= $embed ? 'true' : 'false' ?>;
+  const PHOTO_CSRF = <?= json_encode($photoCsrf) ?>, MY_NAME = <?= json_encode($myName, JSON_UNESCAPED_UNICODE) ?>;
+  let PH = <?= json_encode((object)user_photo_versions($cid)) ?>;   // usuário => versão da foto (só quem tem foto)
   const RT = <?= json_encode(['enabled' => !empty($rt['enabled']), 'url' => (string)($rt['url'] ?? ''), 'token' => (string)($rt['token'] ?? '')], JSON_UNESCAPED_SLASHES) ?>;
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const fmt = (s) => { const urls = []; const t = String(s ?? '').replace(/https?:\/\/[^\s<>"]+/g, (u) => { urls.push(u); return '\u0000' + (urls.length - 1) + '\u0000'; }); return esc(t).replace(/\*([^*\n]+)\*/g, '<b>$1</b>').replace(/\u0000(\d+)\u0000/g, (_, i) => { const u = esc(urls[+i]); return '<a href="' + u + '" target="_blank" rel="noopener">' + u + '</a>'; }); };
   const ini = (n) => String(n || '?').trim().split(/\s+/).slice(0, 2).map((p) => p[0] || '').join('').toUpperCase();
+  // Foto do usuário por cima das iniciais (sem foto = iniciais).
+  const uImg = (id) => id && PH[id] ? '<img src="usuario_foto.php?id=' + Number(id) + '&v=' + Number(PH[id]) + '" alt="" loading="lazy" onerror="this.remove()">' : '';
+  const paintMe = () => { $('ciMeAv').innerHTML = esc(ini(MY_NAME)) + uImg(ME); };
   const dt = (s) => new Date(String(s).replace(' ', 'T'));
   const tm = (s) => { if (!s) return ''; const d = dt(s), t = new Date(); return d.toDateString() === t.toDateString() ? d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' }); };
   const hm = (s) => dt(s).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
@@ -143,14 +154,14 @@ if ($embed) {
 
   async function loadList() {
     try {
-      const d = await api('list'); items = d.items || []; renderList(); tellParent(d.unread || 0);
+      const d = await api('list'); items = d.items || []; if (d.photos) { PH = d.photos; paintMe(); } renderList(); tellParent(d.unread || 0);
       if (!EMBED) document.title = (d.unread ? '(' + d.unread + ') ' : '') + 'Chat interno';
     } catch (e) { $('ciList').innerHTML = '<div class="ci-empty">' + esc(e.message) + '</div>'; }
   }
   function renderList() {
     const f = q.trim().toLowerCase();
     const list = items.filter((c) => !f || c.name.toLowerCase().includes(f));
-    $('ciList').innerHTML = list.map((c) => `<div class="ci-item${c.id === conv ? ' on' : ''}" data-id="${c.id}"><div class="ci-av">${c.kind === 'GRUPO' ? '👥' : esc(ini(c.name))}</div><div class="ci-meta"><div class="ci-row"><span class="ci-name">${esc(c.name)}</span><span class="ci-time">${esc(tm(c.last_at))}</span></div><div class="ci-row"><span class="ci-prev">${esc(c.preview || (c.kind === 'GRUPO' ? 'Grupo criado' : 'Nova conversa'))}</span>${c.unread ? '<span class="ci-unread">' + c.unread + '</span>' : ''}</div></div></div>`).join('')
+    $('ciList').innerHTML = list.map((c) => `<div class="ci-item${c.id === conv ? ' on' : ''}" data-id="${c.id}"><div class="ci-av">${c.kind === 'GRUPO' ? '👥' : esc(ini(c.name)) + uImg(c.other_id)}</div><div class="ci-meta"><div class="ci-row"><span class="ci-name">${esc(c.name)}</span><span class="ci-time">${esc(tm(c.last_at))}</span></div><div class="ci-row"><span class="ci-prev">${esc(c.preview || (c.kind === 'GRUPO' ? 'Grupo criado' : 'Nova conversa'))}</span>${c.unread ? '<span class="ci-unread">' + c.unread + '</span>' : ''}</div></div></div>`).join('')
       || '<div class="ci-empty">' + (f ? 'Nenhuma conversa encontrada.' : 'Nenhuma conversa ainda. Clique em <b>+ Nova</b>.') + '</div>';
   }
   let lt = 0; const scheduleList = () => { clearTimeout(lt); lt = setTimeout(loadList, 250); };
@@ -174,7 +185,7 @@ if ($embed) {
     return h + `<div class="ci-b${mine ? ' me' : ''}" data-mid="${m.id}"><button type="button" class="ci-mb" data-mid="${m.id}" aria-label="Opções">⌄</button>${who}${quote}${media}${m.body ? '<div>' + fmt(m.body) + '</div>' : ''}<small>${esc(hm(m.at))}${tick}</small></div>`;
   }
   function renderHead() {
-    $('ciAv').textContent = info.kind === 'GRUPO' ? '👥' : ini(info.name);
+    $('ciAv').innerHTML = info.kind === 'GRUPO' ? '👥' : esc(ini(info.name)) + uImg(info.other_id || 0);
     $('ciName').textContent = info.name;
     $('ciSub').textContent = info.kind === 'GRUPO' ? info.members.map((u) => u.id === ME ? 'Você' : u.name).join(', ') : 'Conversa direta';
     $('ciGroupEdit').style.display = info.kind === 'GRUPO' ? '' : 'none';
@@ -268,7 +279,38 @@ if ($embed) {
     menu.style.left = ((left - o.left) / sc) + 'px'; menu.style.top = ((top - o.top) / sc) + 'px';
   });
   document.addEventListener('mousedown', (e) => { if (menu.classList.contains('on') && !menu.contains(e.target) && !e.target.closest('.ci-mb')) closeMenu(); });
+  // Minha foto: escolher / remover (a foto aparece para todos no chat e no Painel Ao Vivo).
+  paintMe();
+  $('ciMe').addEventListener('click', (e) => {
+    e.stopPropagation(); target = null;
+    if (!PH[ME]) { $('ciMeFile').click(); return; }
+    menu.innerHTML = '<button type="button" data-a="photo">📷 Trocar minha foto</button><button type="button" class="r" data-a="photo_del">🗑️ Remover minha foto</button>';
+    menu.classList.add('on'); menu.style.left = '0px'; menu.style.top = '0px';
+    const o = menu.getBoundingClientRect(), sc = menu.offsetWidth > 0 ? o.width / menu.offsetWidth : 1, r = $('ciMe').getBoundingClientRect();
+    menu.style.left = ((Math.max(6, r.left) - o.left) / sc) + 'px'; menu.style.top = ((r.bottom + 4 - o.top) / sc) + 'px';
+  });
+  async function photoPost(fd) {
+    fd.append('csrf', PHOTO_CSRF);
+    const res = await fetch('usuario_foto.php', { method: 'POST', body: fd, headers: { 'X-CSRF-Token': PHOTO_CSRF }, credentials: 'same-origin' });
+    let d; try { d = await res.json(); } catch (_) { d = { ok: false, error: 'Resposta inválida do servidor (' + res.status + ').' }; }
+    if (!d.ok) throw new Error(d.error || 'Falha.');
+    return d;
+  }
+  $('ciMeFile').addEventListener('change', async () => {
+    const f = $('ciMeFile').files[0]; $('ciMeFile').value = ''; if (!f) return;
+    const fd = new FormData(); fd.append('action', 'save'); fd.append('foto', f);
+    try { const d = await photoPost(fd); PH[ME] = d.version; paintMe(); renderList(); } catch (err) { fail(err); }
+  });
   menu.addEventListener('click', async (e) => {
+    const pb = e.target.closest('[data-a^="photo"]');
+    if (pb) {
+      closeMenu();
+      if (pb.dataset.a === 'photo') { $('ciMeFile').click(); return; }
+      if (!confirm('Remover a sua foto?')) return;
+      const fd = new FormData(); fd.append('action', 'delete');
+      try { await photoPost(fd); delete PH[ME]; paintMe(); renderList(); } catch (err) { fail(err); }
+      return;
+    }
     const b = e.target.closest('[data-a]'); if (!b || !target) return; const m = target; closeMenu();
     if (b.dataset.a === 'reply') setReply(m);
     else if (confirm('Apagar esta mensagem para todos?')) { try { await api('delete', { id: conv, message_id: m.id }, true); openConv(conv); scheduleList(); } catch (err) { fail(err); } }
@@ -277,12 +319,12 @@ if ($embed) {
   // Nova conversa / grupo
   let users = null, mode = 'pessoa', editing = 0; const picked = new Set();
   const modal = $('ciNewModal');
-  async function loadUsers() { if (!users) users = (await api('users')).items || []; return users; }
+  async function loadUsers() { if (!users) { const d = await api('users'); users = d.items || []; if (d.photos) PH = d.photos; } return users; }
   function renderPeople() {
     const f = $('ciPSearch').value.trim().toLowerCase();
     const list = (users || []).filter((u) => !f || u.name.toLowerCase().includes(f));
     $('ciPeople').innerHTML = list.map((u) => mode === 'pessoa'
-      ? '<button type="button" data-u="' + u.id + '"><span class="ci-av" style="width:32px;height:32px;flex-basis:32px">' + esc(ini(u.name)) + '</span>' + esc(u.name) + '</button>'
+      ? '<button type="button" data-u="' + u.id + '"><span class="ci-av" style="width:32px;height:32px;flex-basis:32px">' + esc(ini(u.name)) + uImg(u.id) + '</span>' + esc(u.name) + '</button>'
       : '<label><input type="checkbox" value="' + u.id + '"' + (picked.has(u.id) ? ' checked' : '') + '> ' + esc(u.name) + '</label>').join('') || '<div class="ci-empty">Nenhuma pessoa encontrada.</div>';
   }
   function setMode(m) {

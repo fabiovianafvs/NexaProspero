@@ -4,6 +4,7 @@ declare(strict_types=1);
 // API JSON do Chat interno (sempre da empresa de login; só conversas de que o usuário participa).
 require __DIR__ . '/_bootstrap.php';
 require_once __DIR__ . '/../config/chat_interno.php';
+require_once __DIR__ . '/../config/user_photo.php';
 
 header('Content-Type: application/json; charset=UTF-8');
 header('Cache-Control: no-store');
@@ -36,13 +37,13 @@ $conv = (int)($_GET['id'] ?? $_POST['id'] ?? 0);
 try {
   switch ($action) {
     case 'list':
-      $out(['ok' => true, 'items' => chat_list($pdo, $cid, $uid), 'unread' => chat_unread_total($pdo, $cid, $uid), 'me' => $uid]);
+      $out(['ok' => true, 'items' => chat_list($pdo, $cid, $uid), 'unread' => chat_unread_total($pdo, $cid, $uid), 'me' => $uid, 'photos' => (object)user_photo_versions($cid)]);
     case 'unread':
       $out(['ok' => true, 'unread' => chat_unread_total($pdo, $cid, $uid)]);
     case 'users':
       $users = chat_users($pdo, $cid);
       unset($users[$uid]);
-      $out(['ok' => true, 'items' => array_map(static fn($id, $name) => ['id' => $id, 'name' => $name], array_keys($users), array_values($users))]);
+      $out(['ok' => true, 'items' => array_map(static fn($id, $name) => ['id' => $id, 'name' => $name], array_keys($users), array_values($users)), 'photos' => (object)user_photo_versions($cid)]);
     case 'messages':
       $after = max(0, (int)($_GET['after'] ?? 0));
       $out(['ok' => true, 'info' => chat_conversation_info($pdo, $cid, $uid, $conv), 'messages' => chat_messages($pdo, $cid, $uid, $conv, $after)]);

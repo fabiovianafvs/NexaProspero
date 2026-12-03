@@ -207,6 +207,47 @@ admin_topbar(($id > 0 ? 'Editar usuário' : 'Novo usuário'), 'usuarios');
   <div><h1><?= $id > 0 ? 'Editar usuário' : 'Cadastrar novo usuário' ?></h1><p class="acluf-muted" style="margin:5px 0 0">Defina acesso, caixa padrão e a série fiscal que este operador usará na emissão.</p></div>
   <a class="acluf-btn" href="usuarios.php">Voltar para lista</a>
 </div>
+<?php if ($id > 0 && is_file(__DIR__ . '/../config/user_photo.php')):
+  require_once __DIR__ . '/../config/user_photo.php';
+  $uphV = user_photo_versions($cid)[$id] ?? 0;
+  $uphIni = implode('', array_map(static fn($p) => mb_strtoupper(mb_substr($p, 0, 1)), array_slice(preg_split('/\s+/', trim((string)($form['name'] ?? '?'))) ?: ['?'], 0, 2)));
+?>
+<div class="acluf-card" id="uphCard">
+  <h2>Foto do usuário</h2>
+  <div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap">
+    <span id="uphAv" style="position:relative;width:72px;height:72px;border-radius:50%;background:#dbe4ff;color:#2454d6;display:flex;align-items:center;justify-content:center;font-weight:900;font-size:24px;overflow:hidden;flex:0 0 72px"><?= acluf_h($uphIni) ?><?php if ($uphV): ?><img src="usuario_foto.php?id=<?= $id ?>&v=<?= (int)$uphV ?>" alt="" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover"><?php endif; ?></span>
+    <div>
+      <div class="acluf-actions" style="justify-content:flex-start"><button type="button" class="acluf-btn" id="uphPick">📷 Escolher foto</button><button type="button" class="acluf-btn" id="uphDel" style="<?= $uphV ? '' : 'display:none' ?>">🗑️ Remover foto</button></div>
+      <div class="acluf-muted" style="margin-top:6px">Aparece no Chat interno e no Painel Ao Vivo do WhatsApp. JPG, PNG ou WEBP até 8 MB (fica quadrada). O próprio usuário também pode trocar no Chat interno.</div>
+    </div>
+    <input type="file" id="uphFile" accept="image/jpeg,image/png,image/webp,image/gif" hidden>
+  </div>
+</div>
+<script>
+(() => {
+  const ID = <?= (int)$id ?>, CSRF = <?= json_encode(user_photo_csrf()) ?>, av = document.getElementById('uphAv'), del = document.getElementById('uphDel');
+  async function post(fd) {
+    fd.append('csrf', CSRF); fd.append('user_id', ID);
+    const r = await fetch('usuario_foto.php', { method: 'POST', body: fd, headers: { 'X-CSRF-Token': CSRF }, credentials: 'same-origin' });
+    let d; try { d = await r.json(); } catch (_) { d = { ok: false, error: 'Resposta inválida do servidor (' + r.status + ').' }; }
+    if (!d.ok) throw new Error(d.error || 'Falha.');
+    return d;
+  }
+  const setImg = (url) => { const old = av.querySelector('img'); if (old) old.remove(); if (url) { const im = document.createElement('img'); im.src = url; im.alt = ''; im.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;object-fit:cover'; av.appendChild(im); } del.style.display = url ? '' : 'none'; };
+  document.getElementById('uphPick').addEventListener('click', () => document.getElementById('uphFile').click());
+  document.getElementById('uphFile').addEventListener('change', async (e) => {
+    const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+    const fd = new FormData(); fd.append('action', 'save'); fd.append('foto', f);
+    try { const d = await post(fd); setImg(d.url); } catch (err) { alert(err.message); }
+  });
+  del.addEventListener('click', async () => {
+    if (!confirm('Remover a foto deste usuário?')) return;
+    const fd = new FormData(); fd.append('action', 'delete');
+    try { await post(fd); setImg(''); } catch (err) { alert(err.message); }
+  });
+})();
+</script>
+<?php endif; ?>
 <form method="post" class="acluf-form">
   <input type="hidden" name="id" value="<?= (int)($form['id'] ?? $id) ?>">
   <div class="acluf-card">

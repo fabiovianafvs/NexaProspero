@@ -414,6 +414,7 @@ if (!function_exists('chat_conversation_info')) {
       'id' => $convId,
       'kind' => (string)$m['kind'],
       'name' => $item['name'] ?? (string)$m['name'],
+      'other_id' => (int)($item['other_id'] ?? 0),
       'admin' => (int)$m['created_by'] === $userId,
       'members' => array_map(static fn($u) => ['id' => $u, 'name' => $users[$u] ?? 'Usuário removido'], $members),
     ];
