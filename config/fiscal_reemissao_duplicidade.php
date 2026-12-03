@@ -10,7 +10,8 @@ declare(strict_types=1);
  *  1) consulta a SEFAZ pela chave deste documento;
  *     - autorizada  -> só recupera o protocolo (não renumera);
  *     - cancelada   -> para;
- *     - 217/656 (chave não existe na SEFAZ) -> pode renumerar;
+ *     - 217 (chave não existe na SEFAZ) ou 562 (a SEFAZ tem OUTRA chave com
+ *       esta série/número, de outro sistema) -> pode renumerar;
  *     - qualquer outro retorno -> para, sem mexer na numeração.
  *  2) se a chave que já usa o número (vem no texto da rejeição 539) aparecer no
  *     histórico deste mesmo documento, foi uma tentativa anterior do próprio Nexa:
@@ -81,6 +82,34 @@ if (!function_exists('fiscal_dup_conflict_keys')) {
       }
     }
     return array_keys($keys);
+  }
+}
+
+if (!function_exists('fiscal_dup_keys_in_text')) {
+  /** Chaves de 44 dígitos citadas num texto (menos a informada). */
+  function fiscal_dup_keys_in_text(string $text, string $except = ''): array {
+    $out = [];
+    if (preg_match_all('/(?<!\d)(\d{44})(?!\d)/', $text, $m)) {
+      foreach ($m[1] as $k) if ($k !== $except) $out[$k] = true;
+    }
+    return array_keys($out);
+  }
+}
+
+if (!function_exists('fiscal_dup_key_same_sale')) {
+  /** A chave é de outro documento do Nexa da MESMA venda/origem? */
+  function fiscal_dup_key_same_sale(PDO $pdo, int $companyId, array $doc, string $key): bool {
+    try {
+      $st = $pdo->prepare('SELECT source_type, source_id FROM fiscal_documents WHERE company_id=? AND access_key=? AND id<>? LIMIT 1');
+      $st->execute([$companyId, $key, (int)$doc['id']]);
+      $row = $st->fetch(PDO::FETCH_ASSOC);
+      if (!$row) return false;
+      return (string)($row['source_type'] ?? '') === (string)($doc['source_type'] ?? '')
+        && (int)($row['source_id'] ?? 0) === (int)($doc['source_id'] ?? 0)
+        && (int)($row['source_id'] ?? 0) > 0;
+    } catch (Throwable $e) {
+      return true; // na dúvida, não renumera
+    }
   }
 }
 
@@ -222,7 +251,21 @@ if (!function_exists('fiscal_dup_check_before_renumber')) {
     if ($status === 'CANCELADA') {
       throw new RuntimeException('A SEFAZ informa que esta ' . $label . ' está cancelada. Nada foi alterado.');
     }
-    if (!in_array($code, ['217','656'], true)) {
+    if ($code === '562') {
+      // 562 = "Código Numérico informado na Chave de Acesso difere do Código Numérico da NF-e [chNFe:...]":
+      // a SEFAZ tem OUTRA nota com esta série/número (a do sistema antigo) e a nossa chave não existe lá.
+      // Só aceita se a chave citada for de outra nota e não de uma tentativa do próprio Nexa para esta venda.
+      $own = preg_replace('/\D+/', '', (string)($doc['access_key'] ?? ''));
+      $other = fiscal_dup_keys_in_text((string)($consult['message'] ?? ''), $own);
+      if (!$other) {
+        throw new RuntimeException('A SEFAZ respondeu 562 sem informar a chave da outra nota. Nada foi alterado; confira a ' . $label . ' com o suporte.');
+      }
+      foreach ($other as $k) {
+        if (fiscal_dup_key_is_own_attempt($pdo, $companyId, $docId, $k) || fiscal_dup_key_same_sale($pdo, $companyId, $doc, $k)) {
+          throw new RuntimeException('A outra nota com este número (' . $k . ') foi gerada pelo próprio Nexa para esta venda. Não vamos renumerar para não gerar nota em dobro: fale com o suporte.');
+        }
+      }
+    } elseif ($code !== '217') {
       throw new RuntimeException('A SEFAZ não confirmou que a chave desta ' . $label . ' está livre (retorno ' . ($code !== '' ? $code : '-') . ' - ' . (string)($consult['message'] ?? '-') . '). Nada foi alterado; tente de novo mais tarde.');
     }
     return ['action'=>'renumber', 'cfg'=>$cfg, 'reason'=>'SEFAZ ' . $code . ': ' . (string)($consult['message'] ?? 'chave não encontrada')];
