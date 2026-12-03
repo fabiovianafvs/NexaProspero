@@ -151,7 +151,7 @@ if (!function_exists('access_permissions_catalog')) {
       'financeiro_despesas_fixas' => ['label' => 'Despesas fixas', 'group' => 'Financeiro', 'module' => 'financeiro', 'pages' => ['financeiro_despesas_fixas.php'], 'nav' => ['fin_fixas']],
       'financeiro_vales' => ['label' => 'Vales', 'group' => 'Financeiro', 'module' => 'financeiro', 'pages' => ['financeiro_vales.php','financeiro_vales_ajax.php'], 'nav' => ['fin_vales']],
       'financeiro_movimentos' => ['label' => 'Movimento financeiro', 'group' => 'Financeiro', 'module' => 'financeiro', 'pages' => ['financeiro_movimentos.php'], 'nav' => ['fin_mov']],
-      'financeiro_portal_parcelas' => ['label' => 'Link de consulta de parcelas (Pix)', 'group' => 'Financeiro', 'module' => 'financeiro', 'pages' => ['financeiro_portal_parcelas.php'], 'nav' => ['fin_portal']],
+      'financeiro_portal_parcelas' => ['label' => 'Consulta Parcelas (link com Pix)', 'group' => 'Configurações', 'module' => 'financeiro', 'pages' => ['financeiro_portal_parcelas.php'], 'nav' => ['fin_portal']],
       'financeiro_boletos' => ['label' => 'Cobranças/Boletos', 'group' => 'Financeiro', 'module' => 'financeiro', 'pages' => ['financeiro_boletos.php','financeiro_boleto_itau.php','financeiro_boleto_imprimir.php','financeiro_boleto_whatsapp.php'], 'nav' => ['fin_boletos']],
       'financeiro_conciliacao' => ['label' => 'Conciliação Bancária', 'group' => 'Financeiro', 'module' => 'financeiro', 'pages' => ['financeiro_conciliacao.php'], 'nav' => ['fin_conciliacao']],
       'financeiro_resultado' => ['label' => 'Resultado por plano', 'group' => 'Financeiro', 'module' => 'financeiro', 'pages' => ['financeiro_resultado.php'], 'nav' => ['fin_resultado']],

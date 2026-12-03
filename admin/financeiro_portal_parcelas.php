@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-// Financeiro > Link de parcelas (Pix): configuração do link público de consulta de parcelas (consulta.php) e a lista
+// Configurações > Consulta Parcelas: configuração do link público de consulta de parcelas (consulta.php) e a lista
 // dos Pix gerados por ele. Sempre a empresa de login (sem F11). Regras em config/portal_parcelas.php.
 require __DIR__ . '/_bootstrap.php';
 require __DIR__ . '/_chrome.php';
@@ -78,7 +78,7 @@ $statusInfo = [
 $moeda = static fn($v): string => 'R$ ' . number_format((float)$v, 2, ',', '.');
 $dt = static fn($v): string => $v ? date('d/m/Y H:i', strtotime((string)$v)) : '-';
 
-admin_topbar('Link de consulta de parcelas (Pix)', 'fin_portal');
+admin_topbar('Consulta Parcelas (link com Pix)', 'fin_portal');
 ?>
 <style>
 .ppa{max-width:1180px;margin:14px auto 0;display:grid;gap:14px;color:#0f172a}
