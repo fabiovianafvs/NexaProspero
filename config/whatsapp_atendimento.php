@@ -920,3 +920,74 @@ if (!function_exists('whatsapp_att_send_template')) {
   }
 }
 
+
+if (!function_exists('whatsapp_att_photo')) {
+  /**
+   * Foto de perfil do contato/grupo da conversa (rota GET /profile-picture do motor engine-1.13).
+   * Retorna [bytes, mime] ou null (sem foto, foto privada, API Oficial, motor antigo ou fora do ar).
+   * Guardada fora da pasta pública em <pasta dos arquivos do WhatsApp>/<empresa>/fotos por 3 dias;
+   * "sem foto" fica marcado por 1 dia e motor sem a rota (antigo ou o serviço com Chrome) por 1 hora,
+   * para não consultar o WhatsApp a cada abertura da lista.
+   */
+  function whatsapp_att_photo(PDO $pdo, int $companyId, array $chat): ?array {
+    $contact = trim((string)($chat['contact'] ?? ''));
+    $phone = preg_replace('/\D+/', '', (string)($chat['phone'] ?? '')) ?? '';
+    $isGroup = str_ends_with($contact, '@g.us');
+    if ($contact === '' && $phone === '') return null;
+    $dir = whatsapp_media_root() . '/' . $companyId . '/fotos';
+    if (!is_dir($dir) && !@mkdir($dir, 0700, true)) return null;
+    $base = $dir . '/' . sha1($isGroup ? $contact : ($phone !== '' ? $phone : $contact));
+    $now = time();
+    if (is_file($base . '.jpg') && filemtime($base . '.jpg') > $now - 3 * 86400) {
+      $b = (string)@file_get_contents($base . '.jpg');
+      $info = $b !== '' ? @getimagesizefromstring($b) : false;
+      if ($info !== false) return [$b, (string)($info['mime'] ?? 'image/jpeg')];
+    }
+    if (is_file($base . '.nao') && filemtime($base . '.nao') > $now - 86400) return null;
+    if (is_file($dir . '/_sem_rota') && filemtime($dir . '/_sem_rota') > $now - 3600) return null;
+
+    $wa = whatsapp_load_config($pdo, $companyId, false);
+    if (($wa['provider'] ?? '') === 'OFICIAL') return null;   // a API Oficial da Meta não entrega foto de perfil
+    $url = rtrim((string)($wa['service_url'] ?? ''), '/');
+    if ($url === '' || !function_exists('curl_init')) return null;
+    $q = ['company_id' => whatsapp_service_company_id($wa, $companyId)];
+    if ($isGroup) $q['jid'] = $contact;
+    else {
+      if ($phone !== '') $q['to'] = $phone;
+      if ($contact !== '') $q['jid'] = $contact;
+    }
+    if (isset($GLOBALS['NEXA_WA_PHOTO_FAKE']) && is_callable($GLOBALS['NEXA_WA_PHOTO_FAKE'])) {
+      [$code, $body] = ($GLOBALS['NEXA_WA_PHOTO_FAKE'])($q);   // testes: [código HTTP, corpo]
+    } else {
+      $ch = curl_init($url . '/profile-picture?' . http_build_query($q));
+      curl_setopt_array($ch, [
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_HTTPHEADER => ['X-API-Token: ' . trim((string)($wa['api_token'] ?? ''))],
+        CURLOPT_CONNECTTIMEOUT => 3,
+        CURLOPT_TIMEOUT => 25,
+        CURLOPT_NOPROGRESS => false,
+        CURLOPT_PROGRESSFUNCTION => static function ($c, $dlTotal, $dl) { return $dl > 3 * 1024 * 1024 ? 1 : 0; },
+      ]);
+      $body = curl_exec($ch);
+      $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+      curl_close($ch);
+    }
+    $body = is_string($body) ? $body : '';
+    if ($code === 200 && $body !== '') {
+      $info = @getimagesizefromstring($body);
+      if ($info !== false && in_array((string)($info['mime'] ?? ''), ['image/jpeg', 'image/png', 'image/webp'], true)) {
+        @file_put_contents($base . '.jpg', $body);
+        @unlink($base . '.nao');
+        return [$body, (string)$info['mime']];
+      }
+    }
+    if ($code === 404 && stripos($body, 'sem foto') !== false) {
+      @touch($base . '.nao');            // contato sem foto ou com foto privada: tenta de novo amanhã
+    } elseif ($code === 403 && $isGroup) {
+      @touch($base . '.nao');            // grupos desligados no motor
+    } elseif ($code === 404 && stripos($body, 'não disponível') === false && stripos($body, 'não dispon') === false) {
+      @touch($dir . '/_sem_rota');       // motor antigo (sem a rota): tenta de novo em 1 hora
+    }
+    return null;                         // fora do ar, desconectado ou endereço vencido: tenta na próxima
+  }
+}

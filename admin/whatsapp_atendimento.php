@@ -55,7 +55,8 @@ admin_topbar('Atendimento WhatsApp', 'whatsapp_atendimento');
 .waa-list{flex:1;min-height:0;overflow-y:auto}
 .waa-item{display:flex;gap:10px;padding:10px 12px;border-bottom:1px solid var(--line);cursor:pointer;align-items:center}
 .waa-item:hover{background:#f5f6f6}.waa-item.on{background:#f0f2f5}
-.waa-av{width:44px;height:44px;border-radius:50%;background:#dfe5e7;color:#54656f;display:flex;align-items:center;justify-content:center;font-weight:800;flex:0 0 44px}
+.waa-av{width:44px;height:44px;border-radius:50%;background:#dfe5e7;color:#54656f;display:flex;align-items:center;justify-content:center;font-weight:800;flex:0 0 44px;position:relative;overflow:hidden}
+.waa-av img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:#dfe5e7}
 .waa-meta{flex:1;min-width:0}.waa-row{display:flex;justify-content:space-between;gap:6px;align-items:baseline}
 .waa-name{font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.waa-time{font-size:11px;color:var(--mut);white-space:nowrap}
 .waa-prev{font-size:13px;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -367,6 +368,31 @@ admin_topbar('Atendimento WhatsApp', 'whatsapp_atendimento');
       .replace(/\u0000(\d+)\u0000/g, (_, i) => { const u = esc(urls[+i]); return '<a href="' + u + '" target="_blank" rel="noopener">' + u + '</a>'; });
   };
   const ini = (n) => String(n || '?').trim().split(/\s+/).slice(0, 2).map((p) => p[0] || '').join('').toUpperCase();
+  // Foto de perfil do contato/grupo (motor engine-1.13): até 3 de cada vez, cada conversa uma vez por página.
+  // Sem foto, foto privada, API Oficial ou motor antigo = continuam as iniciais.
+  const fotoP = new Map(), fotoFila = [], fotoV = new Date().toISOString().slice(0, 10);
+  let fotoAtivas = 0;
+  function fotoProx() {
+    while (fotoAtivas < 3 && fotoFila.length) {
+      const { id, res } = fotoFila.shift();
+      fotoAtivas++;
+      const src = API + '?action=photo&id=' + id + '&v=' + fotoV, im = new Image();
+      const fim = (ok) => { fotoAtivas--; res(ok ? src : ''); fotoProx(); };
+      im.onload = () => fim(true); im.onerror = () => fim(false); im.src = src;
+    }
+  }
+  function fotoEm(el, id) {
+    id = Number(id) || 0;
+    if (!el || !id) return;
+    el.dataset.fid = String(id);
+    if (!fotoP.has(id)) fotoP.set(id, new Promise((res) => { fotoFila.push({ id, res }); fotoProx(); }));
+    fotoP.get(id).then((src) => {
+      if (!src || !el.isConnected || el.dataset.fid !== String(id)) return;
+      let im = el.querySelector('img');
+      if (!im) { im = document.createElement('img'); im.alt = ''; el.appendChild(im); }
+      im.src = src;
+    });
+  }
   const tm = (s) => { if (!s) return ''; const d = new Date(String(s).replace(' ', 'T')); const t = new Date(); return d.toDateString() === t.toDateString() ? d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' }); };
   const hm = (s) => new Date(String(s).replace(' ', 'T')).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
   const day = (s) => new Date(String(s).replace(' ', 'T')).toLocaleDateString('pt-BR');
@@ -420,6 +446,7 @@ admin_topbar('Atendimento WhatsApp', 'whatsapp_atendimento');
             <div class="waa-tags">${(c.tags || []).length && window.NexaTags ? NexaTags.html(c.tags.join(',')) : ''}${c.department ? '<span class="waa-tag">' + esc(c.department) + '</span>' : ''}${c.user ? '<span class="waa-tag u">' + esc(c.user) + '</span>' : (c.status === 'ATENDIMENTO' ? '<span class="waa-tag u">Celular</span>' : '')}</div>
           </div>
         </div>`).join('');
+      list.querySelectorAll('.waa-item').forEach((it) => fotoEm(it.querySelector('.waa-av'), it.dataset.id));
     } catch (e) { $('waaList').innerHTML = '<div class="waa-empty">' + esc(e.message) + '</div>'; }
   }
   const scheduleList = () => { clearTimeout(listTimer); listTimer = setTimeout(loadList, 300); };
@@ -497,6 +524,7 @@ admin_topbar('Atendimento WhatsApp', 'whatsapp_atendimento');
     const c = chat;
     const grp = c.status === 'GRUPO';
     $('waaAv').textContent = grp ? '👥' : ini(c.name);
+    fotoEm($('waaAv'), chatId);
     $('waaName').textContent = c.name;
     const parts = [c.contact_role, c.company_label, c.phone, STATUS[c.status] || c.status];
     if (c.department) parts.push(c.department);
@@ -884,6 +912,7 @@ admin_topbar('Atendimento WhatsApp', 'whatsapp_atendimento');
   function renderProfile() {
     const p = profile, c = p.contact, pe = p.person;
     $('pfAv').textContent = ini(chat ? chat.name : '');
+    fotoEm($('pfAv'), chatId);
     $('pfName').textContent = c ? c.name : (pe ? pe.name : (p.push_name || p.phone || 'Contato'));
     $('pfSub').textContent = [c && c.role, p.phone, p.push_name && (c || pe) ? 'no WhatsApp: ' + p.push_name : ''].filter(Boolean).join(' · ');
     let h = '';
@@ -908,7 +937,7 @@ admin_topbar('Atendimento WhatsApp', 'whatsapp_atendimento');
   async function openProfile() {
     if (!chatId || (chat && chat.status === 'GRUPO')) return;
     $('pfBody').innerHTML = '<div class="waa-sub">Carregando…</div>'; $('pfForm').style.display = 'none';
-    $('pfAv').textContent = ini(chat ? chat.name : ''); $('pfName').textContent = chat ? chat.name : ''; $('pfSub').textContent = '';
+    $('pfAv').textContent = ini(chat ? chat.name : ''); fotoEm($('pfAv'), chatId); $('pfName').textContent = chat ? chat.name : ''; $('pfSub').textContent = '';
     open('mProfile');
     try { const d = await api('profile', { id: chatId }); profile = d.profile; renderProfile(); }
     catch (e) { $('pfBody').innerHTML = '<div class="waa-sub">' + esc(e.message) + '</div>'; }

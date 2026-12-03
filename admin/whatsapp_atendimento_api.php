@@ -44,7 +44,7 @@ $loadChat = static function () use ($pdo, $cid, $uid, $supervisor, $chatId, $out
 };
 
 // Ações que gravam só por POST (com o token CSRF conferido acima).
-if (!$isPost && !in_array($action, ['list', 'targets', 'chat', 'options', 'profile', 'people', 'quick', 'contacts', 'sched'], true)) {
+if (!$isPost && !in_array($action, ['list', 'targets', 'chat', 'photo', 'options', 'profile', 'people', 'quick', 'contacts', 'sched'], true)) {
   $out(['ok' => false, 'error' => 'Use POST para esta ação.'], 405);
 }
 
@@ -53,6 +53,22 @@ try {
     case 'list':
       $out(['ok' => true, 'v3' => whatsapp_chat_has_v3($pdo), 'groups' => !empty(whatsapp_bot_config($pdo, $cid)['groups_enabled'])] + whatsapp_att_list($pdo, $cid, $uid, $supervisor, (string)($_GET['tab'] ?? 'fila'), (string)($_GET['q'] ?? '')));
 
+    case 'photo':
+      // Foto de perfil do contato/grupo (lista, topo da conversa e dados do contato). 404 = a tela mostra as iniciais.
+      $photo = null;
+      try { $photo = whatsapp_att_photo($pdo, $cid, $loadChat()); } catch (Throwable $e) { $photo = null; }
+      header_remove('Content-Type');
+      if (!$photo) {
+        header('Cache-Control: private, max-age=600');
+        http_response_code(404);
+        exit;
+      }
+      header('Content-Type: ' . $photo[1]);
+      header('Cache-Control: private, max-age=86400');
+      header('X-Content-Type-Options: nosniff');
+      header('Content-Length: ' . strlen($photo[0]));
+      echo $photo[0];
+      exit;
     case 'targets':
       // Encaminhar: conversas recentes (qualquer situação) que o usuário pode ver.
       [$scope, $scopeParams] = whatsapp_att_scope($pdo, $cid, $uid, $supervisor);
