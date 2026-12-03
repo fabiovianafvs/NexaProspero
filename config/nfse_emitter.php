@@ -325,10 +325,17 @@ if (!function_exists('nfse_emitter_order_context')) {
       }
     } catch (Throwable $e) {}
 
+    // NFS-e Nacional: alíquotas do mês lidas direto da Tributação (config/nfse_aliquotas.php).
+    // O Pronim continua com as alíquotas do cadastro do serviço.
+    if (!function_exists('nfse_rates_ready') && is_file(__DIR__ . '/nfse_aliquotas.php')) require_once __DIR__ . '/nfse_aliquotas.php';
+    $ratesProviderRaw = strtoupper(trim((string)(fiscal_company_config($pdo, $companyId)['nfse_provider'] ?? '')));
+    $ratesIsPronim = $ratesProviderRaw !== '' && (str_contains($ratesProviderRaw, 'PRONIM') || str_contains($ratesProviderRaw, 'GOVBR') || str_contains($ratesProviderRaw, 'ISS'));
+    $liveRates = !$ratesIsPronim && function_exists('nfse_rates_ready') && nfse_rates_ready($pdo);
+    $liveRatesCols = $liveRates ? ', tp.iss_rate AS tp_iss_rate, tp.iss_rate_withheld AS tp_iss_rate_withheld, tp.sn_total_tax_rate AS tp_sn_total_tax_rate, tp.nfse_rates_live AS tp_nfse_rates_live' : '';
     $sql = "SELECT pi.*, p.nome AS product_name, p.descricao AS product_description,
                    COALESCE(p.is_service,0) AS is_service,
                    fpt.*, tp.name AS tax_profile_name, tp.profile_type AS tax_profile_type,
-                   tp.is_active AS tax_profile_active
+                   tp.is_active AS tax_profile_active{$liveRatesCols}
               FROM pedido_itens pi
          LEFT JOIN produtos p ON p.company_id=pi.company_id AND p.id=pi.produto_id
          LEFT JOIN fiscal_product_tax fpt ON fpt.company_id=pi.company_id AND fpt.product_id=pi.produto_id
@@ -362,6 +369,11 @@ if (!function_exists('nfse_emitter_order_context')) {
       // A regra do cliente vale para todos os serviços da nota e prevalece sobre a tributação do produto.
       foreach ($serviceItems as &$serviceItemIss) $serviceItemIss['iss_withheld'] = $customerIssWithheld === 'RETER' ? 1 : 0;
       unset($serviceItemIss);
+    }
+    if ($liveRates) {
+      // Tributação com "Usar na NFS-e Nacional": alíquota sem/com retenção conforme o ISS retido.
+      foreach ($serviceItems as &$serviceItemRate) $serviceItemRate = nfse_rates_apply_item($serviceItemRate);
+      unset($serviceItemRate);
     }
 
     foreach ($serviceItems as $index => $item) {
@@ -426,6 +438,11 @@ if (!function_exists('nfse_emitter_order_context')) {
     }
     $cfg = fiscal_company_config($pdo, $companyId);
     $cfg['nfse_sn_total_tax_rate'] = nfse_emitter_sn_total_tax_rate($pdo, $companyId);
+    // Alíquota do Simples Nacional do mês na Tributação (vazia = a de Configurações fiscais).
+    if ($liveRates && $serviceItems && ($snFromProfile = nfse_rates_sn_total($serviceItems[0])) !== null) {
+      $cfg['nfse_sn_total_tax_rate'] = $snFromProfile;
+      $cfg['nfse_sn_total_tax_rate_source'] = 'TRIBUTACAO';
+    }
     try {
       require_once __DIR__ . '/config_store.php';
       $cfg['nfse_send_iss_rate_outside_sn'] = !empty((config_store_get($pdo, $companyId, 'nfse_nacional') ?: [])['send_iss_rate_outside_sn']);

@@ -1000,6 +1000,16 @@ if (!function_exists('nexa_schema_updater_registry')) {
         'sha256' => 'aad251d52a0f6e2116c7e6af32d5830c545cff798b67a9420b476fd37f449639',
         'order' => 202612020500,
       ],
+      [
+        'id' => '20261203_nfse_aliquotas_tributacao_v1',
+        'module' => 'nfse_aliquotas_tributacao',
+        'version' => 202612030100,
+        'label' => 'NFS-e - Alíquotas do mês na Tributação v1',
+        'description' => 'Na Tributação de serviço: alíquota com retenção, alíquota do Simples Nacional e a opção de a NFS-e Nacional usar as alíquotas da tributação direto (sem atualizar os serviços pelo Utilitários). Sem ela nada muda.',
+        'file' => __DIR__ . '/../db/20261203_nfse_aliquotas_tributacao_v1.sql',
+        'sha256' => '13723adb390620358eb963e34d296118bf0bf18054359027aefaaab495ece9a9',
+        'order' => 202612030100,
+      ],
     ];
   }
 }

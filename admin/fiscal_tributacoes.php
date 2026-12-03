@@ -99,8 +99,21 @@ $blank = [
   'seletivo_rate' => '0',
   'seletivo_rate_specific' => '0',
   'seletivo_unit' => '',
+  'iss_rate_withheld' => '',
+  'sn_total_tax_rate' => '',
+  'nfse_rates_live' => 0,
+  'nfse_rates_updated_at' => '',
 ];
 $current = $blank;
+require_once __DIR__ . '/../config/nfse_aliquotas.php';
+$nfseRatesReady = nfse_rates_ready($pdo);
+// Alíquota para mostrar: 4,9000 → "4,90"; 4,8250 → "4,825"; vazio → "".
+$fmtRate = static function ($v): string {
+  if ($v === null || $v === '') return '';
+  $t = rtrim(number_format((float)$v, 4, ',', ''), '0');
+  $dec = strlen(substr($t, strpos($t, ',') + 1));
+  return $dec < 2 ? number_format((float)$v, 2, ',', '') : $t;
+};
 require_once __DIR__ . '/../config/fiscal_tax_transfer.php';
 if (session_status() !== PHP_SESSION_ACTIVE) session_start();
 if (empty($_SESSION['nexa_tax_transfer_csrf'])) $_SESSION['nexa_tax_transfer_csrf'] = bin2hex(random_bytes(24));
@@ -120,14 +133,26 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'impor
 }
 
 
+// Alíquotas da NFS-e do mês (quadro acima da lista): grava só as tributações de serviço da empresa.
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'nfse_rates') {
+  try {
+    $token = (string)($_POST['transfer_csrf'] ?? '');
+    if ($token === '' || !hash_equals((string)$_SESSION['nexa_tax_transfer_csrf'], $token)) throw new RuntimeException('Sessão expirada. Atualize a página e tente novamente.');
+    $changed = nfse_rates_save($pdo, $taxCompanyId, (array)($_POST['nfse_rates'] ?? []));
+    $message = $changed > 0 ? 'Alíquotas da NFS-e salvas em ' . $changed . ' tributação(ões). As próximas NFS-e Nacional já saem com elas.' : 'Nenhuma alíquota mudou.';
+    header('Location: ' . (function_exists('multi_company_context_url') ? multi_company_context_url('fiscal_tributacoes.php?ok=' . rawurlencode($message)) : 'fiscal_tributacoes.php?ok=' . rawurlencode($message)));
+    exit;
+  } catch (Throwable $e) { $err = 'Falha ao salvar as alíquotas: ' . $e->getMessage(); }
+}
+
 if (!function_exists('fiscal_tributacoes_values_equal')) {
   function fiscal_tributacoes_values_equal(string $field, $expected, $actual): bool {
     $decimalFields = [
       'iss_rate','irrf_rate','csll_rate','inss_rate','municipal_differentiated_rate','municipal_reduction_base_percent',
       'icms_rate','icms_reduction_rate','icms_st_rate','ipi_rate','pis_in_rate','cofins_in_rate','pis_out_rate','cofins_out_rate',
-      'cbs_rate','ibs_uf_rate','ibs_mun_rate','seletivo_rate','seletivo_rate_specific'
+      'cbs_rate','ibs_uf_rate','ibs_mun_rate','seletivo_rate','seletivo_rate_specific','iss_rate_withheld','sn_total_tax_rate'
     ];
-    $integerFields = ['is_active','iss_withheld','fiscal_incentive'];
+    $integerFields = ['is_active','iss_withheld','fiscal_incentive','nfse_rates_live'];
     if (in_array($field, $decimalFields, true)) return abs((float)$expected - (float)$actual) < 0.00005;
     if (in_array($field, $integerFields, true)) return (int)$expected === (int)$actual;
     return trim((string)$expected) === trim((string)$actual);
@@ -139,7 +164,7 @@ if ($id > 0) {
   if ($profile) $current = array_merge($current, $profile);
 }
 
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && (string)($_POST['action'] ?? 'save') !== 'import_tributacoes') {
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && !in_array((string)($_POST['action'] ?? 'save'), ['import_tributacoes', 'nfse_rates'], true)) {
   $showModal = true;
   $id = (int)($_POST['id'] ?? 0);
   $data = [
@@ -216,6 +241,31 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && (string)($_POST['action'] ?? 'save'
     $data += fiscal_is_fields_from_post($_POST, '');
   }
 
+  // NFS-e Nacional: alíquota com retenção, do Simples Nacional e "usar direto na NFS-e" (só com a migração).
+  if ($nfseRatesReady && fiscal_normalize_item_type($data['profile_type']) === 'SERVICE') {
+    try {
+      $data['iss_rate_withheld'] = nfse_rates_decimal($_POST['iss_rate_withheld'] ?? '');
+      $data['sn_total_tax_rate'] = nfse_rates_decimal($_POST['sn_total_tax_rate'] ?? '');
+      if ($data['sn_total_tax_rate'] !== null) $data['sn_total_tax_rate'] = round($data['sn_total_tax_rate'], 2);
+    } catch (InvalidArgumentException $e) {
+      $err = $e->getMessage();
+      $data['iss_rate_withheld'] = null;
+      $data['sn_total_tax_rate'] = null;
+    }
+    $data['nfse_rates_live'] = isset($_POST['nfse_rates_live']) ? 1 : 0;
+    $old = $id > 0 ? fiscal_tax_profile($pdo, $taxCompanyId, $id) : null;
+    $sameRate = static function ($a, $b, float $eps): bool {
+      $aEmpty = $a === null || (string)$a === '';
+      $bEmpty = $b === null || (string)$b === '';
+      if ($aEmpty || $bEmpty) return $aEmpty && $bEmpty;
+      return abs((float)$a - (float)$b) < $eps;
+    };
+    $ratesChanged = !$old || !$sameRate($old['iss_rate'] ?? 0, $data['iss_rate'], 0.00005)
+      || !$sameRate($old['iss_rate_withheld'] ?? null, $data['iss_rate_withheld'], 0.00005)
+      || !$sameRate($old['sn_total_tax_rate'] ?? null, $data['sn_total_tax_rate'], 0.005);
+    $data['nfse_rates_updated_at'] = $ratesChanged ? date('Y-m-d H:i:s') : (($old['nfse_rates_updated_at'] ?? null) ?: null);
+  }
+
   if (!in_array($data['ibs_cbs_rate_mode'], ['AUTO','MANUAL'], true)) {
     $data['ibs_cbs_rate_mode'] = (($data['cbs_rate'] > 0) || ($data['ibs_uf_rate'] > 0) || ($data['ibs_mun_rate'] > 0)) ? 'MANUAL' : 'AUTO';
   }
@@ -230,7 +280,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && (string)($_POST['action'] ?? 'save'
   }
 
   $current = array_merge($blank, $data, ['id'=>$id]);
-  if ($data['name'] === '') {
+  if ($err !== '') {
+    // Alíquota da NFS-e inválida: mostra o erro sem gravar.
+  } elseif ($data['name'] === '') {
     $err = 'Informe o nome da tributação.';
   } else {
     try {
@@ -370,6 +422,31 @@ if ($err) echo '<div class="msg err">' . fiscal_h($err) . '</div>';
     <div class="row fiscal-filter-actions"><button class="btn btn-primary" type="submit">Filtrar</button><a class="btn" href="fiscal_tributacoes.php">Limpar</a></div>
   </form>
 </div>
+<?php
+$nfseRateProfiles = $nfseRatesReady ? array_values(array_filter(nfse_rates_service_profiles($pdo, $taxCompanyId), static fn($r) => (int)$r['is_active'] === 1)) : [];
+if ($nfseRateProfiles): ?>
+<div class="fiscal-card" id="nfseRates">
+  <div class="fiscal-list-head"><h2>Alíquotas da NFS-e do mês</h2><span class="fiscal-list-count">Atualize aqui as alíquotas que a contabilidade envia todo mês</span></div>
+  <p class="fiscal-muted" style="margin:-4px 0 10px">Com "Usar direto na NFS-e" marcado, a NFS-e Nacional usa estas alíquotas na hora da emissão (sem precisar rodar a atualização de tributação no Utilitários): <b>sem retenção</b> quando o ISS não é retido, <b>com retenção</b> quando é retido (em branco = a mesma sem retenção) e a <b>do Simples Nacional</b> no "% aproximado de tributos" (em branco = a de Configurações fiscais). ME/EPP sem retenção não informa a alíquota do ISS na nota (regra do Portal Nacional).</p>
+  <form method="post" class="fiscal-form">
+    <input type="hidden" name="action" value="nfse_rates">
+    <input type="hidden" name="transfer_csrf" value="<?= fiscal_h($_SESSION['nexa_tax_transfer_csrf']) ?>">
+    <div class="table-wrap"><table class="fiscal-table" style="min-width:0"><thead><tr><th>Tributação de serviço</th><th>Sem retenção %</th><th>Com retenção %</th><th>Simples Nacional %</th><th>Usar direto na NFS-e</th><th>Atualizadas em</th></tr></thead><tbody>
+    <?php foreach ($nfseRateProfiles as $r): $rid = (int)$r['id']; $upd = (string)($r['nfse_rates_updated_at'] ?? ''); $stale = $upd === '' || substr($upd, 0, 7) !== date('Y-m'); ?>
+      <tr>
+        <td data-label="Tributação"><strong><?= fiscal_h(trim(($r['code'] !== '' ? $r['code'] . ' - ' : '') . $r['name'])) ?></strong><div class="fiscal-muted"><?= (int)$r['servicos'] ?> serviço(s)</div></td>
+        <td data-label="Sem retenção %"><input class="field" style="max-width:110px" name="nfse_rates[<?= $rid ?>][sem]" value="<?= fiscal_h($fmtRate($r['iss_rate'])) ?>" inputmode="decimal" placeholder="Ex.: 4,82"></td>
+        <td data-label="Com retenção %"><input class="field" style="max-width:110px" name="nfse_rates[<?= $rid ?>][com]" value="<?= fiscal_h($fmtRate($r['iss_rate_withheld'])) ?>" inputmode="decimal" placeholder="Ex.: 4,90"></td>
+        <td data-label="Simples Nacional %"><input class="field" style="max-width:110px" name="nfse_rates[<?= $rid ?>][simples]" value="<?= fiscal_h($fmtRate($r['sn_total_tax_rate'])) ?>" inputmode="decimal" placeholder="Ex.: 9,40"></td>
+        <td data-label="Usar direto"><label class="fiscal-checkline"><input type="checkbox" name="nfse_rates[<?= $rid ?>][live]" value="1" <?= (int)$r['nfse_rates_live'] === 1 ? 'checked' : '' ?>> Sim</label></td>
+        <td data-label="Atualizadas em"><?= $upd !== '' ? '<span' . ($stale ? ' style="color:#b45309;font-weight:700" title="Não foram atualizadas neste mês"' : '') . '>' . fiscal_h(date('d/m/Y', strtotime($upd))) . ($stale ? ' ⚠' : '') . '</span>' : '<span class="fiscal-muted">—</span>' ?></td>
+      </tr>
+    <?php endforeach; ?>
+    </tbody></table></div>
+    <div class="fiscal-form-actions"><button class="btn btn-primary" type="submit">Salvar alíquotas</button></div>
+  </form>
+</div>
+<?php endif; ?>
 <div class="fiscal-card">
   <div class="fiscal-list-head"><h2>Tributações cadastradas</h2><span class="fiscal-list-count"><?= count($all) ?> registro(s)</span></div>
   <div class="table-wrap"><table class="fiscal-table"><thead><tr><th>Código</th><th>Nome</th><th>ICMS/CSOSN</th><th>ISS/NFS-e</th><th>IBS/CBS</th><th>Status</th><th>Ações</th></tr></thead><tbody>
@@ -379,7 +456,7 @@ if ($err) echo '<div class="msg err">' . fiscal_h($err) . '</div>';
         <td data-label="Código"><?= fiscal_h($p['code'] ?? '') ?></td>
         <td data-label="Nome" class="primary"><strong><?= fiscal_h($p['name'] ?? '') ?></strong><div class="fiscal-muted"><?= fiscal_h(fiscal_normalize_item_type($p['profile_type'] ?? 'PRODUCT') === 'SERVICE' ? 'SERVIÇO · ' . ($p['tax_mode'] ?? '') : 'PRODUTO · ' . ($p['tax_mode'] ?? '')) ?></div></td>
         <td data-label="ICMS/CSOSN">CST <?= fiscal_h($p['icms_cst'] ?? '') ?> · CSOSN <?= fiscal_h($p['icms_csosn'] ?? '') ?> · <?= fiscal_h($p['icms_rate'] ?? '0') ?>%</td>
-        <td data-label="ISS/NFS-e"><?= (($p['tax_mode'] ?? '') === 'ISS') ? ('LC ' . fiscal_h($p['lc116_service_code'] ?? '') . ' · ISS ' . fiscal_h($p['iss_rate'] ?? '0') . '%') : ('PIS ' . fiscal_h($p['pis_out_cst'] ?? '') . ' · COFINS ' . fiscal_h($p['cofins_out_cst'] ?? '')) ?></td>
+        <td data-label="ISS/NFS-e"><?= (($p['tax_mode'] ?? '') === 'ISS') ? ('LC ' . fiscal_h($p['lc116_service_code'] ?? '') . ' · ISS ' . fiscal_h($p['iss_rate'] ?? '0') . '%' . (!empty($p['nfse_rates_live']) ? ' · com ret. ' . fiscal_h($fmtRate(($p['iss_rate_withheld'] ?? null) !== null && $p['iss_rate_withheld'] !== '' ? $p['iss_rate_withheld'] : ($p['iss_rate'] ?? 0))) . '%' . (($p['sn_total_tax_rate'] ?? null) !== null ? ' · SN ' . fiscal_h($fmtRate($p['sn_total_tax_rate'])) . '%' : '') . ' <span class="fiscal-badge">direto na NFS-e</span>' : '')) : ('PIS ' . fiscal_h($p['pis_out_cst'] ?? '') . ' · COFINS ' . fiscal_h($p['cofins_out_cst'] ?? '')) ?></td>
         <td data-label="IBS/CBS"><?= fiscal_h($p['ibs_cbs_classification_code'] ?? '') ?> · CBS <?= fiscal_h($p['cbs_rate'] ?? '0') ?>%</td>
         <td data-label="Status"><span class="fiscal-badge <?= !empty($p['is_active']) ? '' : 'off' ?>"><?= !empty($p['is_active']) ? 'Ativa' : 'Inativa' ?></span></td>
         <td data-label="Ações"><a class="btn btn-sm" href="fiscal_tributacoes.php?id=<?= (int)$p['id'] ?>">Editar</a></td>
@@ -427,7 +504,13 @@ if ($err) echo '<div class="msg err">' . fiscal_h($err) . '</div>';
         <div class="row span-2"><label>Descrição NBS</label><input class="field" name="nbs_description" value="<?= fiscal_h($current['nbs_description']) ?>" placeholder="Descrição da NBS"></div>
         <div class="row"><label>Código LC 116/03</label><input class="field" name="lc116_service_code" list="fiscalServiceCodeList" value="<?= fiscal_h($current['lc116_service_code']) ?>" placeholder="Ex: 0107"></div>
         <div class="row span-2"><label>Descrição do serviço</label><input class="field" name="lc116_service_description" value="<?= fiscal_h($current['lc116_service_description']) ?>" placeholder="Descrição da lista de serviços"></div>
-        <div class="row"><label>Alíquota ISS %</label><input class="field" name="iss_rate" value="<?= fiscal_h($current['iss_rate']) ?>" inputmode="decimal"></div>
+        <div class="row"><label><?= $nfseRatesReady ? 'Alíquota ISS sem retenção %' : 'Alíquota ISS %' ?></label><input class="field" name="iss_rate" value="<?= fiscal_h($current['iss_rate']) ?>" inputmode="decimal"></div>
+        <?php if ($nfseRatesReady): ?>
+        <div class="row"><label>Alíquota ISS com retenção %</label><input class="field" name="iss_rate_withheld" value="<?= fiscal_h($fmtRate($current['iss_rate_withheld'])) ?>" inputmode="decimal" placeholder="Em branco = a sem retenção"></div>
+        <div class="row"><label>Alíquota do Simples Nacional %</label><input class="field" name="sn_total_tax_rate" value="<?= fiscal_h($fmtRate($current['sn_total_tax_rate'])) ?>" inputmode="decimal" placeholder="Em branco = a de Configurações fiscais"><small class="fiscal-muted">% aproximado de tributos do Simples (pTotTribSN).</small></div>
+        <label class="fiscal-checkline span-3"><input type="checkbox" name="nfse_rates_live" value="1" <?= !empty($current['nfse_rates_live']) ? 'checked' : '' ?>> Usar estas alíquotas direto na NFS-e Nacional (sem precisar atualizar os serviços pelo Utilitários): sem retenção, com retenção conforme o ISS retido, e a do Simples Nacional.</label>
+        <?php if (!empty($current['nfse_rates_updated_at'])): ?><div class="fiscal-muted span-3" style="margin-top:-6px">Alíquotas atualizadas em <?= fiscal_h(date('d/m/Y H:i', strtotime((string)$current['nfse_rates_updated_at']))) ?>.</div><?php endif; ?>
+        <?php endif; ?>
         <label class="fiscal-checkline"><input type="checkbox" name="iss_withheld" <?= !empty($current['iss_withheld']) ? 'checked' : '' ?>> ISS retido pelo tomador</label>
         <div class="row span-2"><label>Retenção PIS/COFINS/CSLL</label><select class="field" name="pis_cofins_retention_type"><option value="" <?= trim((string)$current['pis_cofins_retention_type'])===''?'selected':'' ?>>Não informar</option><?php foreach (['0'=>'PIS/COFINS/CSLL não retidos','1'=>'PIS/COFINS retidos','2'=>'PIS/COFINS não retidos','3'=>'PIS/COFINS/CSLL retidos','4'=>'PIS/COFINS retidos, CSLL não retida','5'=>'PIS retido, COFINS/CSLL não retidos','6'=>'COFINS retido, PIS/CSLL não retidos','7'=>'PIS não retido, COFINS/CSLL retidos','8'=>'PIS/COFINS não retidos, CSLL retida','9'=>'COFINS não retida, PIS/CSLL retidos'] as $retCode=>$retLabel): ?><option value="<?= $retCode ?>" <?= (string)$current['pis_cofins_retention_type']===(string)$retCode?'selected':'' ?>><?= fiscal_h($retCode . ' - ' . $retLabel) ?></option><?php endforeach; ?></select></div>
         <div class="row"><label>Alíquota IRRF %</label><input class="field" name="irrf_rate" value="<?= fiscal_h($current['irrf_rate']) ?>" inputmode="decimal"></div>
