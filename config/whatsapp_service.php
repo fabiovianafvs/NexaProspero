@@ -1009,6 +1009,7 @@ function whatsapp_optional_line(string $label, string $value): string {
 
 function whatsapp_status_label(string $status): string {
   return match ($status) {
+    'incompleto' => 'Incompleto',
     'aberto' => 'Aberto',
     'confirmado' => 'Confirmado',
     'em_producao' => 'Em produção',

@@ -109,7 +109,7 @@ if (!function_exists('brain_snapshot')) {
 
     $salesYesterday = brain_scalar($pdo, "SELECT COALESCE(SUM(total),0) FROM pedidos WHERE company_id=? AND " . brain_sales_filter('pedidos') . " AND recognized_at>=? AND recognized_at<?", [$companyId, $yesterdayStart, $todayStart], 0.0, $errors);
     $salesMonth = brain_scalar($pdo, "SELECT COALESCE(SUM(total),0) FROM pedidos WHERE company_id=? AND " . brain_sales_filter('pedidos') . " AND recognized_at>=? AND recognized_at<?", [$companyId, $monthStart, $tomorrowStart], 0.0, $errors);
-    $openOrders = brain_scalar($pdo, "SELECT COUNT(*) FROM pedidos WHERE company_id=? AND status IN ('aberto','confirmado','em_producao','saiu_entrega')", [$companyId], 0.0, $errors);
+    $openOrders = brain_scalar($pdo, "SELECT COUNT(*) FROM pedidos WHERE company_id=? AND status IN ('incompleto','aberto','confirmado','em_producao','saiu_entrega')", [$companyId], 0.0, $errors);
     $lowStock = brain_scalar($pdo, "SELECT COUNT(*) FROM produtos WHERE company_id=? AND ativo=1 AND estoque_minimo>0 AND (estoque_atual-estoque_reservado)<=estoque_minimo", [$companyId], 0.0, $errors);
     $overdueReceivables = brain_scalar($pdo, "SELECT COALESCE(SUM(open_amount),0) FROM finance_receivables WHERE company_id=? AND due_date<CURDATE() AND open_amount>0 AND UPPER(status) NOT IN ('PAGO','QUITADO','CANCELADO')", [$companyId], 0.0, $errors);
     $duePayables7 = brain_scalar($pdo, "SELECT COALESCE(SUM(open_amount),0) FROM finance_payables WHERE company_id=? AND due_date>=CURDATE() AND due_date<CURDATE()+INTERVAL 8 DAY AND open_amount>0 AND UPPER(status) NOT IN ('PAGO','QUITADO','CANCELADO')", [$companyId], 0.0, $errors);

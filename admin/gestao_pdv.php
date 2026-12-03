@@ -12,6 +12,7 @@ require_once __DIR__ . '/../config/product_composition.php';
 require_once __DIR__ . '/../config/product_half_pizza.php';
 require_once __DIR__ . '/../config/orcamento_pedido_bridge.php';
 require_once __DIR__ . '/../config/pix_sales_flow.php';
+require_once __DIR__ . '/../config/pedido_status_inicial.php';
 
 $pdvMobileMode = !empty($_GET['mobile']) || basename((string)($_SERVER['SCRIPT_NAME'] ?? '')) === 'gestao_pdv_mobile.php';
 $pdvScope = $pdvMobileMode ? 'sales_pdv_mobile' : 'sales_pdv_order';
@@ -519,6 +520,9 @@ foreach ($pdvOrderTypeLabels as $key => $label) {
 if (!$pdvOrderTypes) {
   $pdvOrderTypes = ['balcao' => 'Balcão'];
 }
+// Status do pedido de Retirada/Entrega (campo Status; padrão em Configurações gerais).
+$pdvStatusOptions = pedido_status_inicial_opcoes($pdo);
+$pdvStatusDefault = pedido_status_inicial_padrao($pdo, (array)$biz);
 
 $products = [];
 $categories = pdv_product_category_list($pdo, $companyId);
@@ -786,7 +790,15 @@ gestao_flash();
                 <?php endforeach; ?>
               </select>
             </label>
-            <label>Vendedor
+            <label class="pdv-status-field" id="orderStatusField">Status
+              <input type="hidden" name="order_status_form" value="1">
+              <select name="order_status" id="orderStatus">
+                <?php foreach ($pdvStatusOptions as $stKey => $stLabel): ?>
+                  <option value="<?= gestao_h($stKey) ?>" <?= $pdvStatusDefault === $stKey ? 'selected' : '' ?>><?= gestao_h($stLabel) ?></option>
+                <?php endforeach; ?>
+              </select>
+            </label>
+            <label class="pdv-seller-label">Vendedor
               <?php if (!$allowSellerChange): ?><input type="hidden" name="seller_id" value="<?= (int)$defaultSellerId ?>"><?php endif; ?>
               <select name="seller_id" <?= !$allowSellerChange ? 'disabled' : '' ?>>
                 <?php gestao_select_options($sellers, $defaultSellerId ?: null, 'Sem vendedor', false); ?>
@@ -1244,7 +1256,7 @@ gestao_flash();
 
   .pdv-mobile-mode .pdv-mobile-order-fields{display:grid!important;grid-template-columns:1fr!important;gap:12px!important;margin-top:8px!important}
   .pdv-mobile-mode .pdv-mobile-order-fields>label{color:#6b2be9!important;font-size:12px!important;font-weight:950!important;text-transform:uppercase;letter-spacing:.02em}
-  .pdv-mobile-mode .pdv-mobile-order-fields>label:nth-child(2){color:#f07a16!important}
+  .pdv-mobile-mode .pdv-mobile-order-fields>label.pdv-seller-label{color:#f07a16!important}
   .pdv-mobile-mode .pdv-mobile-order-fields select,.pdv-mobile-mode .pdv-mobile-order-fields input{width:100%!important;min-height:52px!important;margin-top:6px!important;padding:0 14px!important;border:1.5px solid #8798b4!important;border-radius:17px!important;background:#fff!important;color:#18243c!important;font-size:15px!important;font-weight:700!important;box-shadow:0 5px 14px rgba(23,46,82,.05)!important}
 
   .pdv-mobile-mode .pdv-address-grid input,.pdv-mobile-mode .pdv-address-grid select,.pdv-mobile-mode .mg-form-grid input,.pdv-mobile-mode .mg-form-grid select,.pdv-mobile-mode .mg-form-grid textarea,.pdv-mobile-mode .pdv-payment-line select,.pdv-mobile-mode .pdv-payment-line input,.pdv-mobile-mode .pdv-item-note{border-color:#93a3ba!important}
@@ -2523,6 +2535,22 @@ gestao_flash();
   ['discountAmount','additionAmount'].forEach(id=>document.getElementById(id).addEventListener('input', updateTotals));
   document.getElementById('deliveryFee').addEventListener('input', e => { e.target.dataset.manual='1'; updateTotals(); });
   document.getElementById('orderType').addEventListener('change', () => syncAddressHidden(true));
+  // Campo Status: só para Retirada/Entrega (Balcão é gravado como Finalizado).
+  (function(){
+    const typeEl = document.getElementById('orderType');
+    const field = document.getElementById('orderStatusField');
+    if (!typeEl || !field) return;
+    let last = null;
+    const sync = () => {
+      const show = ['retirada', 'entrega'].includes(typeEl.value);
+      if (show === last) return;
+      last = show;
+      field.style.display = show ? '' : 'none';
+    };
+    typeEl.addEventListener('change', sync);
+    setInterval(sync, 700); // o tipo também é trocado por scripts (ex.: ler orçamento)
+    sync();
+  })();
   ['deliveryZip','deliveryDistrict','deliveryAddress','deliveryNumber','deliveryComplement','deliveryReference'].forEach(id=>{ const el=document.getElementById(id); if(el) { el.addEventListener('input', () => syncAddressHidden(true)); el.addEventListener('change', () => syncAddressHidden(true)); } });
   document.getElementById('deliveryZip').addEventListener('blur', () => fillCep('delivery'));
   document.getElementById('customerSearchBtn').addEventListener('click', doCustomerSearch);

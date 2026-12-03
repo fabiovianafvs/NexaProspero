@@ -9,6 +9,7 @@ require_once __DIR__ . '/../config/company_identity.php';
 require_once __DIR__ . '/../config/firebird_runner.php';
 require_once __DIR__ . '/../config/comanda_module.php';
 require_once __DIR__ . '/../config/balanca_module.php';
+require_once __DIR__ . '/../config/pedido_status_inicial.php';
 
 $msg = '';
 $erro = '';
@@ -365,6 +366,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
       'balcao' => $orderTypesPdv['balcao'],
     ];
 
+    // Status inicial dos pedidos de Retirada/Entrega do Pedido PDV (padrão "aberto").
+    $pdvOrderStatusDefault = strtolower(trim((string)($_POST['pdv_order_status_default'] ?? ($biz['pdv_order_status']['default'] ?? 'aberto'))));
+    if (!array_key_exists($pdvOrderStatusDefault, pedido_status_inicial_opcoes($pdo))) $pdvOrderStatusDefault = 'aberto';
+
     $deliveryDefault = params_money_in($_POST['delivery_default'] ?? ($biz['delivery_fees']['default'] ?? 0));
     $checkoutCustomerNameLabel = params_limit_text((string)($_POST['checkout_customer_name_label'] ?? ($biz['checkout']['customer_name_label'] ?? 'Nome/Razão social')), 80);
     if ($checkoutCustomerNameLabel === '') $checkoutCustomerNameLabel = 'Nome/Razão social';
@@ -478,6 +483,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
       ],
       'scale' => $scaleCfgPost,
       'order_types' => $orderTypes,
+      'pdv_order_status' => [
+        'default' => $pdvOrderStatusDefault,
+      ],
       'order_reports' => [
         'enabled' => post_bool('order_reports_enabled'),
       ],
@@ -1508,6 +1516,16 @@ admin_topbar('Central - Configurações','params');
             </div>
             <div class="hint" style="margin-top:8px;">Permite, por exemplo, aceitar entrega no PDV e esconder entrega no checkout.</div>
           </div>
+        </div>
+        <?php $pdvStatusOpts = pedido_status_inicial_opcoes($pdo); $pdvStatusCur = pedido_status_inicial_padrao($pdo, $biz); ?>
+        <div style="margin-top:14px;max-width:420px;">
+          <label for="pdv_order_status_default">Status inicial do pedido (Pedido PDV — Retirada/Entrega)</label>
+          <select class="field" id="pdv_order_status_default" name="pdv_order_status_default">
+            <?php foreach ($pdvStatusOpts as $stKey => $stLabel): ?>
+              <option value="<?= e($stKey) ?>" <?= $pdvStatusCur === $stKey ? 'selected' : '' ?>><?= e($stLabel) ?></option>
+            <?php endforeach; ?>
+          </select>
+          <div class="hint" style="margin-top:6px;">Vem marcado no campo Status do Pedido PDV quando o tipo é Retirada ou Entrega (pode ser trocado na hora). Balcão continua sendo gravado como Finalizado. Os pedidos <b>Incompletos</b> aparecem no botão <b>Pedidos em andamento</b> da Consulta de Pedidos.<?= isset($pdvStatusOpts['incompleto']) ? '' : ' Para usar o status Incompleto, aplique a atualização "Pedido - status Incompleto v1" no Atualizador do Banco.' ?></div>
         </div>
       </div>
     </div>

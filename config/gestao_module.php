@@ -1764,7 +1764,13 @@ Ref.: " . $addressReference);
       $tipoEntrega = $allowedOrderTypes[0];
     }
     $tipoEntregaStatusKey = strtolower($tipoEntrega);
-    $orderStatus = in_array($tipoEntregaStatusKey, ['retirada', 'entrega'], true) ? 'aberto' : 'finalizado';
+    $orderStatus = 'finalizado';
+    if (in_array($tipoEntregaStatusKey, ['retirada', 'entrega'], true)) {
+      // Pedido PDV com Retirada/Entrega: status escolhido na tela (campo Status) ou o
+      // "Status inicial" de Configurações gerais; os outros caminhos seguem "aberto".
+      require_once __DIR__ . '/pedido_status_inicial.php';
+      $orderStatus = pedido_status_inicial_resolver($pdo, (array)$bizPdv, $post);
+    }
     $paymentLabel = implode(' + ', array_map(static fn($l) => (string)$l['payment']['name'], $payments));
     $paymentLabelDb = gestao_payment_label_for_pedidos($pdo, $payments, $paymentLabel);
     $firstPayment = $payments[0]['payment'];

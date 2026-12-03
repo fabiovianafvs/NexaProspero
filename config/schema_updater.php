@@ -1030,6 +1030,16 @@ if (!function_exists('nexa_schema_updater_registry')) {
         'sha256' => '7e591c18af1789863dcbfcb95a88b4e58e95c5abd76473066a8cb10a68df67c4',
         'order' => 202612030300,
       ],
+      [
+        'id' => '20261203_pedido_status_incompleto_v1',
+        'module' => 'pedido_status_incompleto',
+        'version' => 202612030400,
+        'label' => 'Pedido - status Incompleto v1',
+        'description' => 'Pedidos: permite o status "Incompleto" (pedido em andamento do Pedido PDV com Retirada/Entrega). Em bases antigas troca a coluna de status de lista fixa (ENUM) por texto, sem mudar os pedidos existentes.',
+        'file' => __DIR__ . '/../db/20261203_pedido_status_incompleto_v1.sql',
+        'sha256' => '18b42ea2d16c1f245992b27bfc0a08ae0f432e5d3308bea5d58decd4b72a2217',
+        'order' => 202612030400,
+      ],
     ];
   }
 }

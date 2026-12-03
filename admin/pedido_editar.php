@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require __DIR__ . '/_bootstrap.php';
+require_once __DIR__ . '/../config/pedido_status_inicial.php';
 require __DIR__ . '/_chrome.php';
 require_once __DIR__ . '/../config/product_options.php';
 require_once __DIR__ . '/../config/company_sequences.php';
@@ -226,15 +227,22 @@ if ($id <= 0) { header('Location: pedidos.php'); exit; }
 // Aberto pelo botão Editar do Kanban Delivery: o "Voltar" leva de volta ao Kanban. Fica lembrado na
 // sessão (2 h) para continuar valendo depois de salvar, imprimir e outras ações da própria tela.
 $kanbanBackPages = ['pedidos.php', 'gestao_pdv_resumido.php'];
-if ((string)($_GET['from'] ?? '') === 'kanban') {
+// Aberto pelos "Pedidos em andamento" (from=andamento): volta para pedidos.php?andamento=1.
+if (in_array((string)($_GET['from'] ?? ''), ['kanban', 'andamento'], true)) {
   $kanbanFrom = (string)($_GET['back'] ?? 'pedidos.php');
   if (!in_array($kanbanFrom, $kanbanBackPages, true)) $kanbanFrom = 'pedidos.php';
-  $_SESSION['nexa_pedido_kanban_back'][$id] = ['page' => $kanbanFrom, 'at' => time()];
+  $_SESSION['nexa_pedido_kanban_back'][$id] = ['page' => $kanbanFrom, 'at' => time(), 'mode' => (string)$_GET['from']];
 }
 $kanbanBackUrl = '';
+$kanbanBackLabel = '← Voltar ao Kanban';
 $kanbanBackInfo = $_SESSION['nexa_pedido_kanban_back'][$id] ?? null;
 if (is_array($kanbanBackInfo) && time() - (int)($kanbanBackInfo['at'] ?? 0) < 7200 && in_array((string)($kanbanBackInfo['page'] ?? ''), $kanbanBackPages, true)) {
-  $kanbanBackUrl = (string)$kanbanBackInfo['page'] . '?kanban=1';
+  if (($kanbanBackInfo['mode'] ?? '') === 'andamento') {
+    $kanbanBackUrl = 'pedidos.php?andamento=1';
+    $kanbanBackLabel = '← Voltar aos Pedidos em andamento';
+  } else {
+    $kanbanBackUrl = (string)$kanbanBackInfo['page'] . '?kanban=1';
+  }
 }
 
 $obsCol = admin_edit_column_name($pdo, 'pedidos', ['observacoes','observacao','obs']) ?: 'observacoes';
@@ -386,7 +394,7 @@ try {
       $taxaEntrega = (float)str_replace(',', '.', (string)($_POST['taxa_entrega'] ?? '0'));
       $taxaEntrega = max(0, $taxaEntrega);
       if ($nome === '') throw new RuntimeException('Informe o nome do cliente.');
-      if (!in_array($status, ['aberto','confirmado','em_producao','saiu_entrega','finalizado','cancelado'], true)) $status = 'aberto';
+      if (!in_array($status, pedido_status_all($pdo), true)) $status = 'aberto';
       if ($oldStatus === 'cancelado' && $status !== 'cancelado') {
         throw new RuntimeException('Pedido cancelado não pode voltar para outra situação: o estoque e o financeiro já foram estornados. Lance um novo pedido.');
       }
@@ -692,7 +700,7 @@ admin_topbar('Editar pedido #' . $pedidoNumero, 'pedidos');
 ?>
 <div class="edit-order-shell">
   <div class="actions right edit-order-actions">
-    <?php if ($kanbanBackUrl !== ''): ?><a class="btn btn-primary" href="<?= htmlspecialchars($kanbanBackUrl, ENT_QUOTES, 'UTF-8') ?>">← Voltar ao Kanban</a><?php endif; ?>
+    <?php if ($kanbanBackUrl !== ''): ?><a class="btn btn-primary" href="<?= htmlspecialchars($kanbanBackUrl, ENT_QUOTES, 'UTF-8') ?>"><?= htmlspecialchars($kanbanBackLabel, ENT_QUOTES, 'UTF-8') ?></a><?php endif; ?>
     <a class="btn" href="pedidos.php">Lista de pedidos</a>
     <?php if ($pedidoFinalizadoReadOnly): ?><a class="btn" href="pedido_regularizacao.php?id=<?= (int)$id ?>">Verificar correção / situação fiscal</a><?php endif; ?>
     <a class="btn" href="pedido_print.php?id=<?= (int)$id ?>&amp;return_to=<?= rawurlencode('pedido_editar.php?id=' . (int)$id) ?>">🖨️ Imprimir</a>
@@ -892,7 +900,7 @@ admin_topbar('Editar pedido #' . $pedidoNumero, 'pedidos');
       <label>Forma pagamento<input name="forma_pagamento" value="<?= h((string)($pedido['forma_pagamento'] ?? '')) ?>"></label>
       <label>Status
         <select name="status">
-          <?php foreach (['aberto','confirmado','em_producao','saiu_entrega','finalizado','cancelado'] as $s): ?>
+          <?php foreach (pedido_status_all($pdo) as $s): ?>
             <option value="<?= h($s) ?>" <?= ((string)($pedido['status'] ?? '') === $s) ? 'selected' : '' ?>><?= h(fmt_status($s)) ?></option>
           <?php endforeach; ?>
         </select>

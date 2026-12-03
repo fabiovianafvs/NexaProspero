@@ -320,7 +320,8 @@ if (ofn_table_exists($pdo, 'finance_people') && ofn_column_exists($pdo, 'finance
   elseif ($hasCustCol) $ordersFantasyPersonCol = 'customer_id';
 }
 
-$allowedStatus = ['aberto','confirmado','em_producao','saiu_entrega','finalizado','cancelado'];
+require_once __DIR__ . '/../config/pedido_status_inicial.php';
+$allowedStatus = pedido_status_all($pdo);
 if ($fStatus !== '' && !in_array($fStatus, $allowedStatus, true)) $fStatus = '';
 
 $where = ['company_id = ?'];
@@ -583,7 +584,7 @@ if ($ordersMobile):
   $pmU = static function (string $url) use ($ordersCrossContext): string {
     return $ordersCrossContext && function_exists('multi_company_context_url') ? multi_company_context_url($url) : $url;
   };
-  $pmStatusColors = ['aberto' => '#2563eb', 'confirmado' => '#4f46e5', 'em_producao' => '#d97706', 'saiu_entrega' => '#0891b2', 'finalizado' => '#16a34a', 'cancelado' => '#dc2626'];
+  $pmStatusColors = ['incompleto' => '#a16207', 'aberto' => '#2563eb', 'confirmado' => '#4f46e5', 'em_producao' => '#d97706', 'saiu_entrega' => '#0891b2', 'finalizado' => '#16a34a', 'cancelado' => '#dc2626'];
   $pmFiscalTag = static function (?array $doc, string $label, bool $nfse = false): ?array {
     if (!$doc) return null;
     $st = strtoupper(trim((string)($nfse ? ($doc['nfse_status'] ?? $doc['status'] ?? '') : ($doc['status'] ?? ''))));
@@ -997,9 +998,11 @@ setTimeout(function(){ if(!document.documentElement.classList.contains('orders-g
       <a class="btn" href="<?= pedidos_h($reportsUrl) ?>">Relatórios</a>
     <?php endif; ?>
     <?php if (!$ordersCrossContext): ?><button type="button" class="btn btn-primary" id="kbOpen" title="Pedidos do Catálogo de Pedidos (Delivery) em colunas por status">🗂️ Kanban Delivery</button><?php endif; ?>
+    <?php if (!$ordersCrossContext && pedido_status_incompleto_ready($pdo)): ?><button type="button" class="btn btn-primary" id="paOpen" title="Pedidos com status Incompleto (Pedido PDV de Retirada/Entrega)">📝 Pedidos em andamento</button><?php endif; ?>
   </div>
 </div>
 <?php if (!$ordersCrossContext) require __DIR__ . '/_pedidos_kanban.php'; ?>
+<?php if (!$ordersCrossContext && pedido_status_incompleto_ready($pdo)) require __DIR__ . '/_pedidos_andamento.php'; ?>
 
 <?php if ($ordersCrossContext): ?>
   <div class="pedidos-alert pedidos-alert-success"><strong>V11.46 · Vendas Multiempresa.</strong> Esta tela está consultando <strong><?= pedidos_h($ordersCompanyName !== '' ? $ordersCompanyName : ('Empresa #' . $ordersCompanyId)) ?></strong>. NFC-e/NF-e em HOMOLOGAÇÃO podem ser emitidas pelos fluxos protegidos. Edição, alteração de status, WhatsApp/E-mail, lotes e demais operações não homologadas continuam bloqueadas pelo F11; as impressões operacionais já homologadas permanecem disponíveis.</div>

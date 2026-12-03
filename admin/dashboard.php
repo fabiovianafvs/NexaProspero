@@ -88,6 +88,7 @@ function dash_delta(float $current, float $previous, bool $money = false): array
 
 function dash_status_label(string $status): string {
   $labels = [
+    'incompleto' => 'Incompleto',
     'aberto' => 'Aberto',
     'confirmado' => 'Confirmado',
     'em_producao' => 'Em produção',
@@ -135,7 +136,7 @@ $st = $pdo->prepare("
   SELECT COUNT(*)
   FROM pedidos
   WHERE company_id = ?
-    AND status IN ('aberto','confirmado','em_producao','saiu_entrega')
+    AND status IN ('incompleto','aberto','confirmado','em_producao','saiu_entrega')
 ");
 $st->execute([$dashCompanyId]);
 $abertos = (int)$st->fetchColumn();
@@ -1007,6 +1008,7 @@ if ($dashChargeNotice) {
     background:#94a3b8;
     box-shadow:0 0 0 5px rgba(148,163,184,.12);
   }
+  .status-dot.status-incompleto{background:#ca8a04;box-shadow:0 0 0 5px rgba(202,138,4,.12)}
   .status-dot.status-confirmado{background:#3b82f6;box-shadow:0 0 0 5px rgba(59,130,246,.12)}
   .status-dot.status-em_producao{background:#f59e0b;box-shadow:0 0 0 5px rgba(245,158,11,.14)}
   .status-dot.status-saiu_entrega{background:#0ea5e9;box-shadow:0 0 0 5px rgba(14,165,233,.12)}

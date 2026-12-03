@@ -225,6 +225,7 @@ function upload_url(string $filename, array $app): string {
 
 function fmt_status(string $status): string {
   $map = [
+    'incompleto' => 'Incompleto',
     'aberto' => 'Aberto',
     'confirmado' => 'Confirmado',
     'em_producao' => 'Em produção',

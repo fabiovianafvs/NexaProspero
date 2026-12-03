@@ -112,6 +112,6 @@ if (!function_exists('stock_unit_clean')) {
 
 if (!function_exists('stock_open_order_statuses')) {
   function stock_open_order_statuses(): array {
-    return ['aberto', 'confirmado', 'em_producao', 'saiu_entrega'];
+    return ['incompleto', 'aberto', 'confirmado', 'em_producao', 'saiu_entrega'];
   }
 }

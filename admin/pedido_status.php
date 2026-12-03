@@ -6,6 +6,7 @@ require_once __DIR__ . '/../config/company_sequences.php';
 require_once __DIR__ . '/../config/brain_profitability.php';
 require_once __DIR__ . '/../config/order_cancellation.php';
 require_once __DIR__ . '/../config/nfse_provider_router.php';
+require_once __DIR__ . '/../config/pedido_status_inicial.php';
 
 // Diagnóstico temporário de desempenho: apenas mede, sem alterar o fluxo.
 $nexaPerfStarted = microtime(true);
@@ -240,7 +241,7 @@ $cancelReason = trim((string)($_POST['cancel_reason'] ?? ''));
 $autoCancelFiscalConfirmed = (string)($_POST['auto_cancel_nfse'] ?? '') === '1';
 $returnTo = trim((string)($_POST['return_to'] ?? ''));
 
-$allowed = ['aberto','confirmado','em_producao','saiu_entrega','finalizado','cancelado'];
+$allowed = pedido_status_all($pdo);
 if ($id <= 0 || !in_array($status, $allowed, true)) {
   header('Location: pedidos.php');
   exit;
@@ -328,7 +329,7 @@ try {
 
 $nexaPerfDbMs = round((microtime(true) - $nexaPerfOperationStart) * 1000);
 $nexaPerfWaStart = microtime(true);
-if ($pedidoAntes && $status !== $statusAnterior) {
+if ($pedidoAntes && $status !== $statusAnterior && $status !== 'incompleto') {
   try {
     $pedidoAntes['status'] = $status;
     $waCfg = whatsapp_load_config($pdo, COMPANY_ID);

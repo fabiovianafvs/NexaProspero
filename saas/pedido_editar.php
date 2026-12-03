@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require __DIR__ . '/_bootstrap.php';
+require_once __DIR__ . '/../config/pedido_status_inicial.php';
 require __DIR__ . '/_chrome.php';
 require_once __DIR__ . '/../config/brain_profitability.php';
 
@@ -52,7 +53,7 @@ try {
       $taxaEntrega = (float)str_replace(',', '.', (string)($_POST['taxa_entrega'] ?? '0'));
       $taxaEntrega = max(0, $taxaEntrega);
       if ($nome === '') throw new RuntimeException('Informe o nome do cliente.');
-      if (!in_array($status, ['aberto','confirmado','em_producao','saiu_entrega','finalizado','cancelado'], true)) $status = 'aberto';
+      if (!in_array($status, pedido_status_all($pdo), true)) $status = 'aberto';
 
       $itemIds = $_POST['item_id'] ?? [];
       $produtoIds = $_POST['produto_id'] ?? [];
@@ -173,7 +174,7 @@ admin_topbar('Editar pedido #' . $id, 'pedidos');
       <label>Forma pagamento<input name="forma_pagamento" value="<?= h((string)($pedido['forma_pagamento'] ?? '')) ?>"></label>
       <label>Status
         <select name="status">
-          <?php foreach (['aberto','confirmado','em_producao','saiu_entrega','finalizado','cancelado'] as $s): ?>
+          <?php foreach (pedido_status_all($pdo) as $s): ?>
             <option value="<?= h($s) ?>" <?= ((string)($pedido['status'] ?? '') === $s) ? 'selected' : '' ?>><?= h(fmt_status($s)) ?></option>
           <?php endforeach; ?>
         </select>

@@ -479,7 +479,7 @@ if (!function_exists('brain_actions_detect_rule')) {
       $limit = (int)brain_actions_setting_number($settings, 'max_alerts', 30);
       $cutoff = (new DateTimeImmutable())->modify('-' . max(5, $minutes) . ' minutes')->format('Y-m-d H:i:s');
       $rows = brain_actions_query_rows($pdo, "SELECT id,status,total,created_at,sales_channel,fulfillment_type,TIMESTAMPDIFF(MINUTE,created_at,NOW()) delay_minutes
-        FROM pedidos WHERE company_id=? AND status IN ('aberto','confirmado','em_producao','saiu_entrega') AND created_at<?
+        FROM pedidos WHERE company_id=? AND status IN ('incompleto','aberto','confirmado','em_producao','saiu_entrega') AND created_at<?
         ORDER BY created_at ASC LIMIT " . max(1, min(200, $limit)), [$companyId,$cutoff]);
       foreach ($rows as $row) {
         $alerts[] = [

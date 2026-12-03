@@ -45,6 +45,7 @@ if (!function_exists('relprod_fmt_date_br')) {
 }
 
 $allowedStatus = [
+  'incompleto' => 'Incompleto',
   'aberto' => 'Aberto',
   'confirmado' => 'Confirmado',
   'em_producao' => 'Em produção',
@@ -117,7 +118,7 @@ if ($groupBy === 'categoria') {
 $where = ['pe.company_id = ?'];
 $params = [$companyId];
 if ($fStatus === 'todos_abertos') {
-  $where[] = "pe.status IN ('aberto','confirmado','em_producao','saiu_entrega')";
+  $where[] = "pe.status IN ('incompleto','aberto','confirmado','em_producao','saiu_entrega')";
 } elseif ($fStatus !== 'todos') {
   $where[] = 'pe.status = ?';
   $params[] = $fStatus;
