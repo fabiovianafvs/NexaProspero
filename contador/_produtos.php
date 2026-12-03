@@ -80,6 +80,7 @@ if (!function_exists('acc_pc_screen_css')) {
 .pc-import>summary::-webkit-details-marker{display:none}
 .pc-import>summary:before{content:"▸ ";color:var(--s)}
 .pc-import[open]>summary:before{content:"▾ "}
+[data-pc-steps][hidden]{display:none!important}
 .pc-steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:12px 0}
 .pc-steps div{background:#f8fafc;border:1px solid var(--line);border-radius:14px;padding:11px 12px;font-size:13px;color:#334155}
 .pc-steps b{display:block;color:var(--p);margin-bottom:3px}
@@ -155,10 +156,12 @@ if (!function_exists('acc_pc_screen')) {
     <div class="pc-head">
       <div><h2>Produtos</h2><div class="muted"><?= number_format((int)$res['total'], 0, ',', '.') ?> produto(s) · página <?= (int)$res['page'] ?> de <?= (int)$res['pages'] ?><?= $f['estoque'] !== 'todos' ? ' · estoque: ' . $e(mb_strtolower($stockLabels[$f['estoque']])) : '' ?></div></div>
       <div class="pc-tools">
-        <details class="pc-cols"><summary class="btn secondary">☷ Colunas</summary><div class="pc-cols-panel"><strong>Colunas visíveis</strong><div class="pc-cols-list" id="pcColsList"></div><button type="button" class="btn secondary" id="pcColsReset">Restaurar padrão</button><small>Clique no título para ordenar · arraste ⠿ para mudar de lugar · ajuste a largura pela borda do título. A exportação sai sempre com todas as colunas.</small></div></details>
         <a class="btn secondary" href="<?= $e($url(['export' => 'csv'])) ?>" title="Todos os produtos da pesquisa, todas as colunas (separador ;)">⬇ Exportar CSV</a>
         <a class="btn secondary" href="<?= $e($url(['export' => 'xlsx'])) ?>" title="Todos os produtos da pesquisa, todas as colunas">⬇ Exportar Excel</a>
-        <a class="btn" href="#pcImport" id="pcOpenImport">⬆ Importar tributação</a>
+        <a class="btn secondary" href="<?= $e($url(['export' => 'eauditor'])) ?>" title="Planilha no modelo do e-Auditor (Código Prod, Descrição, NCM, EX) com os produtos da pesquisa (serviços ficam fora)">⬇ Exportar e-Auditor</a>
+        <a class="btn" href="#pcImport" id="pcOpenImport" data-pc-mode="">⬆ Importar tributação</a>
+        <a class="btn" href="#pcImport" id="pcOpenEaud" data-pc-mode="eauditor" title="Importa a planilha que voltou do e-Auditor">⬆ Importar e-Auditor</a>
+        <details class="pc-cols"><summary class="btn secondary">☷ Colunas</summary><div class="pc-cols-panel"><strong>Colunas visíveis</strong><div class="pc-cols-list" id="pcColsList"></div><button type="button" class="btn secondary" id="pcColsReset">Restaurar padrão</button><small>Clique no título para ordenar · arraste ⠿ para mudar de lugar · ajuste a largura pela borda do título. A exportação sai sempre com todas as colunas.</small></div></details>
       </div>
     </div>
     <div class="pc-wrap"><table class="pc-grid" id="pcGrid"><thead><tr>
@@ -184,20 +187,27 @@ if (!function_exists('acc_pc_screen')) {
   </section>
 
   <details class="card pc-import" id="pcImport">
-    <summary>Importar tributação ajustada</summary>
+    <summary id="pcImpTitle">Importar tributação ajustada</summary>
     <?php if (!$importReady): ?>
       <div class="note" style="border-left-color:#f59e0b">A importação ainda não está disponível nesta instalação: falta aplicar a atualização do banco <strong>"Central do Contador - Produtos v1"</strong>. A lista e a exportação já funcionam.</div>
     <?php else: ?>
-    <div class="pc-steps">
+    <div class="pc-steps" data-pc-steps="">
       <div><b>1. Exporte</b>Use "Exportar CSV" ou "Exportar Excel" (pode filtrar antes). Sai com todas as colunas.</div>
       <div><b>2. Ajuste</b>Rode no seu sistema de tributação. Mantenha as colunas <b style="display:inline">ID</b> e/ou <b style="display:inline">Código</b> e os títulos das colunas.</div>
       <div><b>3. Importe</b>Envie o arquivo aqui: o Nexa mostra o que vai mudar e só grava depois que você confirmar, de 150 em 150.</div>
     </div>
+    <div class="pc-steps" data-pc-steps="eauditor" hidden>
+      <div><b>1. Exporte</b>Use "Exportar e-Auditor" (pode filtrar antes): sai a planilha no modelo do e-Auditor com Código Prod, Descrição e NCM.</div>
+      <div><b>2. Envie ao e-Auditor</b>Mantenha a coluna <b style="display:inline">Código Prod</b> e o cabeçalho. O e-Auditor revisa a NCM (e o que mais devolver).</div>
+      <div><b>3. Importe a volta</b>Envie aqui a planilha que voltou: o Nexa acha cada produto pelo Código Prod, mostra o que muda e grava de 150 em 150.</div>
+    </div>
     <form id="pcUpForm" class="pc-up" enctype="multipart/form-data">
+      <input type="hidden" name="modo" id="pcUpMode" value="">
       <input type="file" name="arquivo" accept=".csv,.xlsx,.xlsm,.txt" required>
       <label class="chk"><input type="checkbox" name="clear_empty" value="1"> Célula em branco apaga o valor do cadastro</label>
       <button class="btn" type="submit" id="pcUpBtn">Conferir arquivo</button>
     </form>
+    <div class="muted" style="font-size:12px;margin-top:8px" data-pc-steps="eauditor" hidden>Planilha do e-Auditor: a <b>NCM</b> é gravada (se vier uma coluna "NCM sugerida/correta", vale ela); Descrição e EX são só informação (o nome do produto não muda e o Nexa não guarda o EX TIPI). Se a planilha voltar com outras colunas de tributação (CEST, CST, CFOP, cClassTrib…), elas também entram.</div>
     <div class="muted" style="font-size:12px;margin-top:8px">Sem marcar a opção, célula em branco mantém o valor atual. São gravadas só estas colunas: NCM, CEST, CFOP, CFOP fora do estado, CST PIS, CST COFINS, CST ICMS, CSOSN, CST IBS/CBS, cClassTrib, % CBS, % IBS, % Município, Alíquotas IBS/CBS<?= acc_pc_is_ready($pdo) ? ' e as do Imposto Seletivo' : '' ?>. Nome, estoque e as outras colunas não são alterados. Cada alteração fica registrada com o valor anterior.</div>
     <div class="pc-box" id="pcPreview" hidden></div>
     <div class="pc-box" id="pcProgress" hidden><h3 id="pcProgTitle">Importando…</h3><div class="pc-bar-out"><div class="pc-bar-in" id="pcProgBar"></div></div><div class="pc-st" id="pcProgText"></div><div id="pcProgErrors"></div></div>
@@ -268,7 +278,18 @@ if (!function_exists('acc_pc_screen')) {
     // Filtros vazios não vão para o endereço.
     document.getElementById('pcForm').addEventListener('submit',function(){document.querySelectorAll('input[form="pcForm"]').forEach(function(i){if(!i.value.trim())i.disabled=true;});});
     buildList();applyOrder();apply();
-    var oi=document.getElementById('pcOpenImport');if(oi)oi.addEventListener('click',function(){var d=document.getElementById('pcImport');if(d)d.open=true;});
+    // Importar tributação / Importar e-Auditor: o mesmo painel, com o modo do arquivo.
+    [document.getElementById('pcOpenImport'),document.getElementById('pcOpenEaud')].forEach(function(b){
+      if(!b)return;
+      b.addEventListener('click',function(){
+        var mode=b.dataset.pcMode||'',d=document.getElementById('pcImport');
+        var m=document.getElementById('pcUpMode');
+        if(m&&m.value!==mode){m.value=mode;var f=document.getElementById('pcUpForm');if(f){var fi=f.querySelector('input[type=file]');if(fi)fi.value='';}var pv=document.getElementById('pcPreview');if(pv){pv.hidden=true;pv.innerHTML='';}}
+        var t=document.getElementById('pcImpTitle');if(t)t.textContent=mode==='eauditor'?'Importar planilha do e-Auditor':'Importar tributação ajustada';
+        [].forEach.call(document.querySelectorAll('[data-pc-steps]'),function(el){el.hidden=(el.dataset.pcSteps||'')!==mode;});
+        if(d)d.open=true;
+      });
+    });
   })();
   <?php if ($importReady): ?>
   (function(){

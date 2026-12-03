@@ -474,6 +474,89 @@ if (!function_exists('acc_pc_export_xlsx')) {
   }
 }
 
+if (!function_exists('acc_pc_export_eauditor')) {
+  /**
+   * Planilha no modelo do e-Auditor (template_itens_eauditoria): aba "Template_Itens" com Código Prod,
+   * Descrição, NCM (8 dígitos, só números) e EX (o Nexa não guarda o EX TIPI: sai em branco) + aba
+   * "INSTRUÇÕES". Só produtos (serviço não tem NCM), com os filtros da tela. Código, NCM e EX como texto.
+   */
+  function acc_pc_export_eauditor(PDO $pdo, int $companyId, array $filters, string $fileName): void {
+    if (!class_exists('ZipArchive')) throw new RuntimeException('O servidor não tem a extensão ZipArchive (php-zip).');
+    if (acc_pc_product_cols($pdo)['service']) $filters['tipo'] = 'produtos';
+    $x = static fn(string $v): string => htmlspecialchars(preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F]/', '', $v) ?? '', ENT_XML1 | ENT_QUOTES, 'UTF-8');
+    $cell = static fn(string $ref, string $v, int $style): string => $v === '' ? '' : '<c r="' . $ref . '" t="inlineStr" s="' . $style . '"><is><t>' . $x($v) . '</t></is></c>';
+    $sheetPath = tempnam(sys_get_temp_dir(), 'accea');
+    $zipPath = tempnam(sys_get_temp_dir(), 'accez');
+    if ($sheetPath === false || $zipPath === false) throw new RuntimeException('Não foi possível preparar a planilha.');
+    try {
+      $fh = fopen($sheetPath, 'wb');
+      // Estilos: 0 normal · 1 cabeçalho · 2 texto (@).
+      fwrite($fh, '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' . "\n"
+        . '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+        . '<sheetViews><sheetView workbookViewId="0" tabSelected="1"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>'
+        . '<cols><col min="1" max="1" width="16" style="2" customWidth="1"/><col min="2" max="2" width="60" customWidth="1"/><col min="3" max="3" width="12" style="2" customWidth="1"/><col min="4" max="4" width="8" style="2" customWidth="1"/></cols>'
+        . '<sheetData><row r="1">' . $cell('A1', 'Código Prod', 1) . $cell('B1', 'Descrição', 1) . $cell('C1', 'NCM', 1) . $cell('D1', 'EX', 1) . '</row>');
+      $r = 1;
+      acc_pc_export_each($pdo, $companyId, $filters, static function (array $row) use ($fh, $cell, &$r): void {
+        $r++;
+        $ncm = preg_replace('/\D+/', '', (string)($row['ncm'] ?? '')) ?? '';
+        $nome = trim(preg_replace('/\s+/u', ' ', (string)($row['produto'] ?? '')) ?? '');
+        fwrite($fh, '<row r="' . $r . '">' . $cell('A' . $r, (string)($row['codigo'] ?? ''), 2) . $cell('B' . $r, $nome, 0) . $cell('C' . $r, $ncm, 2) . '</row>');
+      });
+      fwrite($fh, '</sheetData></worksheet>');
+      fclose($fh);
+      $instr = ['Como usar este template:', '1) Um item por linha (Código Prod e Descrição).', '2) NCM com exatamente 8 dígitos (ex.: 30049099).', '3) EX (se houver) até 3 dígitos; senão, deixe em branco.', '4) Sem pontos/traços/espaços em NCM e EX.', '5) Mantenha a linha de cabeçalho.'];
+      $sheet2 = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><cols><col min="1" max="1" width="70" customWidth="1"/></cols><sheetData>';
+      foreach ($instr as $i => $t) $sheet2 .= '<row r="' . ($i + 1) . '">' . $cell('A' . ($i + 1), $t, $i === 0 ? 1 : 0) . '</row>';
+      $sheet2 .= '</sheetData></worksheet>';
+
+      $zip = new ZipArchive();
+      if ($zip->open($zipPath, ZipArchive::OVERWRITE) !== true) throw new RuntimeException('Não foi possível montar a planilha.');
+      $zip->addFromString('[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        . '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+        . '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+        . '<Default Extension="xml" ContentType="application/xml"/>'
+        . '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
+        . '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+        . '<Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+        . '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>'
+        . '</Types>');
+      $zip->addFromString('_rels/.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        . '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        . '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>'
+        . '</Relationships>');
+      $zip->addFromString('xl/workbook.xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        . '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+        . '<sheets><sheet name="Template_Itens" sheetId="1" r:id="rId1"/><sheet name="INSTRUÇÕES" sheetId="2" r:id="rId2"/></sheets></workbook>');
+      $zip->addFromString('xl/_rels/workbook.xml.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        . '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        . '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>'
+        . '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/>'
+        . '<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>'
+        . '</Relationships>');
+      $zip->addFromString('xl/styles.xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        . '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+        . '<fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts>'
+        . '<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>'
+        . '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>'
+        . '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
+        . '<cellXfs count="3"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/><xf numFmtId="49" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs>'
+        . '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>'
+        . '</styleSheet>');
+      $zip->addFile($sheetPath, 'xl/worksheets/sheet1.xml');
+      $zip->addFromString('xl/worksheets/sheet2.xml', $sheet2);
+      $zip->close();
+      header('Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+      header('Content-Disposition: attachment; filename="' . $fileName . '"');
+      header('Content-Length: ' . (string)filesize($zipPath));
+      readfile($zipPath);
+    } finally {
+      @unlink($sheetPath);
+      @unlink($zipPath);
+    }
+  }
+}
+
 /* ------------------------------------------------------------------ */
 /* Importação da tributação ajustada                                    */
 /* ------------------------------------------------------------------ */
@@ -496,9 +579,9 @@ if (!function_exists('acc_pc_header_map')) {
     foreach (acc_pc_columns($pdo) as $key => $c) $map[acc_pc_header_key($c[0])] = $key;
     $extra = [
       'id' => ['ID_PRODUTO', 'ID_INTERNO', 'ID_NEXA'],
-      'codigo' => ['COD', 'COD_PRODUTO', 'CODIGO_PRODUTO', 'CODIGO_INTERNO', 'COD_INTERNO'],
+      'codigo' => ['COD', 'COD_PRODUTO', 'CODIGO_PRODUTO', 'CODIGO_INTERNO', 'COD_INTERNO', 'CODIGO_PROD', 'COD_PROD', 'CODIGO_DO_PRODUTO', 'COD_ITEM', 'CODIGO_ITEM'],
       'ean' => ['EAN', 'GTIN', 'COD_BARRAS', 'CODIGO_BARRAS', 'CODIGO_EAN', 'EAN_GTIN'],
-      'produto' => ['DESCRICAO', 'DESCRICAO_PRODUTO', 'NOME', 'NOME_PRODUTO'],
+      'produto' => ['DESCRICAO', 'DESCRICAO_PRODUTO', 'NOME', 'NOME_PRODUTO', 'DESCRICAO_DO_PRODUTO', 'DESCRICAO_ITEM'],
       'cfop' => ['CFOP_DENTRO_DO_ESTADO', 'CFOP_ESTADUAL', 'CFOP_SAIDA', 'CFOP_VENDA'],
       'cfop_fora' => ['CFOP_INTERESTADUAL', 'CFOP_FORA_ESTADO', 'CFOP_SAIDA_INTERESTADUAL'],
       'pis_cst' => ['PIS_CST', 'CST_DO_PIS', 'CST_PIS_SAIDA'],
@@ -664,7 +747,8 @@ if (!function_exists('acc_pc_import_upload')) {
    * Recebe o arquivo, confere tudo (produto achado, códigos válidos, o que muda) e grava o trabalho
    * como CONFERIDO, com as linhas em partes de 150 (uma parte = um lote da importação).
    */
-  function acc_pc_import_upload(PDO $pdo, int $companyId, int $accountantId, array $file, bool $clearEmpty): array {
+  function acc_pc_import_upload(PDO $pdo, int $companyId, int $accountantId, array $file, bool $clearEmpty, string $mode = ''): array {
+    $mode = $mode === 'eauditor' ? 'eauditor' : '';
     if (!acc_pc_import_ready($pdo)) throw new RuntimeException('A importação precisa da atualização do banco "Central do Contador - Produtos v1". Peça ao administrador do sistema para aplicá-la.');
     $error = (int)($file['error'] ?? UPLOAD_ERR_NO_FILE);
     if ($error !== UPLOAD_ERR_OK) throw new RuntimeException($error === UPLOAD_ERR_NO_FILE ? 'Escolha o arquivo para importar.' : 'O envio do arquivo falhou (código ' . $error . ').');
@@ -695,14 +779,28 @@ if (!function_exists('acc_pc_import_upload')) {
         $k = $headerMap[acc_pc_header_key((string)$h)] ?? null;
         if ($k !== null && !in_array($k, $map, true)) $map[$ci] = $k;
       }
+      // Arquivo do e-Auditor: uma coluna de NCM sugerido/correto vale mais que a NCM original.
+      if ($mode === 'eauditor') {
+        foreach ($r as $ci => $h) {
+          if (preg_match('/^(NCM_(SUGERID[OA]|CORRET[OA]|CORRIGID[OA]|ESPERAD[OA]|NOV[OA]|E_?AUDITORIA|RECOMENDAD[OA])|NOVO_NCM|NCM_CLASSIFICAD[OA])$/', acc_pc_header_key((string)$h))) {
+            $old = array_search('ncm', $map, true);
+            if ($old !== false) unset($map[$old]);
+            $map[$ci] = 'ncm';
+            break;
+          }
+        }
+      }
       if (in_array('id', $map, true) || in_array('codigo', $map, true) || in_array('ean', $map, true)) { $headerRow = (int)$i; $colMap = $map; break; }
     }
-    if ($headerRow < 0) throw new RuntimeException('Não achei o cabeçalho no arquivo. A primeira linha precisa ter a coluna "ID" ou "Código" (use o arquivo exportado nesta tela).');
+    if ($headerRow < 0) throw new RuntimeException($mode === 'eauditor'
+      ? 'Não achei o cabeçalho da planilha do e-Auditor. A primeira linha precisa ter a coluna "Código Prod" (use a planilha exportada em "Exportar e-Auditor").'
+      : 'Não achei o cabeçalho no arquivo. A primeira linha precisa ter a coluna "ID" ou "Código" (use o arquivo exportado nesta tela).');
     $importCols = array_values(array_filter($colMap, static fn($k) => isset($fields[$k])));
     if (!$importCols) throw new RuntimeException('O arquivo não tem nenhuma coluna de tributação que possa ser importada (NCM, CEST, CFOP, CST…).');
     $ignoredCols = [];
     foreach (($rows[$headerRow] ?? []) as $ci => $h) {
       if (trim((string)$h) === '') continue;
+      if (isset($colMap[$ci]) && in_array($colMap[$ci], ['id', 'codigo', 'ean'], true)) continue; // usadas para achar o produto
       if (!isset($colMap[$ci]) || !isset($fields[$colMap[$ci]])) $ignoredCols[] = trim((string)$h);
     }
 
@@ -720,7 +818,7 @@ if (!function_exists('acc_pc_import_upload')) {
     }
     $parsed = [];
     $seen = [];
-    $summary = ['total' => 0, 'found' => 0, 'not_found' => 0, 'errors' => 0, 'changes' => 0, 'unchanged' => 0, 'by_field' => [], 'samples' => [], 'error_list' => [], 'columns' => [], 'ignored' => array_slice($ignoredCols, 0, 30)];
+    $summary = ['total' => 0, 'found' => 0, 'not_found' => 0, 'errors' => 0, 'changes' => 0, 'unchanged' => 0, 'by_field' => [], 'samples' => [], 'error_list' => [], 'columns' => [], 'ignored' => array_slice($ignoredCols, 0, 30), 'mode' => $mode];
     foreach ($importCols as $k) $summary['columns'][] = $fields[$k][2];
     $dataRows = array_slice($rows, $headerRow + 1, null, true);
     if (count($dataRows) > 100000) throw new RuntimeException('O arquivo passa de 100.000 linhas. Divida em partes.');
@@ -804,7 +902,7 @@ if (!function_exists('acc_pc_import_upload')) {
       if (@file_put_contents($dir . '/lote_' . str_pad((string)$n, 5, '0', STR_PAD_LEFT) . '.json', json_encode($part, JSON_UNESCAPED_UNICODE)) === false) throw new RuntimeException('Não foi possível preparar os lotes da importação.');
     }
     $pdo->prepare("INSERT INTO accounting_tax_import_jobs (company_id,accountant_id,token,original_name,stored_path,clear_empty,columns_json,summary_json,rows_total,status,created_at) VALUES (?,?,?,?,?,?,?,?,?,'CONFERIDO',NOW())")
-      ->execute([$companyId, $accountantId, $token, $original, $dir, $clearEmpty ? 1 : 0, json_encode($importCols), json_encode($summary, JSON_UNESCAPED_UNICODE), count($parsed)]);
+      ->execute([$companyId, $accountantId, $token, mb_substr(($mode === 'eauditor' ? 'e-Auditor: ' : '') . $original, 0, 200), $dir, $clearEmpty ? 1 : 0, json_encode($importCols), json_encode($summary, JSON_UNESCAPED_UNICODE), count($parsed)]);
     return ['token' => $token, 'name' => $original, 'rows_total' => count($parsed), 'summary' => $summary];
   }
 }

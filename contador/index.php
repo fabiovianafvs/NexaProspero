@@ -69,7 +69,7 @@ if (in_array($pcAction, ['catalog_upload', 'catalog_batch'], true)) {
     if ($pcCompany <= 0 || !isset($allowed[$pcCompany])) throw new RuntimeException('Você não possui acesso a esta empresa.');
     @set_time_limit(120);
     if ($pcAction === 'catalog_upload') {
-      $pcJob = acc_pc_import_upload($pdo, $pcCompany, $accountantId, (array)($_FILES['arquivo'] ?? []), !empty($_POST['clear_empty']));
+      $pcJob = acc_pc_import_upload($pdo, $pcCompany, $accountantId, (array)($_FILES['arquivo'] ?? []), !empty($_POST['clear_empty']), (string)($_POST['modo'] ?? ''));
       echo json_encode(['ok' => true, 'job' => $pcJob], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
     } else {
       $pcBatch = acc_pc_import_batch($pdo, $pcCompany, $accountantId, (string)($_POST['token'] ?? ''), max(0, (int)($_POST['offset'] ?? 0)));
@@ -90,11 +90,14 @@ if ($view === 'catalog' && $selected > 0) {
     $pcCols = acc_pc_columns($pdo);
     $pcFilters = acc_pc_filters($pdo, $_GET);
     $pcExport = (string)($_GET['export'] ?? '');
-    if (in_array($pcExport, ['csv', 'xlsx'], true)) {
+    if (in_array($pcExport, ['csv', 'xlsx', 'eauditor'], true)) {
       @set_time_limit(300);
       $pcSlug = trim((string)preg_replace('/[^a-z0-9]+/', '_', strtolower((string)(function_exists('iconv') ? @iconv('UTF-8', 'ASCII//TRANSLIT//IGNORE', (string)$company['name']) : $company['name']))), '_') ?: 'empresa';
-      $pcFile = 'produtos_tributacao_' . substr($pcSlug, 0, 40) . '_' . date('Ymd_His') . '.' . $pcExport;
-      if ($pcExport === 'csv') acc_pc_export_csv($pdo, $selected, $pcFilters, $pcFile);
+      $pcFile = $pcExport === 'eauditor'
+        ? 'template_itens_eauditoria_' . substr($pcSlug, 0, 40) . '_' . date('Ymd_His') . '.xlsx'
+        : 'produtos_tributacao_' . substr($pcSlug, 0, 40) . '_' . date('Ymd_His') . '.' . $pcExport;
+      if ($pcExport === 'eauditor') acc_pc_export_eauditor($pdo, $selected, $pcFilters, $pcFile);
+      elseif ($pcExport === 'csv') acc_pc_export_csv($pdo, $selected, $pcFilters, $pcFile);
       else acc_pc_export_xlsx($pdo, $selected, $pcFilters, $pcFile);
       exit;
     }
