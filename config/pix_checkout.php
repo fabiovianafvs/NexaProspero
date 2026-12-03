@@ -13,6 +13,7 @@ require_once __DIR__ . '/finance_module.php';
 require_once __DIR__ . '/billing_module.php';
 require_once __DIR__ . '/itau_boleto.php';
 require_once __DIR__ . '/bank_integrations.php';
+require_once __DIR__ . '/pix_sicoob.php';
 
 if (!function_exists('pix_checkout_table_exists')) {
   function pix_checkout_table_exists(PDO $pdo, string $table): bool {
@@ -263,7 +264,7 @@ if (!function_exists('pix_checkout_itau_parse_charge')) {
 }
 
 if (!function_exists('pix_checkout_itau_create')) {
-  function pix_checkout_itau_create(PDO $pdo, int $companyId, array $method, string $txid, float $amount): array {
+  function pix_checkout_itau_create(PDO $pdo, int $companyId, array $method, string $txid, float $amount, string $message = ''): array {
     $cfg = pix_checkout_itau_api_config($pdo, $companyId, $method);
     $pixKey = trim((string)($method['pix_key'] ?? ''));
     if ($pixKey === '') throw new RuntimeException('Informe a Chave Pix na configuração desta forma de pagamento.');
@@ -276,7 +277,7 @@ if (!function_exists('pix_checkout_itau_create')) {
       'calendario' => ['expiracao' => $expiration],
       'valor' => ['original' => number_format($amount, 2, '.', '')],
       'chave' => $pixKey,
-      'solicitacaoPagador' => 'Pagamento Nexa Prospero',
+      'solicitacaoPagador' => mb_substr($message !== '' ? $message : 'Pagamento Nexa Prospero', 0, 140, 'UTF-8'),
     ];
     $base = rtrim((string)$cfg['api_base_url'], '/');
     $headers = itau_boleto_api_headers($cfg, $accessToken);
@@ -317,13 +318,55 @@ if (!function_exists('pix_checkout_itau_status')) {
   }
 }
 
+if (!function_exists('pix_checkout_provider_create')) {
+  /**
+   * Cria a cobrança Pix imediata no banco da forma de pagamento (Itaú ou Sicoob).
+   * Devolve copia e cola, imagem do QR, situação e dados para gravar; não grava nada.
+   */
+  function pix_checkout_provider_create(PDO $pdo, int $companyId, array $method, string $txid, float $amount, string $message = ''): array {
+    $provider = pix_checkout_resolve_provider($pdo, $companyId, $method);
+    $expiration = max(60, min(86400, (int)($method['pix_expiration_seconds'] ?? 300)));
+    if ($provider === 'ITAU') {
+      $r = pix_checkout_itau_create($pdo, $companyId, $method, $txid, $amount, $message);
+    } elseif ($provider === 'SICOOB') {
+      $bankCfg = pix_checkout_bank_config($pdo, $companyId, $method);
+      $bankCfg['pix_api_base_url'] = trim((string)($method['pix_api_base_url'] ?? ''));
+      $pixKey = trim((string)($method['pix_key'] ?? ''));
+      $r = pix_sicoob_create($pdo, $companyId, $bankCfg, $txid, $amount, $pixKey, $expiration, $message);
+      $r += [
+        'expires_at' => date('Y-m-d H:i:s', time() + $expiration),
+        'bank_account_id' => (int)($method['default_bank_account_id'] ?? 0),
+        'pix_key' => $pixKey,
+      ];
+    } else {
+      throw new RuntimeException('O Pix automático do provedor ' . ($provider ?: 'não informado') . ' ainda não está disponível no Nexa (disponíveis: Itaú e Sicoob).');
+    }
+    $r['provider'] = $provider;
+    return $r;
+  }
+}
+
+if (!function_exists('pix_checkout_provider_status')) {
+  /** Consulta a cobrança Pix no banco (paid = pago). */
+  function pix_checkout_provider_status(PDO $pdo, int $companyId, array $method, string $provider, string $txid): array {
+    $provider = strtoupper(trim($provider));
+    if ($provider === 'ITAU') return pix_checkout_itau_status($pdo, $companyId, $method, $txid);
+    if ($provider === 'SICOOB') {
+      $bankCfg = pix_checkout_bank_config($pdo, $companyId, $method);
+      $bankCfg['pix_api_base_url'] = trim((string)($method['pix_api_base_url'] ?? ''));
+      return pix_sicoob_status($pdo, $companyId, $bankCfg, $txid);
+    }
+    throw new RuntimeException('O conector de consulta Pix para o provedor ' . ($provider ?: 'não informado') . ' não está disponível.');
+  }
+}
+
 if (!function_exists('pix_checkout_create_charge')) {
   function pix_checkout_create_charge(PDO $pdo, int $companyId, int $userId, int $paymentMethodId, float $amount, ?int $cashSessionId = null): array {
     if ($amount <= 0) throw new RuntimeException('O valor do Pix precisa ser maior que zero.');
     $method = pix_checkout_method_config($pdo, $companyId, $paymentMethodId);
     if (!$method || empty($method['pix_auto_qr_enabled'])) throw new RuntimeException('Esta forma de pagamento não está habilitada para QR Code Pix automático.');
     $provider = pix_checkout_resolve_provider($pdo, $companyId, $method);
-    if ($provider !== 'ITAU') throw new RuntimeException('O provedor ' . ($provider ?: 'não informado') . ' está configurado no Hub, porém o conector Pix Recebimentos ainda não foi homologado nesta versão.');
+    if (!in_array($provider, ['ITAU', 'SICOOB'], true)) throw new RuntimeException('O provedor ' . ($provider ?: 'não informado') . ' está configurado no Hub, porém o conector Pix Recebimentos ainda não está disponível (disponíveis: Itaú e Sicoob).');
 
     $txid = pix_checkout_txid($companyId);
     $st = $pdo->prepare("INSERT INTO gestao_pix_charges (company_id,payment_method_id,bank_account_id,user_id,cash_session_id,provider,status,txid,amount,pix_key,created_at,updated_at) VALUES (?,?,?,?,?,?,'CRIANDO',?,?,?,NOW(),NOW())");
@@ -331,7 +374,7 @@ if (!function_exists('pix_checkout_create_charge')) {
     $id = (int)$pdo->lastInsertId();
 
     try {
-      $result = pix_checkout_itau_create($pdo, $companyId, $method, $txid, $amount);
+      $result = pix_checkout_provider_create($pdo, $companyId, $method, $txid, $amount);
       $status = !empty($result['paid']) ? 'PAGO' : 'AGUARDANDO';
       $pdo->prepare("UPDATE gestao_pix_charges SET status=?,provider_status=?,bank_account_id=?,pix_key=?,pix_copy_paste=?,qr_image=?,e2eid=?,expires_at=?,request_payload=?,response_payload=?,paid_at=CASE WHEN ?='PAGO' THEN NOW() ELSE paid_at END,error_message=NULL,updated_at=NOW() WHERE company_id=? AND id=?")
         ->execute([
@@ -368,9 +411,9 @@ if (!function_exists('pix_checkout_sync_charge')) {
     }
     $method = pix_checkout_method_config($pdo, $companyId, (int)$charge['payment_method_id']);
     $provider = strtoupper((string)$charge['provider']);
-    if ($provider !== 'ITAU') throw new RuntimeException('O conector de consulta Pix para o provedor ' . ($provider ?: 'não informado') . ' ainda não foi homologado.');
+    if (!in_array($provider, ['ITAU', 'SICOOB'], true)) throw new RuntimeException('O conector de consulta Pix para o provedor ' . ($provider ?: 'não informado') . ' ainda não foi homologado.');
     try {
-      $result = pix_checkout_itau_status($pdo, $companyId, $method, (string)$charge['txid']);
+      $result = pix_checkout_provider_status($pdo, $companyId, $method, $provider, (string)$charge['txid']);
       $paid = !empty($result['paid']);
       $status = $paid ? 'PAGO' : 'AGUARDANDO';
       $pdo->prepare("UPDATE gestao_pix_charges SET status=?,provider_status=?,pix_copy_paste=COALESCE(NULLIF(?,''),pix_copy_paste),qr_image=COALESCE(NULLIF(?,''),qr_image),e2eid=COALESCE(NULLIF(?,''),e2eid),response_payload=?,last_check_at=NOW(),paid_at=CASE WHEN ?='PAGO' THEN COALESCE(paid_at,NOW()) ELSE paid_at END,error_message=NULL,updated_at=NOW() WHERE company_id=? AND id=?")

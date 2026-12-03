@@ -23,6 +23,10 @@ RewriteCond %{REQUEST_FILENAME} -f [OR]
 RewriteCond %{REQUEST_FILENAME} -d
 RewriteRule ^ - [L]
 
+# Link de consulta de parcelas com Pix (Contas a Receber): /consulta/<empresa> ou /consulta no subdomínio.
+RewriteRule ^consulta/?$ consulta.php [L,QSA]
+RewriteRule ^consulta/([a-zA-Z0-9-]{1,100})/?$ consulta.php?company=$1 [L,QSA]
+
 # Nexa Ponto: equipamentos (Control iD em modo online e outras marcas pela API).
 RewriteRule ^equipamento/(controlid|api)/([A-Za-z0-9_-]{24,64})/([a-z_]{3,40})(\.fcgi)?$ ponto_equipamento.php?m=$1&k=$2&a=$3 [L,QSA]
 

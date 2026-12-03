@@ -106,6 +106,7 @@ if (!function_exists('bank_integration_connector_status')) {
     $provider = strtoupper(trim($provider));
     $service = strtoupper(trim($service));
     if ($provider === 'ITAU' && in_array($service, ['BOLETO','PIX_RECEBIMENTO'], true)) return 'ATIVO';
+    if ($provider === 'SICOOB' && $service === 'PIX_RECEBIMENTO') return 'ATIVO';
     return 'PREPARADO';
   }
 }

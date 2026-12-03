@@ -10,7 +10,8 @@ declare(strict_types=1);
  *  - régua de cobrança: uma vez por dia, a partir da hora marcada (config/whatsapp_cobrancas.php);
  *  - traz da fila o resultado de cada envio e encerra as campanhas que terminaram;
  *  - mensagens programadas no Atendimento (config/whatsapp_programadas.php): envia na hora;
- *  - Rotinas e Tarefas (config/tarefas_alertas.php): resumo do dia e aviso de rotina que passou da hora.
+ *  - Rotinas e Tarefas (config/tarefas_alertas.php): resumo do dia e aviso de rotina que passou da hora;
+ *  - Link de consulta de parcelas (config/portal_parcelas.php): confere no banco os Pix aguardando e dá baixa.
  * O envio em si é feito pelo processo da fila (nexa-whatsapp-outbox), espaçado.
  *
  * Uso manual: php workers/whatsapp_campanhas_worker.php
@@ -29,6 +30,7 @@ require_once $root . '/config/whatsapp_cobrancas.php';
 require_once $root . '/config/whatsapp_programadas.php';
 if (is_file($root . '/config/tarefas_alertas.php')) require_once $root . '/config/tarefas_alertas.php';
 if (is_file($root . '/config/brain_ia.php')) require_once $root . '/config/brain_ia.php';
+if (is_file($root . '/config/portal_parcelas.php')) require_once $root . '/config/portal_parcelas.php';
 app_apply_company_timezone($pdo, 'America/Sao_Paulo');
 
 $lock = fopen(sys_get_temp_dir() . '/nexa_whatsapp_campanhas.lock', 'c');
@@ -48,6 +50,11 @@ try {
     if (function_exists('bia_agendados_dispatch')) {
         try { $items = array_merge($items, bia_agendados_dispatch($pdo)); }
         catch (Throwable $e) { $items[] = ['brain_ia' => 'erro', 'mensagem' => $e->getMessage()]; }
+    }
+    // Link de consulta de parcelas: Pix pagos com a página fechada também são baixados (nunca derruba o resto).
+    if (function_exists('pp_dispatch')) {
+        try { $items[] = ['portal_parcelas' => pp_dispatch($pdo)]; }
+        catch (Throwable $e) { $items[] = ['portal_parcelas' => 'erro', 'mensagem' => $e->getMessage()]; }
     }
     foreach ($items as $item) {
         echo '[' . date('c') . '] ' . json_encode($item, JSON_UNESCAPED_UNICODE) . "\n";

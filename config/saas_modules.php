@@ -942,7 +942,7 @@ if (!function_exists('saas_admin_nav_allowed')) {
       'export' => saas_company_has_module($pdo, $companyId, 'exportacao'),
       'importacao' => saas_company_has_module($pdo, $companyId, 'importacao_produtos'),
       'api' => saas_company_has_module($pdo, $companyId, 'api'),
-      'financeiro', 'fin_dashboard', 'fin_receber', 'fin_pagar', 'fin_fixas', 'fin_mov', 'fin_boletos', 'fin_conciliacao',
+      'financeiro', 'fin_dashboard', 'fin_receber', 'fin_pagar', 'fin_fixas', 'fin_mov', 'fin_boletos', 'fin_portal', 'fin_conciliacao',
       'fin_resultado', 'fin_plano', 'fin_centro', 'fin_caixas', 'configuracoes_cre', 'configuracoes_cpa', 'configuracoes_caixa', 'relatorio_inadimplencia', 'relatorio_fluxo_caixa' => saas_company_has_module($pdo, $companyId, 'financeiro'),
       'fin_pessoas' => (saas_company_has_module($pdo, $companyId, 'financeiro') || saas_company_has_module($pdo, $companyId, 'delivery') || saas_company_has_module($pdo, $companyId, 'orcamento')),
       'orcamento', 'orcamentos', 'orcamento_novo', 'orcamento_configuracoes' => saas_company_has_module($pdo, $companyId, 'orcamento'),

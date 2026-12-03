@@ -373,6 +373,7 @@ function admin_topbar(string $title, string $active=''): void {
       'fin_mov' => ['Movimento financeiro', 'financeiro_movimentos.php'],
       'fin_vales' => ['Controle de Vales', 'financeiro_vales.php'],
       'fin_boletos' => ['Cobranças/Boletos', 'financeiro_boletos.php'],
+      'fin_portal' => ['Link de parcelas (Pix)', 'financeiro_portal_parcelas.php'],
       'fin_conciliacao' => ['Conciliação Bancária', 'financeiro_conciliacao.php'],
       'fin_resultado' => ['Resultado por plano', 'financeiro_resultado.php'],
       'fin_aux_header' => ['Tabelas Auxiliares', '#'],

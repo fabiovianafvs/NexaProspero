@@ -408,9 +408,9 @@ $creSettings = function_exists('finance_settings') ? finance_settings($pdo, $com
             </select>
           </label>
           <label>Expiração do QR Code (segundos)<input type="number" min="60" max="86400" name="pix_expiration_seconds" value="<?= gestao_h($edit['pix_expiration_seconds'] ?? '300') ?>"></label>
-          <label class="span-2">Chave Pix<input name="pix_key" value="<?= gestao_h($edit['pix_key'] ?? '') ?>" placeholder="Chave cadastrada no Itaú"></label>
-          <label class="span-2">URL da API Pix Recebimentos<input name="pix_api_base_url" value="<?= gestao_h($edit['pix_api_base_url'] ?? '') ?>" placeholder="Produção: https://secure.api.itau/pix_recebimentos/v2"></label>
-          <div class="span-2 mg-muted" style="line-height:1.5;">As credenciais ficam no <strong>Hub de Integrações</strong> da conta selecionada em Banco/Caixa padrão. Para novas configurações, prefira “Usar configuração do Banco/Caixa”: o PDV descobre o provedor e o perfil vinculados ao serviço <strong>Pix Recebimentos</strong>. O conector operacional desta versão está homologado para Itaú; Sicoob, Caixa, Bradesco, Santander, Inter e Cora já podem ser cadastrados no Hub para receber os adaptadores nas próximas integrações.</div>
+          <label class="span-2">Chave Pix<input name="pix_key" value="<?= gestao_h($edit['pix_key'] ?? '') ?>" placeholder="Chave Pix cadastrada no banco (Itaú ou Sicoob)"></label>
+          <label class="span-2">URL da API Pix Recebimentos<input name="pix_api_base_url" value="<?= gestao_h($edit['pix_api_base_url'] ?? '') ?>" placeholder="Em branco = padrão do banco (Itaú: secure.api.itau/pix_recebimentos/v2 · Sicoob: api.sicoob.com.br/pix/api/v2)"></label>
+          <div class="span-2 mg-muted" style="line-height:1.5;">As credenciais ficam no <strong>Hub de Integrações</strong> da conta selecionada em Banco/Caixa padrão. Para novas configurações, prefira “Usar configuração do Banco/Caixa”: o PDV descobre o provedor e o perfil vinculados ao serviço <strong>Pix Recebimentos</strong>. Bancos com Pix automático: <strong>Itaú</strong> e <strong>Sicoob</strong> (Sicoob: credencial em Produção com o Client ID do aplicativo que tem a API Pix liberada — escopos cob.write, cob.read e pix.read; sem certificado na credencial usa o A1 fiscal da empresa). Caixa, Bradesco, Santander, Inter e Cora podem ser cadastrados no Hub para os próximos adaptadores.</div>
         </div>
       </div>
       <label>Plano de contas padrão
@@ -465,7 +465,7 @@ $creSettings = function_exists('finance_settings') ? finance_settings($pdo, $com
             Plano: <?= (int)($m['default_chart_account_id'] ?? 0) ?: '—' ?><br>
             Parcelas: <?= !empty($m['allow_installments']) ? ((int)($m['default_installments'] ?? 1) . 'x / 1º venc. +' . (int)($m['first_due_days'] ?? 30) . ' dia(s)') : '—' ?>
             <?php if (($m['type'] ?? '') === 'BOLETO'): ?><br>Registro boleto: <?= !empty($m['auto_register_boleto']) ? '<strong>Automático</strong>' : 'Manual' ?><?php endif; ?>
-            <?php if (($m['type'] ?? '') === 'PIX'): ?><br>QR automático: <?= !empty($m['pix_auto_qr_enabled']) ? '<strong>Itaú / ativo</strong>' : 'Não' ?><?php endif; ?>
+            <?php if (($m['type'] ?? '') === 'PIX'): ?><br>QR automático: <?= !empty($m['pix_auto_qr_enabled']) ? '<strong>ativo' . (in_array(strtoupper((string)($m['pix_provider'] ?? '')), ['ITAU','SICOOB'], true) ? ' · ' . gestao_h(strtoupper((string)$m['pix_provider']) === 'ITAU' ? 'Itaú' : 'Sicoob') : '') . '</strong>' : 'Não' ?><?php endif; ?>
             <?php if (($m['type'] ?? '') === 'CARTAO'): ?><br>Controle cartões: <?= !empty($m['card_control_enabled']) ? '<strong>Ativo</strong>' : 'Não' ?><?php endif; ?>
           </td>
           <td data-label="Status"><span class="mg-badge <?= !empty($m['is_active'])?'green':'red' ?>"><?= !empty($m['is_active'])?'Ativa':'Inativa' ?></span></td>

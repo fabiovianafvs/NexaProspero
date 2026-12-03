@@ -1040,6 +1040,16 @@ if (!function_exists('nexa_schema_updater_registry')) {
         'sha256' => '18b42ea2d16c1f245992b27bfc0a08ae0f432e5d3308bea5d58decd4b72a2217',
         'order' => 202612030400,
       ],
+      [
+        'id' => '20261203_portal_parcelas_v1',
+        'module' => 'portal_parcelas',
+        'version' => 202612030500,
+        'label' => 'Link de consulta de parcelas v1',
+        'description' => 'Contas a Receber: link público para o cliente consultar as parcelas pelo CPF/CNPJ + data de nascimento/abertura e pagar com Pix na tela (baixa automática). Cria as tabelas portal_parcelas_tentativas, portal_parcelas_pix e portal_parcelas_pix_itens.',
+        'file' => __DIR__ . '/../db/20261203_portal_parcelas_v1.sql',
+        'sha256' => 'a2c0c911128ed3ab3170639db777e2ce0dadf889c52e86539d7aa0e94f078f7e',
+        'order' => 202612030500,
+      ],
     ];
   }
 }
