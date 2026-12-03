@@ -1020,6 +1020,16 @@ if (!function_exists('nexa_schema_updater_registry')) {
         'sha256' => '5d62d9f6a5a943f0c4544edf5bd9482375ee6cc49a9aeff8828b17d18affc186',
         'order' => 202612030200,
       ],
+      [
+        'id' => '20261203_inventario_edicao_v2',
+        'module' => 'inventario_edicao',
+        'version' => 202612030300,
+        'label' => 'Inventário - edição do custo v2',
+        'description' => 'Inventário: permite corrigir também a quantidade de cada produto e libera para edição os inventários antigos que nunca foram finalizados pelo botão Finalizar (os do fechamento contábil continuam finalizados). Aplicar depois da v1.',
+        'file' => __DIR__ . '/../db/20261203_inventario_edicao_v2.sql',
+        'sha256' => '7e591c18af1789863dcbfcb95a88b4e58e95c5abd76473066a8cb10a68df67c4',
+        'order' => 202612030300,
+      ],
     ];
   }
 }

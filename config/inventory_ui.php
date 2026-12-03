@@ -60,7 +60,7 @@ if (!function_exists('inventory_ui_handle')) {
         'generated_by_accountant_id' => (int)($actor['accountant_id'] ?? 0),
       ], $origin === 'NEXA' && (int)($actor['user_id'] ?? 0) > 0 ? (int)$actor['user_id'] : null);
       $msg = inventory_edit_ready($pdo)
-        ? 'Inventário gerado. Confira e corrija os custos; quando terminar, clique em Finalizar.'
+        ? (inventory_qty_ready($pdo) ? 'Inventário gerado. Confira e corrija os custos e as quantidades; quando terminar, clique em Finalizar.' : 'Inventário gerado. Confira e corrija os custos; quando terminar, clique em Finalizar.')
         : 'Inventário gerado e gravado.';
       return ['type' => 'redirect', 'q' => ['inv' => $id], 'msg' => $msg];
     }
@@ -107,7 +107,7 @@ if (!function_exists('inventory_ui_css')) {
 .iv .iv-btn.sm{min-height:26px;padding:3px 8px;font-size:12px}
 .iv .iv-btn[disabled]{opacity:.5;cursor:not-allowed}
 .iv-wrap{overflow:auto;border:1px solid var(--iv-line);border-radius:10px}
-.iv table.iv-table{width:100%;border-collapse:collapse;min-width:980px;margin:0;background:#fff}
+.iv table.iv-table{width:100%;border-collapse:collapse;min-width:760px;margin:0;background:#fff}
 .iv-table th{position:sticky;top:0;z-index:1;background:#f1f5f9;color:#334155;font-size:11px;text-transform:uppercase;letter-spacing:.02em;text-align:left;padding:7px 8px;border-bottom:1px solid var(--iv-line);white-space:nowrap}
 .iv-table td{padding:6px 8px;border-bottom:1px solid #eef2f7;vertical-align:middle}
 .iv-table tr:hover td{background:#f8fbff}
@@ -145,13 +145,27 @@ if (!function_exists('inventory_ui_css')) {
 .iv-chips{display:flex;gap:4px}
 .iv .iv-chip{border:1px solid var(--iv-line);background:#fff;border-radius:999px;padding:4px 10px;font:inherit;font-size:12px;font-weight:650;cursor:pointer;width:auto;min-height:0}
 .iv .iv-chip.on{background:var(--iv-dark);border-color:var(--iv-dark);color:#fff}
-.iv-save{margin-left:auto;font-size:12px;font-weight:700;color:var(--iv-muted)}
+.iv-save{font-size:12px;font-weight:700;color:var(--iv-muted)}
 .iv-save.ok{color:#059669}.iv-save.busy{color:var(--iv-blue)}.iv-save.err{color:#b91c1c}
 .iv input.iv-cost{width:118px!important;max-width:118px!important;height:28px!important;min-height:0!important;padding:3px 7px!important;text-align:right;border:1px solid #cbd5e1;border-radius:7px!important;font:inherit;font-weight:700;background:#fff;margin:0!important;box-shadow:none}
-.iv .iv-cost:focus{outline:2px solid #93c5fd;border-color:var(--iv-blue)}
-.iv .iv-cost.bad{border-color:#ef4444;background:#fef2f2}
-.iv .iv-cost.dirty{background:#eff6ff}
-.iv tr.zero .iv-cost{border-color:#f59e0b;background:#fffbeb}
+.iv .iv-cost:focus,.iv input.iv-in:focus{outline:2px solid #93c5fd;border-color:var(--iv-blue)}
+.iv input.iv-in{width:100%!important;max-width:120px!important;height:28px!important;min-height:0!important;padding:3px 7px!important;text-align:right;border:1px solid #cbd5e1;border-radius:7px!important;font:inherit;font-weight:700;background:#fff;margin:0!important;box-shadow:none}
+.iv input.iv-in.bad{border-color:#ef4444;background:#fef2f2}
+.iv input.iv-in.dirty{background:#eff6ff}
+.iv tr.zero input.iv-in[data-f=cost]{border-color:#f59e0b;background:#fffbeb}
+.iv table.iv-grid{table-layout:fixed;width:100%;min-width:0}
+.iv-grid th{position:sticky;overflow:hidden;text-overflow:ellipsis}
+.iv-grid td{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.iv-grid td.wrap{white-space:normal;overflow-wrap:anywhere}
+.iv-grid td.r .iv-orig{white-space:normal}
+.iv-rsz{position:absolute;top:0;right:0;width:7px;height:100%;cursor:col-resize;user-select:none}
+.iv-rsz:hover,.iv-rsz.on{background:rgba(36,84,214,.25)}
+.iv-colsbox{position:relative;margin-left:auto}
+.iv-colpop{position:absolute;right:0;top:calc(100% + 4px);z-index:20;background:#fff;border:1px solid var(--iv-line);border-radius:10px;box-shadow:0 12px 30px rgba(15,23,42,.18);padding:10px 12px;min-width:200px;display:grid;gap:5px}
+.iv-colpop[hidden]{display:none!important}
+.iv-colpop label{display:flex;align-items:center;gap:7px;font-weight:600;margin:0;cursor:pointer;white-space:nowrap}
+.iv .iv-colpop input{width:15px!important;height:15px!important;min-height:0!important;margin:0!important;flex:0 0 15px}
+.iv-colpop small{color:var(--iv-muted);font-size:11px;max-width:220px}
 .iv tr.edited td{background:#f0fdf4}
 .iv tr.zero td.iv-c-total{color:#b45309}
 .iv .iv-use{border:0;background:none;padding:0;color:var(--iv-blue);font:inherit;cursor:pointer;text-decoration:underline dotted;width:auto;min-height:0}
@@ -311,10 +325,12 @@ if (!function_exists('inventory_ui_render_edit')) {
     $costLabels = ['average' => 'Custo médio', 'last' => 'Último custo'];
     $excluded = json_decode((string)($inv['excluded_groups_json'] ?? '[]'), true);
     if (!is_array($excluded)) $excluded = [];
+    $qtyEdit = $editing && inventory_qty_ready($pdo);
     $edited = 0; $zero = 0;
     foreach ($items as $it) {
       $origCost = $it['original_cost'] ?? null;
-      if ($origCost !== null && (float)$origCost !== (float)$it['valuation_cost']) $edited++;
+      $origQty = $it['original_quantity'] ?? null;
+      if (($origCost !== null && (float)$origCost !== (float)$it['valuation_cost']) || ($origQty !== null && (float)$origQty !== (float)$it['quantity'])) $edited++;
       if ((float)$it['valuation_cost'] <= 0) $zero++;
     }
     $gen = (string)($inv['generated_at'] ?? '');
@@ -333,15 +349,21 @@ if (!function_exists('inventory_ui_render_edit')) {
     echo '<button type="button" class="iv-btn del" data-iv-del="' . $id . '" data-iv-name="' . inventory_ui_e((string)$inv['name']) . '">Excluir</button>';
     echo '<a class="iv-btn" href="' . inventory_ui_e($base) . '">Voltar à lista</a></div></div>';
 
-    if ($editing) echo '<div class="iv-info">Confira o <strong>Custo usado</strong> de cada produto e corrija o que estiver zerado ou errado — cada alteração é salva sozinha. Clique no último custo ou no custo médio para usá-lo. Quando terminar, clique em <strong>Finalizar</strong>: depois disso o inventário não pode mais ser editado.</div>';
-    elseif (!$ready) echo '<div class="iv-note">Para corrigir custos, aplique a atualização <strong>Inventário - edição do custo v1</strong> no Atualizador do Banco.</div>';
+    if ($editing) {
+      echo '<div class="iv-info">Confira o <strong>Custo usado</strong>' . ($qtyEdit ? ' e a <strong>Quantidade</strong>' : '') . ' de cada produto e corrija o que estiver zerado ou errado — cada alteração é salva sozinha (Enter vai para a linha de baixo). Clique no último custo ou no custo médio para usá-lo. Quando terminar, clique em <strong>Finalizar</strong>: depois disso o inventário não pode mais ser editado.</div>';
+      if (!$qtyEdit) echo '<div class="iv-note">Para corrigir também a quantidade, aplique a atualização <strong>Inventário - edição do custo v2</strong> no Atualizador do Banco.</div>';
+    } elseif (!$ready) {
+      echo '<div class="iv-note">Para corrigir custos e quantidades, aplique as atualizações <strong>Inventário - edição do custo v1</strong> e <strong>v2</strong> no Atualizador do Banco.</div>';
+    } elseif (empty($inv['finalized_at']) && !inventory_qty_ready($pdo)) {
+      echo '<div class="iv-note">Este inventário foi gravado antes da edição de custos. Para liberar a correção, aplique a atualização <strong>Inventário - edição do custo v2</strong> no Atualizador do Banco.</div>';
+    }
     if (!empty($inv['warning_message'])) echo '<div class="iv-note"><strong>Atenção ao histórico:</strong> ' . inventory_ui_e((string)$inv['warning_message']) . '</div>';
 
     echo '<div class="iv-kpis">';
     echo '<div class="iv-kpi"><span>Produtos</span><strong>' . (int)$inv['item_count'] . '</strong></div>';
-    echo '<div class="iv-kpi"><span>Quantidade total</span><strong>' . number_format((float)$inv['total_quantity'], 4, ',', '.') . '</strong></div>';
+    echo '<div class="iv-kpi"><span>Quantidade total</span><strong data-iv-k="qty">' . number_format((float)$inv['total_quantity'], 4, ',', '.') . '</strong></div>';
     echo '<div class="iv-kpi"><span>Valor total</span><strong data-iv-k="total">R$ ' . number_format((float)$inv['total_value'], 2, ',', '.') . '</strong></div>';
-    echo '<div class="iv-kpi"><span>Custos corrigidos</span><strong data-iv-k="edited">' . $edited . '</strong></div>';
+    echo '<div class="iv-kpi"><span>Produtos corrigidos</span><strong data-iv-k="edited">' . $edited . '</strong></div>';
     echo '<div class="iv-kpi' . ($zero > 0 ? ' warn' : '') . '" data-iv-kz><span>Sem custo</span><strong data-iv-k="zero">' . $zero . '</strong></div>';
     echo '</div>';
 
@@ -356,48 +378,87 @@ if (!function_exists('inventory_ui_render_edit')) {
     if (trim((string)($inv['notes'] ?? '')) !== '') echo '<div class="iv-info" style="margin:10px 0 0">' . nl2br(inventory_ui_e((string)$inv['notes'])) . '</div>';
     echo '</div>';
 
+    $cols = inventory_ui_grid_columns();
     echo '<div class="iv-card">';
     echo '<div class="iv-tools"><input type="search" data-iv-q placeholder="Pesquisar por código, produto, grupo ou NCM" autocomplete="off">';
     echo '<div class="iv-chips"><button type="button" class="iv-chip on" data-iv-f="">Todos</button><button type="button" class="iv-chip" data-iv-f="zero">Sem custo</button><button type="button" class="iv-chip" data-iv-f="edited">Corrigidos</button></div>';
     echo '<span class="iv-count" data-iv-count>' . count($items) . ' produto(s)</span>';
     if ($editing) echo '<span class="iv-save" data-iv-save>As alterações são salvas automaticamente.</span>';
+    echo '<div class="iv-colsbox"><button type="button" class="iv-btn sm" data-iv-cols>☷ Colunas</button><div class="iv-colpop" hidden><strong>Mostrar as colunas</strong>';
+    foreach ($cols as $k => $c) echo '<label><input type="checkbox" data-iv-colchk="' . inventory_ui_e($k) . '"' . ($k === 'name' ? ' disabled' : '') . ' checked> ' . inventory_ui_e($c['label']) . '</label>';
+    echo '<small>Arraste a borda do título da coluna para mudar a largura.</small><button type="button" class="iv-btn sm" data-iv-colreset>Restaurar padrão</button></div></div>';
     echo '</div>';
-    echo '<div class="iv-wrap" style="max-height:70vh"><table class="iv-table"><thead><tr><th>Código</th><th>Produto</th><th>Grupo</th><th>Un.</th><th class="r">Quantidade</th><th class="r">Último custo</th><th class="r">Custo médio</th><th class="r">Custo usado</th><th class="r">Total</th><th>Origem</th></tr></thead><tbody>';
-    if (!$items) echo '<tr><td colspan="10" class="iv-empty">Nenhum produto neste inventário.</td></tr>';
+    echo '<div class="iv-wrap" style="max-height:70vh"><table class="iv-table iv-grid"><colgroup>';
+    foreach ($cols as $k => $c) echo '<col data-col="' . inventory_ui_e($k) . '"' . ($c['w'] ? ' style="width:' . (int)$c['w'] . 'px"' : '') . '>';
+    echo '</colgroup><thead><tr>';
+    foreach ($cols as $k => $c) echo '<th data-col="' . inventory_ui_e($k) . '"' . ($c['r'] ? ' class="r"' : '') . '>' . inventory_ui_e($c['label']) . '<span class="iv-rsz" aria-hidden="true"></span></th>';
+    echo '</tr></thead><tbody>';
+    if (!$items) echo '<tr><td colspan="' . count($cols) . '" class="iv-empty">Nenhum produto neste inventário.</td></tr>';
+    $cell = static function (string $field, float $value, ?float $orig, int $dec, string $prefix, bool $editable): string {
+      $isEdited = $orig !== null && $orig !== $value;
+      $fmt = static fn(float $v): string => number_format($v, $dec, ',', '.');
+      $plain = static fn(float $v): string => $field === 'qty' ? inventory_ui_qty_text($v) : inventory_ui_cost_text($v);
+      if (!$editable) {
+        $h = '<strong>' . $prefix . $fmt($value) . '</strong>';
+        if ($isEdited) $h .= '<span class="iv-orig">corrigido (gerado: ' . $prefix . inventory_ui_e($fmt((float)$orig)) . ')</span>';
+        return $h;
+      }
+      return '<input class="iv-in" data-f="' . $field . '" inputmode="decimal" value="' . inventory_ui_e($plain($value)) . '" aria-label="' . ($field === 'qty' ? 'Quantidade' : 'Custo usado') . '">'
+        . '<span class="iv-orig" data-f="' . $field . '"' . ($isEdited ? '' : ' hidden') . '>gerado: ' . $prefix . '<b data-o>' . ($orig !== null ? inventory_ui_e($fmt($orig)) : '') . '</b><button type="button" class="iv-undo" data-f="' . $field . '" data-v="' . ($orig !== null ? inventory_ui_e($plain($orig)) : '') . '">desfazer</button></span>';
+    };
     foreach ($items as $it) {
       $iid = (int)$it['id'];
       $cost = (float)$it['valuation_cost'];
-      $orig = array_key_exists('original_cost', $it) && $it['original_cost'] !== null ? (float)$it['original_cost'] : null;
-      $isEdited = $orig !== null && $orig !== $cost;
-      $isZero = $cost <= 0;
+      $qty = (float)$it['quantity'];
+      $orig = ($it['original_cost'] ?? null) !== null ? (float)$it['original_cost'] : null;
+      $origQ = ($it['original_quantity'] ?? null) !== null ? (float)$it['original_quantity'] : null;
+      $isEdited = ($orig !== null && $orig !== $cost) || ($origQ !== null && $origQ !== $qty);
       $search = mb_strtolower(implode(' ', [(string)$it['product_code'], (string)$it['product_name'], (string)$it['product_group'], (string)$it['ncm']]), 'UTF-8');
-      $cls = trim(($isZero ? 'zero ' : '') . ($isEdited ? 'edited' : ''));
+      $cls = trim(($cost <= 0 ? 'zero ' : '') . ($isEdited ? 'edited' : ''));
       echo '<tr data-id="' . $iid . '" data-s="' . inventory_ui_e($search) . '"' . ($cls !== '' ? ' class="' . $cls . '"' : '') . '>';
-      echo '<td class="nw">' . inventory_ui_e((string)$it['product_code']) . '</td>';
-      echo '<td><strong>' . inventory_ui_e((string)$it['product_name']) . '</strong>' . (trim((string)$it['ncm']) !== '' ? '<small>NCM ' . inventory_ui_e((string)$it['ncm']) . '</small>' : '') . '</td>';
+      echo '<td>' . inventory_ui_e((string)$it['product_code']) . '</td>';
+      echo '<td class="wrap"><strong>' . inventory_ui_e((string)$it['product_name']) . '</strong>' . (trim((string)$it['ncm']) !== '' ? '<small>NCM ' . inventory_ui_e((string)$it['ncm']) . '</small>' : '') . '</td>';
       echo '<td>' . inventory_ui_e((string)$it['product_group']) . '</td>';
       echo '<td>' . inventory_ui_e((string)$it['unit']) . '</td>';
-      echo '<td class="r" data-q="' . inventory_ui_e((string)(float)$it['quantity']) . '">' . number_format((float)$it['quantity'], 4, ',', '.') . '</td>';
+      echo '<td class="r">' . $cell('qty', $qty, $origQ, 4, '', $qtyEdit) . '</td>';
       foreach (['last_cost', 'average_cost'] as $k) {
         $v = (float)$it[$k];
         $txt = 'R$ ' . number_format($v, 4, ',', '.');
         echo '<td class="r">' . ($editing && $v > 0 ? '<button type="button" class="iv-use" data-v="' . inventory_ui_e(inventory_ui_cost_text($v)) . '" title="Usar este custo">' . $txt . '</button>' : $txt) . '</td>';
       }
-      echo '<td class="r">';
-      if ($editing) {
-        echo '<input class="iv-cost" inputmode="decimal" value="' . inventory_ui_e(inventory_ui_cost_text($cost)) . '" aria-label="Custo usado">';
-        echo '<span class="iv-orig"' . ($isEdited ? '' : ' hidden') . '>gerado: R$ <b data-o>' . ($orig !== null ? inventory_ui_e(number_format($orig, 4, ',', '.')) : '') . '</b><button type="button" class="iv-undo" data-v="' . ($orig !== null ? inventory_ui_e(inventory_ui_cost_text($orig)) : '') . '">desfazer</button></span>';
-      } else {
-        echo '<strong>R$ ' . number_format($cost, 4, ',', '.') . '</strong>';
-        if ($isEdited) echo '<span class="iv-orig">corrigido (gerado: R$ ' . inventory_ui_e(number_format((float)$orig, 4, ',', '.')) . ')</span>';
-      }
-      echo '</td>';
+      echo '<td class="r">' . $cell('cost', $cost, $orig, 4, 'R$ ', $editing) . '</td>';
       echo '<td class="r iv-c-total"><strong>R$ ' . number_format((float)$it['total_value'], 2, ',', '.') . '</strong></td>';
       $src = (string)$it['stock_source'] . '/' . (string)$it['cost_source'];
-      echo '<td><span class="iv-badge ' . (strpos($src, 'ATUAL') !== false ? 'muted' : 'fin') . '">' . inventory_ui_e($src) . '</span></td>';
+      echo '<td><span class="iv-badge ' . (strpos($src, 'ATUAL') !== false ? 'muted' : 'fin') . '" title="Estoque/custo: HISTORICO/MOVIMENTO = da data do inventário; ATUAL = valor atual do cadastro">' . inventory_ui_e($src) . '</span></td>';
       echo '</tr>';
     }
     echo '</tbody></table></div></div>';
+  }
+}
+
+if (!function_exists('inventory_ui_grid_columns')) {
+  /** Colunas da grade de itens: chave => rótulo, largura padrão (0 = o que sobrar) e alinhamento à direita. */
+  function inventory_ui_grid_columns(): array {
+    return [
+      'code' => ['label' => 'Código', 'w' => 80, 'r' => false],
+      'name' => ['label' => 'Produto', 'w' => 0, 'r' => false],
+      'group' => ['label' => 'Grupo', 'w' => 110, 'r' => false],
+      'unit' => ['label' => 'Un.', 'w' => 50, 'r' => false],
+      'qty' => ['label' => 'Quantidade', 'w' => 120, 'r' => true],
+      'last' => ['label' => 'Último custo', 'w' => 105, 'r' => true],
+      'avg' => ['label' => 'Custo médio', 'w' => 105, 'r' => true],
+      'cost' => ['label' => 'Custo usado', 'w' => 130, 'r' => true],
+      'total' => ['label' => 'Total', 'w' => 115, 'r' => true],
+      'origin' => ['label' => 'Origem', 'w' => 115, 'r' => false],
+    ];
+  }
+}
+if (!function_exists('inventory_ui_qty_text')) {
+  /** Quantidade para o campo de edição: vírgula decimal, sem milhar, sem zeros sobrando. */
+  function inventory_ui_qty_text(float $v): string {
+    $s = number_format($v, 4, ',', '');
+    $s = rtrim(rtrim($s, '0'), ',');
+    return $s === '-0' || $s === '' ? '0' : $s;
   }
 }
 
@@ -438,7 +499,39 @@ if (!function_exists('inventory_ui_render_js')) {
   });
   var gen=root.querySelector('form[data-iv-gen]');
   if(gen)gen.addEventListener('submit',function(){var b=gen.querySelector('button[type=submit]');setTimeout(function(){b.disabled=true;b.textContent='Gerando o inventário... aguarde';},0);});
-  // Edição dos custos
+  // Grade: esconder colunas e mudar a largura (guardado no navegador).
+  var grid=root.querySelector('table.iv-grid'),GK='nexa_inv_grid_v1';
+  if(grid){
+    var defs={};grid.querySelectorAll('colgroup col').forEach(function(c){defs[c.getAttribute('data-col')]=c.style.width||'';});
+    var keys=Object.keys(defs),pref={hidden:[],w:{}};
+    try{var sv=JSON.parse(localStorage.getItem(GK)||'null');if(sv&&typeof sv==='object'){pref.hidden=Array.isArray(sv.hidden)?sv.hidden:[];pref.w=sv.w&&typeof sv.w==='object'?sv.w:{};}}catch(e){}
+    var st=document.createElement('style');document.head.appendChild(st);
+    var cg=grid.querySelector('colgroup');
+    function savePref(){try{localStorage.setItem(GK,JSON.stringify(pref));}catch(e){}}
+    function layout(){
+      var css=[];cg.innerHTML='';
+      keys.forEach(function(k,i){
+        if(k!=='name'&&pref.hidden.indexOf(k)>=0){css.push('.iv-grid th:nth-child('+(i+1)+'),.iv-grid td:nth-child('+(i+1)+'){display:none}');return;}
+        var c=document.createElement('col');c.setAttribute('data-col',k);var w=pref.w[k]?pref.w[k]+'px':defs[k];if(w)c.style.width=w;cg.appendChild(c);
+      });
+      st.textContent=css.join('\n');
+      root.querySelectorAll('[data-iv-colchk]').forEach(function(ch){ch.checked=pref.hidden.indexOf(ch.getAttribute('data-iv-colchk'))<0;});
+    }
+    layout();
+    var cb=root.querySelector('[data-iv-cols]'),pop=root.querySelector('.iv-colpop');
+    if(cb)cb.addEventListener('click',function(e){e.stopPropagation();pop.hidden=!pop.hidden;});
+    document.addEventListener('click',function(e){if(pop&&!pop.hidden&&!e.target.closest('.iv-colsbox'))pop.hidden=true;});
+    root.querySelectorAll('[data-iv-colchk]').forEach(function(ch){ch.addEventListener('change',function(){var k=ch.getAttribute('data-iv-colchk');pref.hidden=pref.hidden.filter(function(x){return x!==k;});if(!ch.checked)pref.hidden.push(k);savePref();layout();});});
+    var rs=root.querySelector('[data-iv-colreset]');if(rs)rs.addEventListener('click',function(){pref={hidden:[],w:{}};savePref();layout();});
+    grid.querySelectorAll('.iv-rsz').forEach(function(h){h.addEventListener('mousedown',function(e){
+      e.preventDefault();e.stopPropagation();var th=h.parentNode,k=th.getAttribute('data-col'),x0=e.clientX,w0=th.getBoundingClientRect().width,
+        z=th.offsetWidth?w0/th.offsetWidth:1;h.classList.add('on');
+      function mv(ev){var w=Math.max(28,Math.round((w0+(ev.clientX-x0))/(z||1)));pref.w[k]=w;var c=cg.querySelector('col[data-col="'+k+'"]');if(c)c.style.width=w+'px';}
+      function up(){document.removeEventListener('mousemove',mv);document.removeEventListener('mouseup',up);h.classList.remove('on');savePref();}
+      document.addEventListener('mousemove',mv);document.addEventListener('mouseup',up);
+    });});
+  }
+  // Edição do custo e da quantidade
   var card=root.querySelector('[data-iv-edit]');
   var editable=card&&card.hasAttribute('data-iv-editable');
   var invId=card?card.getAttribute('data-iv-edit'):'';
@@ -451,11 +544,14 @@ if (!function_exists('inventory_ui_render_js')) {
   if(!editable)return;
   var save=root.querySelector('[data-iv-save]'),hidden={};
   root.querySelectorAll('#ivFinModal input[type=hidden]').forEach(function(i){if(i.name!=='action'&&i.name!=='inventory_id')hidden[i.name]=i.value;});
+  function qtyText(n){var s=Number(n).toFixed(4).replace('.',',').replace(/0+$/,'').replace(/,$/,'');return s==='-0'||s===''?'0':s;}
+  function parseQty(v){v=String(v||'').replace(/\s/g,'');var neg=v.charAt(0)==='-';if(neg)v=v.slice(1);var n=parse(v);return n===null?null:(neg?-n:n);}
   function status(t,c){if(!save)return;save.textContent=t;save.className='iv-save '+(c||'');}
   function pending(){return busy||Object.keys(queue).length>0;}
   function schedule(){clearTimeout(timer);timer=setTimeout(send,450);status('Salvando...','busy');}
   function done(ok){var w=waiters;waiters=[];w.forEach(function(fn){fn(ok);});}
   function flush(cb){if(!pending()){cb(!failed);return;}waiters.push(cb);clearTimeout(timer);send();}
+  function setOrig(r,f,orig,cur){var o=r.querySelector('.iv-orig[data-f="'+f+'"]');if(!o)return false;var ed=orig!==null&&orig!==cur;o.hidden=!ed;if(orig!==null){o.querySelector('[data-o]').textContent=fmt(orig,4);o.querySelector('.iv-undo').setAttribute('data-v',f==='qty'?qtyText(orig):costText(orig));}return ed;}
   function send(){
     if(busy)return; var keys=Object.keys(queue); if(!keys.length){done(!failed);return;}
     var batch=queue; queue={}; busy=true; status('Salvando...','busy');
@@ -467,26 +563,29 @@ if (!function_exists('inventory_ui_render_js')) {
         if(!j||!j.ok)throw new Error((j&&j.error)||'Não foi possível salvar.');
         failed=false;
         var items=j.data.items||{};
-        Object.keys(items).forEach(function(id){var r=root.querySelector('tr[data-id="'+id+'"]');if(!r)return;var it=items[id],inp=r.querySelector('.iv-cost');if(inp&&!(id in queue)){inp.value=costText(it.cost);inp.classList.remove('dirty','bad');}
+        Object.keys(items).forEach(function(id){var r=root.querySelector('tr[data-id="'+id+'"]');if(!r)return;var it=items[id],pend=queue[id]||{};
+          var ic=r.querySelector('input.iv-in[data-f=cost]'),iq=r.querySelector('input.iv-in[data-f=qty]');
+          if(ic&&!('cost' in pend)){ic.value=costText(it.cost);ic.classList.remove('dirty','bad');}
+          if(iq&&!('qty' in pend)){iq.value=qtyText(it.qty);iq.classList.remove('dirty','bad');}
           r.querySelector('.iv-c-total strong').textContent='R$ '+fmt(it.total,2);
-          var ed=it.original!==null&&it.original!==it.cost;r.classList.toggle('edited',ed);r.classList.toggle('zero',it.cost<=0);
-          var o=r.querySelector('.iv-orig');if(o){o.hidden=!ed;if(it.original!==null){o.querySelector('[data-o]').textContent=fmt(it.original,4);o.querySelector('.iv-undo').setAttribute('data-v',costText(it.original));}}});
+          var e1=setOrig(r,'cost',it.original,it.cost),e2=setOrig(r,'qty',it.original_qty,it.qty);
+          r.classList.toggle('edited',e1||e2);r.classList.toggle('zero',it.cost<=0);});
         var k=function(n){return root.querySelector('[data-iv-k="'+n+'"]');};
-        k('total').textContent='R$ '+fmt(j.data.total_value,2);k('edited').textContent=j.data.edited_count;k('zero').textContent=j.data.zero_cost_count;
+        k('total').textContent='R$ '+fmt(j.data.total_value,2);k('qty').textContent=fmt(j.data.total_quantity,4);k('edited').textContent=j.data.edited_count;k('zero').textContent=j.data.zero_cost_count;
         var kz=root.querySelector('[data-iv-kz]');if(kz)kz.classList.toggle('warn',j.data.zero_cost_count>0);
         if(Object.keys(queue).length){send();return;}
         status('Todas as alterações foram salvas ✓','ok');done(true);
       })
-      .catch(function(e){busy=false;failed=true;for(var id in batch){if(!(id in queue)){var r=root.querySelector('tr[data-id="'+id+'"] .iv-cost');if(r)r.classList.add('bad');}}status('Erro: '+e.message+' Corrija o valor e tente de novo.','err');done(false);});
+      .catch(function(e){busy=false;failed=true;for(var id in batch){for(var f in batch[id]){if(!(queue[id]&&f in queue[id])){var r=root.querySelector('tr[data-id="'+id+'"] input.iv-in[data-f="'+f+'"]');if(r)r.classList.add('bad');}}}status('Erro: '+e.message+' Corrija o valor e tente de novo.','err');done(false);});
   }
   function change(inp){
-    var r=inp.closest('tr'),v=parse(inp.value);
-    if(v===null){inp.classList.add('bad');status('Custo inválido. Use números, ex.: 12,50.','err');return;}
-    inp.classList.remove('bad');inp.classList.add('dirty');queue[r.getAttribute('data-id')]=String(v);schedule();
+    var r=inp.closest('tr'),f=inp.getAttribute('data-f'),v=f==='qty'?parseQty(inp.value):parse(inp.value);
+    if(v===null){inp.classList.add('bad');status(f==='qty'?'Quantidade inválida. Use números, ex.: 10 ou 2,5.':'Custo inválido. Use números, ex.: 12,50.','err');return;}
+    inp.classList.remove('bad');inp.classList.add('dirty');var id=r.getAttribute('data-id');queue[id]=queue[id]||{};queue[id][f]=String(v);schedule();
   }
-  root.addEventListener('change',function(e){if(e.target.classList.contains('iv-cost'))change(e.target);});
-  root.addEventListener('keydown',function(e){if(e.key!=='Enter'||!e.target.classList.contains('iv-cost'))return;e.preventDefault();var list=rows.filter(function(r){return !r.hidden;}).map(function(r){return r.querySelector('.iv-cost');});var i=list.indexOf(e.target);if(i>=0&&list[i+1]){list[i+1].focus();list[i+1].select();}else e.target.blur();});
-  root.addEventListener('click',function(e){var b=e.target.closest('.iv-use,.iv-undo');if(!b)return;var inp=b.closest('tr').querySelector('.iv-cost');if(!inp)return;inp.value=b.getAttribute('data-v');change(inp);});
+  root.addEventListener('change',function(e){if(e.target.classList.contains('iv-in'))change(e.target);});
+  root.addEventListener('keydown',function(e){if(e.key!=='Enter'||!e.target.classList.contains('iv-in'))return;e.preventDefault();var f=e.target.getAttribute('data-f');var list=rows.filter(function(r){return !r.hidden;}).map(function(r){return r.querySelector('input.iv-in[data-f="'+f+'"]');});var i=list.indexOf(e.target);if(i>=0&&list[i+1]){list[i+1].focus();list[i+1].select();}else e.target.blur();});
+  root.addEventListener('click',function(e){var b=e.target.closest('.iv-use,.iv-undo');if(!b)return;var f=b.getAttribute('data-f')||'cost';var inp=b.closest('tr').querySelector('input.iv-in[data-f="'+f+'"]');if(!inp)return;inp.value=b.getAttribute('data-v');change(inp);});
   window.addEventListener('beforeunload',function(e){if(!leaving&&pending()){e.preventDefault();e.returnValue='';}});
 })();
 </script>

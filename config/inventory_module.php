@@ -341,7 +341,7 @@ if (!function_exists('inventory_list')) {
     inventory_ensure_schema($pdo);
     $limit = max(1,min(300,$limit));
     $extra = inventory_edit_ready($pdo)
-      ? ",(SELECT COUNT(*) FROM fiscal_inventory_items i WHERE i.company_id=f.company_id AND i.inventory_id=f.id AND i.original_cost IS NOT NULL AND i.original_cost<>i.valuation_cost) AS edited_count
+      ? ",(SELECT COUNT(*) FROM fiscal_inventory_items i WHERE i.company_id=f.company_id AND i.inventory_id=f.id AND ((i.original_cost IS NOT NULL AND i.original_cost<>i.valuation_cost)" . (inventory_qty_ready($pdo) ? ' OR (i.original_quantity IS NOT NULL AND i.original_quantity<>i.quantity)' : '') . ")) AS edited_count
          ,(SELECT COUNT(*) FROM fiscal_inventory_items i WHERE i.company_id=f.company_id AND i.inventory_id=f.id AND i.valuation_cost<=0) AS zero_cost_count"
       : '';
     $st = $pdo->prepare("SELECT f.*{$extra} FROM fiscal_inventories f WHERE f.company_id=? ORDER BY f.generated_at DESC,f.id DESC LIMIT {$limit}");
@@ -481,56 +481,99 @@ if (!function_exists('inventory_lock_editable')) {
     return $inv;
   }
 }
+if (!function_exists('inventory_qty_ready')) {
+  /** Correção da quantidade (migração 20261203_inventario_edicao_v2: original_quantity). */
+  function inventory_qty_ready(PDO $pdo): bool {
+    static $ready = null;
+    if ($ready !== null) return $ready;
+    try { $ready = inventory_edit_ready($pdo) && fiscal_column_exists($pdo, 'fiscal_inventory_items', 'original_quantity'); } catch (Throwable $e) { $ready = false; }
+    return $ready;
+  }
+}
+if (!function_exists('inventory_parse_qty')) {
+  /** Quantidade: aceita negativo, "1.234,5" ou "1234.5". Devolve string com até 4 casas ou null. */
+  function inventory_parse_qty($value): ?string {
+    $v = str_replace(' ', '', trim((string)$value));
+    $neg = false;
+    if ($v !== '' && $v[0] === '-') { $neg = true; $v = substr($v, 1); }
+    $c = inventory_parse_cost($v);
+    if ($c === null) return null;
+    if ((float)$c > 999999999) return null;
+    return ($neg && (float)$c != 0.0 ? '-' : '') . $c;
+  }
+}
 if (!function_exists('inventory_update_costs')) {
   /**
-   * Corrige o "Custo usado" de itens de um inventário EM_EDICAO. $changes = [item_id => custo].
-   * Guarda o custo gerado em original_cost (na 1ª correção; voltar ao valor gerado limpa a marca),
-   * recalcula o total do item (quantidade × custo, 2 casas) e o total do inventário.
+   * Corrige itens de um inventário EM_EDICAO. $changes = [item_id => custo] ou [item_id => ['cost'=>..., 'qty'=>...]].
+   * Guarda o valor gerado em original_cost/original_quantity (na 1ª correção; voltar ao valor gerado limpa a marca),
+   * recalcula o total do item (quantidade × custo, 2 casas) e os totais do inventário.
    */
   function inventory_update_costs(PDO $pdo, int $companyId, int $inventoryId, array $changes, string $actorName): array {
     if (!inventory_edit_ready($pdo)) throw new RuntimeException('Aplique a atualização "Inventário - edição do custo" no Atualizador do Banco.');
     if (!$changes) throw new RuntimeException('Nenhuma alteração recebida.');
     if (count($changes) > 2000) throw new RuntimeException('Envie no máximo 2.000 alterações por vez.');
+    $qtyReady = inventory_qty_ready($pdo);
     $clean = [];
-    foreach ($changes as $itemId => $cost) {
+    foreach ($changes as $itemId => $chg) {
       $itemId = (int)$itemId;
       if ($itemId <= 0) continue;
-      $c = inventory_parse_cost($cost);
-      if ($c === null) throw new RuntimeException('Custo inválido: "' . inventory_text((string)$cost, 30) . '". Use números, ex.: 12,50.');
-      if ((float)$c > 999999999) throw new RuntimeException('Custo muito alto: ' . $c . '.');
-      $clean[$itemId] = $c;
+      if (!is_array($chg)) $chg = ['cost' => $chg];
+      $row = [];
+      if (array_key_exists('cost', $chg)) {
+        $c = inventory_parse_cost($chg['cost']);
+        if ($c === null) throw new RuntimeException('Custo inválido: "' . inventory_text((string)$chg['cost'], 30) . '". Use números, ex.: 12,50.');
+        if ((float)$c > 999999999) throw new RuntimeException('Custo muito alto: ' . $c . '.');
+        $row['cost'] = $c;
+      }
+      if (array_key_exists('qty', $chg)) {
+        if (!$qtyReady) throw new RuntimeException('Para corrigir a quantidade, aplique a atualização "Inventário - edição do custo v2" no Atualizador do Banco.');
+        $q = inventory_parse_qty($chg['qty']);
+        if ($q === null) throw new RuntimeException('Quantidade inválida: "' . inventory_text((string)$chg['qty'], 30) . '". Use números, ex.: 10 ou 2,5.');
+        $row['qty'] = $q;
+      }
+      if ($row) $clean[$itemId] = $row;
     }
     if (!$clean) throw new RuntimeException('Nenhuma alteração válida recebida.');
     $actorName = inventory_text($actorName, 160);
     $pdo->beginTransaction();
     try {
       inventory_lock_editable($pdo, $companyId, $inventoryId);
-      // A ordem do SET importa: original_cost é calculado com o valuation_cost ainda antigo.
-      $up = $pdo->prepare('UPDATE fiscal_inventory_items SET
+      // A ordem do SET importa (MySQL aplica da esquerda para a direita): o original é guardado com o valor ainda antigo
+      // e o total é calculado depois de trocar custo/quantidade.
+      $upCost = $pdo->prepare('UPDATE fiscal_inventory_items SET
           original_cost = CASE WHEN COALESCE(original_cost, valuation_cost) = ? THEN NULL ELSE COALESCE(original_cost, valuation_cost) END,
-          valuation_cost = ?, total_value = ROUND(quantity * ?, 2), cost_edited_at = NOW(), cost_edited_by = ?
+          valuation_cost = ?, cost_edited_at = NOW(), cost_edited_by = ?
         WHERE company_id=? AND inventory_id=? AND id=?');
-      $missing = 0;
-      foreach ($clean as $itemId => $c) {
-        $up->execute([$c, $c, $c, $actorName !== '' ? $actorName : null, $companyId, $inventoryId, $itemId]);
-        if ($up->rowCount() === 0) {
-          $chk = $pdo->prepare('SELECT COUNT(*) FROM fiscal_inventory_items WHERE company_id=? AND inventory_id=? AND id=?');
-          $chk->execute([$companyId, $inventoryId, $itemId]);
-          if ((int)$chk->fetchColumn() === 0) $missing++;
-        }
+      $upQty = $qtyReady ? $pdo->prepare('UPDATE fiscal_inventory_items SET
+          original_quantity = CASE WHEN COALESCE(original_quantity, quantity) = ? THEN NULL ELSE COALESCE(original_quantity, quantity) END,
+          quantity = ?, cost_edited_at = NOW(), cost_edited_by = ?
+        WHERE company_id=? AND inventory_id=? AND id=?') : null;
+      $upTotal = $pdo->prepare('UPDATE fiscal_inventory_items SET total_value = ROUND(quantity * valuation_cost, 2) WHERE company_id=? AND inventory_id=? AND id=?');
+      $chk = $pdo->prepare('SELECT COUNT(*) FROM fiscal_inventory_items WHERE company_id=? AND inventory_id=? AND id=?');
+      $by = $actorName !== '' ? $actorName : null;
+      foreach ($clean as $itemId => $row) {
+        $chk->execute([$companyId, $inventoryId, $itemId]);
+        if ((int)$chk->fetchColumn() === 0) throw new RuntimeException('Item não pertence a este inventário.');
+        if (isset($row['cost'])) $upCost->execute([$row['cost'], $row['cost'], $by, $companyId, $inventoryId, $itemId]);
+        if (isset($row['qty']) && $upQty) $upQty->execute([$row['qty'], $row['qty'], $by, $companyId, $inventoryId, $itemId]);
+        $upTotal->execute([$companyId, $inventoryId, $itemId]);
       }
-      if ($missing > 0) throw new RuntimeException('Item não pertence a este inventário.');
-      $pdo->prepare('UPDATE fiscal_inventories SET total_value=(SELECT COALESCE(ROUND(SUM(i.total_value),2),0) FROM fiscal_inventory_items i WHERE i.company_id=? AND i.inventory_id=?),updated_at=NOW() WHERE company_id=? AND id=?')
-        ->execute([$companyId, $inventoryId, $companyId, $inventoryId]);
+      $pdo->prepare('UPDATE fiscal_inventories SET
+          total_value=(SELECT COALESCE(ROUND(SUM(i.total_value),2),0) FROM fiscal_inventory_items i WHERE i.company_id=? AND i.inventory_id=?),
+          total_quantity=(SELECT COALESCE(SUM(i.quantity),0) FROM fiscal_inventory_items i WHERE i.company_id=? AND i.inventory_id=?),
+          updated_at=NOW() WHERE company_id=? AND id=?')
+        ->execute([$companyId, $inventoryId, $companyId, $inventoryId, $companyId, $inventoryId]);
       $ids = array_keys($clean);
-      $st = $pdo->prepare('SELECT id,valuation_cost,total_value,original_cost FROM fiscal_inventory_items WHERE company_id=? AND inventory_id=? AND id IN (' . implode(',', array_fill(0, count($ids), '?')) . ')');
+      $st = $pdo->prepare('SELECT id,quantity,valuation_cost,total_value,original_cost' . ($qtyReady ? ',original_quantity' : '') . ' FROM fiscal_inventory_items WHERE company_id=? AND inventory_id=? AND id IN (' . implode(',', array_fill(0, count($ids), '?')) . ')');
       $st->execute(array_merge([$companyId, $inventoryId], $ids));
       $items = [];
       foreach ($st->fetchAll(PDO::FETCH_ASSOC) ?: [] as $r) {
         $items[(int)$r['id']] = [
           'cost' => (float)$r['valuation_cost'],
+          'qty' => (float)$r['quantity'],
           'total' => (float)$r['total_value'],
           'original' => $r['original_cost'] === null ? null : (float)$r['original_cost'],
+          'original_qty' => ($r['original_quantity'] ?? null) === null ? null : (float)$r['original_quantity'],
         ];
       }
       $tot = inventory_edit_totals($pdo, $companyId, $inventoryId);
@@ -544,13 +587,14 @@ if (!function_exists('inventory_update_costs')) {
 }
 if (!function_exists('inventory_edit_totals')) {
   function inventory_edit_totals(PDO $pdo, int $companyId, int $inventoryId): array {
-    $st = $pdo->prepare('SELECT COALESCE(SUM(total_value),0) tv,
-        SUM(CASE WHEN original_cost IS NOT NULL AND original_cost<>valuation_cost THEN 1 ELSE 0 END) ed,
+    $qtyEdited = inventory_qty_ready($pdo) ? ' OR (original_quantity IS NOT NULL AND original_quantity<>quantity)' : '';
+    $st = $pdo->prepare("SELECT COALESCE(SUM(total_value),0) tv, COALESCE(SUM(quantity),0) tq,
+        SUM(CASE WHEN (original_cost IS NOT NULL AND original_cost<>valuation_cost){$qtyEdited} THEN 1 ELSE 0 END) ed,
         SUM(CASE WHEN valuation_cost<=0 THEN 1 ELSE 0 END) zc
-      FROM fiscal_inventory_items WHERE company_id=? AND inventory_id=?');
+      FROM fiscal_inventory_items WHERE company_id=? AND inventory_id=?");
     $st->execute([$companyId, $inventoryId]);
     $r = $st->fetch(PDO::FETCH_ASSOC) ?: [];
-    return ['total_value' => round((float)($r['tv'] ?? 0), 2), 'edited_count' => (int)($r['ed'] ?? 0), 'zero_cost_count' => (int)($r['zc'] ?? 0)];
+    return ['total_value' => round((float)($r['tv'] ?? 0), 2), 'total_quantity' => round((float)($r['tq'] ?? 0), 4), 'edited_count' => (int)($r['ed'] ?? 0), 'zero_cost_count' => (int)($r['zc'] ?? 0)];
   }
 }
 if (!function_exists('inventory_finalize')) {
