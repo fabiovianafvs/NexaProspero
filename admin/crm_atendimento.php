@@ -6,7 +6,9 @@ $cid=crm_company_id();$uid=crm_user_id();$id=max(0,(int)($_GET['id']??$_POST['id
 $fromMobile=((string)($_GET['from']??$_POST['from']??''))==='mobile';
 $returnTo=trim((string)($_GET['return_to']??$_POST['return_to']??''));
 if($fromMobile){if($returnTo===''||!preg_match('#^crm_atendimento_mobile(?:_lista)?\.php(?:\?.*)?$#',$returnTo))$returnTo='crm_atendimento_mobile_lista.php';}else{$returnTo='crm_atendimentos.php';}
-$originQuery=$fromMobile?'&from=mobile&return_to='.rawurlencode($returnTo):'';
+// Aberto pelo Kanban (from=kanban): "← Voltar" e o salvar voltam para a lista com o Kanban aberto.
+$fromKanban=!$fromMobile&&((string)($_GET['from']??$_POST['from']??''))==='kanban';if($fromKanban)$returnTo='crm_atendimentos.php?kanban=1';
+$originQuery=$fromMobile?'&from=mobile&return_to='.rawurlencode($returnTo):($fromKanban?'&from=kanban':'');
 $statuses=crm_statuses($pdo,$cid,true);$types=crm_types($pdo,$cid,true);$users=crm_users($pdo,$cid,true);
 $firstStatus=(int)($statuses[0]['id']??0);$firstType=(int)($types[0]['id']??0);
 $row=$id>0?crm_attendance($pdo,$cid,$id):[];if($id>0&&!$row){http_response_code(404);exit('Atendimento não encontrado.');}
@@ -31,7 +33,7 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
       $pdo->prepare($sql)->execute([$cid,$personId?:null,$customerName?:null,$phone?:null,$document?:null,$email?:null,$address?:null,$statusId?:null,$typeId?:null,$request,$temperature,$state,$state==='PENDENTE'?$pendingReason:null,$nextDate?:null,$responsible,$uid,$state==='CONCLUIDO'?$uid:null,$state==='CONCLUIDO'?date('Y-m-d H:i:s'):null]);$id=(int)$pdo->lastInsertId();$moveText='Atendimento criado.';
     }
     $pdo->prepare('INSERT INTO crm_attendance_moves(company_id,attendance_id,movement_text,lead_temperature,state_result,pending_reason,next_contact_date,responsible_user_id,created_by,created_at) VALUES(?,?,?,?,?,?,?,?,?,NOW())')->execute([$cid,$id,$moveText,$temperature,$state,$state==='PENDENTE'?$pendingReason:null,$nextDate?:null,$responsible,$uid]);
-    $pdo->commit();if($fromMobile){$sep=str_contains($returnTo,'?')?'&':'?';header('Location: '.$returnTo.$sep.'saved=1');}else{header('Location: crm_atendimentos.php');}exit;
+    $pdo->commit();if($fromMobile){$sep=str_contains($returnTo,'?')?'&':'?';header('Location: '.$returnTo.$sep.'saved=1');}else{header('Location: '.$returnTo);}exit;
   }catch(Throwable $e){if($pdo->inTransaction())$pdo->rollBack();$err=$e->getMessage();$data=array_merge($data,$_POST);}
 }
 $row=$id>0?crm_attendance($pdo,$cid,$id):$data;$moves=$id>0?crm_moves($pdo,$cid,$id):[];
@@ -57,7 +59,7 @@ crm_page_start($id>0?'CRM - Atendimento #'.$id:'CRM - Novo Atendimento',$fromMob
 <div class="crm-field"><label>Responsável</label><strong><?=crm_e(trim((string)$row['responsible_name'])?:'—')?></strong></div><div class="crm-field"><label>Próximo contato</label><strong><?=crm_e(crm_date($row['next_contact_date']))?></strong></div><div class="crm-field crm-span2"><label>Motivo da pendência</label><div><?=crm_e(trim((string)$row['pending_reason'])?:'—')?></div></div><div class="crm-field crm-span4"><label>Solicitação</label><div style="white-space:pre-wrap"><?=crm_e($row['request_text'])?></div></div>
 </div></div></div>
 <?php else:?>
-<form method="post"><input type="hidden" name="csrf" value="<?=crm_e(crm_csrf_token())?>"><input type="hidden" name="id" value="<?=$id?>"><?php if($fromMobile):?><input type="hidden" name="from" value="mobile"><input type="hidden" name="return_to" value="<?=crm_e($returnTo)?>"><?php endif;?><input type="hidden" id="crmPersonId" name="person_id" value="<?=(int)($data['person_id']??$row['person_id']??0)?>">
+<form method="post"><input type="hidden" name="csrf" value="<?=crm_e(crm_csrf_token())?>"><input type="hidden" name="id" value="<?=$id?>"><?php if($fromMobile):?><input type="hidden" name="from" value="mobile"><input type="hidden" name="return_to" value="<?=crm_e($returnTo)?>"><?php elseif($fromKanban):?><input type="hidden" name="from" value="kanban"><?php endif;?><input type="hidden" id="crmPersonId" name="person_id" value="<?=(int)($data['person_id']??$row['person_id']??0)?>">
 <div class="crm-card"><div class="crm-card-head">Cliente / Contato <span class="crm-muted">Selecione um cliente cadastrado ou informe os dados avulsos.</span></div><div class="crm-card-body"><div class="crm-form-grid">
 <div class="crm-field crm-span2"><label>Cliente / Nome</label><div class="crm-actions" style="flex-wrap:nowrap"><input id="crmCustomerName" name="customer_name" value="<?=crm_e($data['customer_name']??$row['customer_name']??'')?>" placeholder="Nome avulso ou cliente selecionado" autocomplete="off"><button class="crm-btn" type="button" id="crmPeopleOpen" title="Buscar cliente (F8)">Buscar (F8)</button><button class="crm-btn" type="button" id="crmPeopleClear">Limpar vínculo</button></div></div><div class="crm-field"><label>Telefone</label><input id="crmPhone" name="phone" value="<?=crm_e($data['phone']??$row['phone']??'')?>" autocomplete="off"></div><div class="crm-field"><label>CNPJ / CPF</label><input id="crmDocument" name="document" value="<?=crm_e($data['document']??$row['document']??'')?>" autocomplete="off"></div>
 <div class="crm-field crm-span2"><label>E-mail</label><input id="crmEmail" type="email" name="email" value="<?=crm_e($data['email']??$row['email']??'')?>" autocomplete="off"></div><div class="crm-field crm-span2"><label>Endereço</label><input id="crmAddress" name="address" value="<?=crm_e($data['address']??$row['address']??'')?>" autocomplete="off"></div>

@@ -17,7 +17,9 @@ $returnTo=trim((string)($_GET['return_to']??$_POST['return_to']??''));
 if($fromMobile){
   if($returnTo===''||!preg_match('#^crm_atendimento_mobile(?:_lista)?\.php(?:\?.*)?$#',$returnTo))$returnTo='crm_atendimento_mobile_lista.php';
 }else{$returnTo='crm_atendimentos.php';}
-$originQuery=$fromMobile?'&from=mobile&return_to='.rawurlencode($returnTo):'';
+// Aberto pelo Kanban (from=kanban): "← Voltar" e o salvar voltam para a lista com o Kanban aberto.
+$fromKanban=!$fromMobile&&((string)($_GET['from']??$_POST['from']??''))==='kanban';if($fromKanban)$returnTo='crm_atendimentos.php?kanban=1';
+$originQuery=$fromMobile?'&from=mobile&return_to='.rawurlencode($returnTo):($fromKanban?'&from=kanban':'');
 
 $users=crm_users($pdo,$cid,true);
 $err='';$ok='';
@@ -137,7 +139,7 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
     }
 
     if($fromMobile){$sep=str_contains($returnTo,'?')?'&':'?';header('Location: '.$returnTo.$sep.'saved=1');}
-    else{header('Location: crm_atendimentos.php');}
+    else{header('Location: '.$returnTo);}
     exit;
   }catch(Throwable $e){
     if($pdo->inTransaction())$pdo->rollBack();
@@ -172,7 +174,7 @@ crm_page_start('CRM - Tramitar Atendimento #'.$id,$fromMobile?'crm_atendimento_m
 <?php if($ok!==''):?><div class="crm-alert ok"><?=crm_e($ok)?></div><?php endif;?>
 <?php if($err!==''):?><div class="crm-alert error"><?=crm_e($err)?></div><?php endif;?>
 <div class="crm-card"><div class="crm-card-head">Resumo <div class="crm-spacer"></div><?=crm_temperature_badge($temperature,true)?></div><div class="crm-card-body"><strong><?=crm_e(trim((string)$row['customer_name'])?:'Sem nome informado')?></strong><div class="crm-muted"><?=crm_e($row['request_text'])?></div></div></div>
-<form method="post" enctype="multipart/form-data" id="crmTramitarForm"><input type="hidden" name="csrf" value="<?=crm_e(crm_csrf_token())?>"><input type="hidden" name="id" value="<?=$id?>"><?php if($fromMobile):?><input type="hidden" name="from" value="mobile"><input type="hidden" name="return_to" value="<?=crm_e($returnTo)?>"><?php endif;?>
+<form method="post" enctype="multipart/form-data" id="crmTramitarForm"><input type="hidden" name="csrf" value="<?=crm_e(crm_csrf_token())?>"><input type="hidden" name="id" value="<?=$id?>"><?php if($fromMobile):?><input type="hidden" name="from" value="mobile"><input type="hidden" name="return_to" value="<?=crm_e($returnTo)?>"><?php elseif($fromKanban):?><input type="hidden" name="from" value="kanban"><?php endif;?>
 <div class="crm-card"><div class="crm-card-head">Nova tramitação</div><div class="crm-card-body"><div class="crm-form-grid">
 <div class="crm-field crm-span4"><label>Tramitação *</label><textarea id="crmMovementText" name="movement_text" placeholder="Descreva o contato, retorno, proposta, encaminhamento ou próxima ação."><?=crm_e($movement)?></textarea></div>
 <div class="crm-field crm-span2"><label>Temperatura do Lead</label><?php crm_temperature_control('lead_temperature',$temperature,'crmLeadTemperatureMove'); ?></div>
