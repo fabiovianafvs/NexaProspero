@@ -21,7 +21,7 @@ function Write-FatalStatus([string]$Message) {
     try {
         $payload = [ordered]@{
             state = 'ERRO_FATAL'
-            version = '1.10.1'
+            version = '1.11.0'
             error = $Message
             updated_at = (Get-Date).ToString('o')
             process_id = $PID

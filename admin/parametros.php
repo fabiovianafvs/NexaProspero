@@ -10,6 +10,7 @@ require_once __DIR__ . '/../config/firebird_runner.php';
 require_once __DIR__ . '/../config/comanda_module.php';
 require_once __DIR__ . '/../config/balanca_module.php';
 require_once __DIR__ . '/../config/pedido_status_inicial.php';
+require_once __DIR__ . '/../config/print_layouts.php';
 
 $msg = '';
 $erro = '';
@@ -411,6 +412,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         'new_order_enabled' => post_bool('delivery_new_order_alert_enabled'),
         'auto_print_kitchen' => post_bool('delivery_auto_print_kitchen'),
       ],
+      // Seleção de impressos: só grava quando a seção veio no formulário.
+      'print_layouts' => isset($_POST['print_layouts_form']) ? print_layout_config_from_post($_POST) : (array)($biz['print_layouts'] ?? []),
       'logo' => (array)($biz['logo'] ?? []),
       'pdv_checkout' => [
         'logo' => (array)($biz['pdv_checkout']['logo'] ?? []),
@@ -1466,6 +1469,61 @@ admin_topbar('Central - Configurações','params');
           </div>
           <div class="hint" style="margin-top:8px;">O produto usa o campo Grupo de impressão. Se estiver vazio, o sistema usa grupo de produção ou categoria.</div>
         </div>
+      </div>
+    </div>
+    <?php endif; ?>
+
+    <?php if ($hasComandasModule): ?>
+    <?php
+      $plCfg = print_layout_config((int)COMPANY_ID, $biz);
+      $plModels = print_layout_models();
+      $plCompanyName = trim((string)($biz['brand']['catalog_title'] ?? '')) ?: 'Minha loja';
+      $plSamples = [];
+      foreach (array_keys(print_layout_origins()) as $plO) {
+        foreach (array_keys($plModels) as $plM) {
+          foreach ([1, 0] as $plS) $plSamples[$plO . '|' . $plM . '|' . $plS] = print_layout_html(print_layout_sample($plO, $plM, (bool)$plS, $plCompanyName), 42);
+        }
+      }
+    ?>
+    <div id="selecao-impressos" style="margin-top:18px;">
+      <h4 style="margin:0 0 10px;">Seleção de impressos</h4>
+      <div class="subcard">
+        <input type="hidden" name="print_layouts_form" value="1">
+        <div class="hint" style="margin-bottom:12px;">Escolha o modelo do impresso que sai sozinho na impressora da cozinha para cada origem do pedido. <strong>Padrão</strong> = como já imprimia (Agente de Impressão: modelo Comanda; Monitor de impressão no navegador: Ordem de preparo).</div>
+        <style><?= print_layout_css() ?>.pl-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}.pl-card{border:1px solid #e2e8f0;border-radius:14px;padding:12px;background:#f8fafc;min-width:0}.pl-card label{display:block;font-weight:850;margin-bottom:6px}.pl-prev{margin-top:10px;display:flex;justify-content:center}.pl-prev .pl-ticket{font-size:11px;width:auto;max-width:100%}@media(max-width:1100px){.pl-grid{grid-template-columns:1fr}}</style>
+        <div class="pl-grid">
+          <?php foreach (print_layout_origins() as $plO => [$plTxt, $plTag]): ?>
+            <div class="pl-card">
+              <label for="print_layout_<?= e($plO) ?>"><?= e($plTxt) ?></label>
+              <select class="field" id="print_layout_<?= e($plO) ?>" name="print_layout_<?= e($plO) ?>" data-pl-origin="<?= e($plO) ?>">
+                <option value="" <?= $plCfg[$plO] === '' ? 'selected' : '' ?>>Padrão (como já imprimia)</option>
+                <?php foreach ($plModels as $plM => $plMTxt): ?>
+                  <option value="<?= e($plM) ?>" <?= $plCfg[$plO] === $plM ? 'selected' : '' ?>><?= e($plMTxt) ?></option>
+                <?php endforeach; ?>
+              </select>
+              <div class="pl-prev" data-pl-prev="<?= e($plO) ?>"></div>
+            </div>
+          <?php endforeach; ?>
+        </div>
+        <label class="checkline" style="margin-top:12px;"><input type="checkbox" id="print_layout_show_origin" name="print_layout_show_origin" value="1" <?= !empty($plCfg['show_origin']) ? 'checked' : '' ?>><span>Mostrar no impresso de onde veio o pedido (<strong>DELIVERY</strong>, <strong>COMANDA</strong> ou <strong>QR CODE MESA</strong>)</span></label>
+        <div class="hint" style="margin-top:8px;">Os exemplos usam dados fictícios; no papel, a largura acompanha a bobina configurada no agente (58 mm ou 80 mm). Para o Agente de Impressão imprimir o modelo escolhido, ele precisa estar na <strong>versão 1.11 ou mais nova</strong>: baixe de novo em <a href="gestao_comandas_agentes.php">Comandas &gt; Agentes de impressão</a> e instale por cima, no computador da loja. Agente antigo continua imprimindo o modelo Comanda.</div>
+        <script>
+        (function(){
+          var samples = <?= json_encode($plSamples, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
+          var chk = document.getElementById('print_layout_show_origin');
+          function draw(){
+            document.querySelectorAll('[data-pl-origin]').forEach(function(sel){
+              var o = sel.getAttribute('data-pl-origin');
+              var m = sel.value || 'comanda';
+              var box = document.querySelector('[data-pl-prev="' + o + '"]');
+              if (box) box.innerHTML = samples[o + '|' + m + '|' + (chk && chk.checked ? 1 : 0)] || '';
+            });
+          }
+          document.querySelectorAll('[data-pl-origin]').forEach(function(sel){ sel.addEventListener('change', draw); });
+          if (chk) chk.addEventListener('change', draw);
+          draw();
+        })();
+        </script>
       </div>
     </div>
     <?php endif; ?>

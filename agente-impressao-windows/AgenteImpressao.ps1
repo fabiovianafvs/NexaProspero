@@ -22,7 +22,7 @@ if ([string]::IsNullOrWhiteSpace($ConfigPath)) {
 Set-StrictMode -Version 2.0
 $ErrorActionPreference = 'Stop'
 try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 } catch {}
-$AgentVersion = '1.10.1'
+$AgentVersion = '1.11.0'
 $LogPath = Join-Path $ScriptRoot 'logs\agente.log'
 $PendingAckPath = Join-Path $ScriptRoot 'confirmacoes_pendentes.json'
 $StatusPath = Join-Path $ScriptRoot 'status_agente.json'
@@ -392,7 +392,82 @@ function Get-Encoding([int]$CodePage) {
 function Add-ByteArray([IO.MemoryStream]$Stream, [byte[]]$Bytes) { $Stream.Write($Bytes, 0, $Bytes.Length) }
 function Add-EscText([IO.MemoryStream]$Stream, [Text.Encoding]$Encoding, [string]$Text) { Add-ByteArray $Stream ($Encoding.GetBytes((Normalize-Text $Text) + "`n")) }
 
+# Quebra o texto na largura da bobina; o recuo ($Prefix) vale so nas linhas de continuacao
+# (mesma regra do servidor, print_layout_wrap).
+function Wrap-Hanging([string]$Text, [int]$Width, [string]$Prefix = '') {
+    if ($Width -lt 8) { $Width = 8 }
+    if ($null -eq $Prefix) { $Prefix = '' }
+    $lines = New-Object System.Collections.Generic.List[string]
+    $firstPara = $true
+    foreach ($paragraph in ((Normalize-Text $Text) -split "`r?`n")) {
+        $remaining = $paragraph.TrimEnd()
+        $pre = ''
+        if (-not $firstPara) { $pre = $Prefix }
+        $firstPara = $false
+        if (-not $remaining) { $lines.Add($pre); continue }
+        while (($pre.Length + $remaining.Length) -gt $Width) {
+            $available = [Math]::Max(4, $Width - $pre.Length)
+            $chunk = $remaining.Substring(0, [Math]::Min($available, $remaining.Length))
+            $cut = $chunk.LastIndexOf(' ')
+            if ($cut -lt 1) { $cut = $available }
+            $lines.Add($pre + $remaining.Substring(0, $cut).TrimEnd())
+            $remaining = $remaining.Substring($cut).TrimStart()
+            $pre = $Prefix
+        }
+        $lines.Add($pre + $remaining)
+    }
+    return $lines.ToArray()
+}
+
+# Versao 1.11: o servidor manda o impresso pronto em "lines" (Selecao de impressos em
+# Configuracoes gerais: modelo Comanda, Ordem de preparo ou Producao, com a origem do
+# pedido). Cada linha: t = texto, a = 'c' centralizado, b = negrito, s = 1 normal /
+# 2 dobro / 3 dobro so na altura, f = caractere que enche a linha, p = recuo da quebra.
+function Build-EscPosFromLines($Job, $Mapping) {
+    $columns = [int](Get-ObjectValue $Mapping 'Columns' 48)
+    if ($columns -lt 24 -or $columns -gt 64) { $columns = 48 }
+    $cp = [int](Get-ObjectValue $Mapping 'Encoding' 850)
+    $table = [int](Get-ObjectValue $Mapping 'EscPosTable' 2)
+    $encoding = Get-Encoding $cp
+    $stream = New-Object IO.MemoryStream
+    try {
+        Add-ByteArray $stream ([byte[]](0x1B,0x40))
+        Add-ByteArray $stream ([byte[]](0x1B,0x74,[byte]$table))
+        foreach ($ln in @($Job.lines)) {
+            $text = [string](Get-ObjectValue $ln 't' '')
+            $align = [string](Get-ObjectValue $ln 'a' 'l')
+            $bold = [bool](Get-ObjectValue $ln 'b' $false)
+            $size = [int](Get-ObjectValue $ln 's' 1)
+            $fill = [string](Get-ObjectValue $ln 'f' '')
+            $prefix = [string](Get-ObjectValue $ln 'p' '')
+            if ($fill) {
+                Add-ByteArray $stream ([byte[]](0x1B,0x61,0x00))
+                Add-EscText $stream $encoding ($fill.Substring(0,1) * $columns)
+                continue
+            }
+            $width = $columns
+            $sizeByte = 0x00
+            if ($size -eq 2) { $width = [Math]::Floor($columns / 2); $sizeByte = 0x11 }
+            elseif ($size -eq 3) { $sizeByte = 0x01 }
+            if ($align -eq 'c') { Add-ByteArray $stream ([byte[]](0x1B,0x61,0x01)) } else { Add-ByteArray $stream ([byte[]](0x1B,0x61,0x00)) }
+            if ($bold) { Add-ByteArray $stream ([byte[]](0x1B,0x45,0x01)) }
+            if ($sizeByte -ne 0x00) { Add-ByteArray $stream ([byte[]](0x1D,0x21,[byte]$sizeByte)) }
+            foreach ($part in (Wrap-Hanging -Text $text -Width $width -Prefix $prefix)) { Add-EscText $stream $encoding $part }
+            if ($sizeByte -ne 0x00) { Add-ByteArray $stream ([byte[]](0x1D,0x21,0x00)) }
+            if ($bold) { Add-ByteArray $stream ([byte[]](0x1B,0x45,0x00)) }
+        }
+        Add-ByteArray $stream ([byte[]](0x1B,0x61,0x00))
+        Add-EscText $stream $encoding ''
+        Add-EscText $stream $encoding ''
+        Add-EscText $stream $encoding ''
+        if ([bool](Get-ObjectValue $Mapping 'OpenDrawer' $false)) { Add-ByteArray $stream ([byte[]](0x1B,0x70,0x00,0x19,0xFA)) }
+        if ([bool](Get-ObjectValue $Mapping 'Cut' $true)) { Add-ByteArray $stream ([byte[]](0x1D,0x56,0x42,0x00)) }
+        return $stream.ToArray()
+    } finally { $stream.Dispose() }
+}
+
 function Build-EscPosTicket($Job, $Mapping) {
+    if ($null -ne $Job.lines -and @($Job.lines).Count -gt 0) { return Build-EscPosFromLines $Job $Mapping }
     $columns = [int](Get-ObjectValue $Mapping 'Columns' 48)
     if ($columns -lt 24 -or $columns -gt 64) { $columns = 48 }
     $cp = [int](Get-ObjectValue $Mapping 'Encoding' 850)
@@ -477,6 +552,7 @@ function Process-Job($Config, $Job) {
     $mode = ([string](Get-ObjectValue $mapping 'Mode' 'WINDOWS')).Trim().ToUpperInvariant()
     $bytes = Build-EscPosTicket $Job $mapping
     $docName = 'Comanda ' + [string]$Job.comanda + ' - ' + [string]$Job.group + ' #' + [string]$Job.id
+    if ($Job.origin_label) { $docName = [string]$Job.origin_label + ' ' + [string]$Job.comanda + ' - ' + [string]$Job.group + ' #' + [string]$Job.id }
     $destination = [string](Get-ObjectValue $mapping 'Destination' '')
     Write-Log "Imprimindo trabalho #$($Job.id), setor '$($Job.group)', comanda '$($Job.comanda)', destino '$destination' ($mode)."
     if ($mode -eq 'TCP') { Send-ToTcpPrinter $destination $bytes }

@@ -19,7 +19,7 @@ if ([string]::IsNullOrWhiteSpace($ConfigPath)) {
 Set-StrictMode -Version 2.0
 $ErrorActionPreference = 'Stop'
 try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 } catch {}
-$AgentVersion = '1.10.1'
+$AgentVersion = '1.11.0'
 
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing

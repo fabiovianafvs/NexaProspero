@@ -20,6 +20,35 @@ if ($agentCross && (!function_exists('multi_company_context_permission_allowed')
 }
 saas_require_company_module($pdo, $companyId, 'comandas', 'Agentes de impressão');
 comanda_ensure_schema($pdo);
+
+// Download do Agente de Impressão montado na hora a partir da pasta agente-impressao-windows
+// (sempre a versão do código; sem config.json, que é de cada computador).
+if (($_GET['download_agent'] ?? '') === '1') {
+  $agentDir = dirname(__DIR__) . '/agente-impressao-windows';
+  $agentVer = '';
+  if (preg_match('/\$AgentVersion\s*=\s*\'([0-9.]+)\'/', (string)@file_get_contents($agentDir . '/AgenteImpressao.ps1'), $mv)) $agentVer = $mv[1];
+  if (!class_exists('ZipArchive') || !is_dir($agentDir)) {
+    header('Location: ../downloads/AgenteImpressaoNexa_V1.zip');
+    exit;
+  }
+  $tmp = tempnam(sys_get_temp_dir(), 'agimp');
+  $zip = new ZipArchive();
+  if ($tmp === false || $zip->open($tmp, ZipArchive::OVERWRITE) !== true) { http_response_code(500); echo 'Não foi possível montar o arquivo do agente.'; exit; }
+  foreach (scandir($agentDir) ?: [] as $f) {
+    if ($f === '.' || $f === '..' || strcasecmp($f, 'config.json') === 0 || !is_file($agentDir . '/' . $f)) continue;
+    if (!preg_match('/\.(ps1|bat|vbs|txt|json)$/i', $f)) continue;
+    $zip->addFile($agentDir . '/' . $f, 'NexaAgenteImpressao/' . $f);
+  }
+  $zip->close();
+  $name = 'AgenteImpressaoNexa_V' . ($agentVer !== '' ? $agentVer : '1') . '.zip';
+  header('Content-Type: application/zip');
+  header('Content-Disposition: attachment; filename="' . $name . '"');
+  header('Content-Length: ' . (string)filesize($tmp));
+  header('Cache-Control: no-store');
+  readfile($tmp);
+  @unlink($tmp);
+  exit;
+}
 $groups = comanda_printer_groups($pdo, $companyId, true);
 $groupNames = comanda_print_agent_normalize_groups(array_map(static fn(array $g): string => (string)($g['name'] ?? ''), $groups));
 $err = '';
@@ -80,11 +109,13 @@ $scheme = $isHttps ? 'https' : 'http';
 $basePath = rtrim(str_replace('\\', '/', dirname(dirname((string)($_SERVER['SCRIPT_NAME'] ?? '/admin/gestao_comandas_agentes.php')))), '/');
 $apiUrl = $scheme . '://' . $host . ($basePath !== '' ? $basePath : '') . '/api/comanda_print_agent.php';
 
+$agentDownloadVersion = '1.11.0';
+if (preg_match('/\$AgentVersion\s*=\s*\'([0-9.]+)\'/', (string)@file_get_contents(dirname(__DIR__) . '/agente-impressao-windows/AgenteImpressao.ps1'), $mvv)) $agentDownloadVersion = $mvv[1];
 gestao_admin_start('Agentes de Impressão', 'gestao_comandas_agentes');
 gestao_page_header('Agentes de Impressão Automática', 'Instale um agente em cada computador ou use um único computador para várias impressoras. O agente recebe a fila e imprime sem abrir a janela do navegador.', [
   ['label'=>'Configuração de Comandas','href'=>$agentContextUrl('gestao_comandas_config.php'),'class'=>'btn'],
   ['label'=>'Monitor da fila','href'=>$agentContextUrl('gestao_comandas_impressao.php'),'class'=>'btn'],
-  ['label'=>'Baixar Agente V1.10.1','href'=>'../downloads/AgenteImpressaoNexa_V1.zip?v=1.10.1','class'=>'btn btn-primary'],
+  ['label'=>'Baixar Agente V' . $agentDownloadVersion,'href'=>$agentContextUrl('gestao_comandas_agentes.php?download_agent=1'),'class'=>'btn btn-primary'],
 ]);
 gestao_tabs('gestao_comandas_agentes');
 gestao_flash();

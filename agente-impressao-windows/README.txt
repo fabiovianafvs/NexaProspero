@@ -1,4 +1,4 @@
-﻿AGENTE DE IMPRESSAO AUTOMATICA NEXA/PROSPERO - V1.10
+﻿AGENTE DE IMPRESSAO AUTOMATICA NEXA/PROSPERO - V1.11
 ==================================================
 
 OBJETIVO
@@ -129,3 +129,12 @@ CORRECAO V1.10
 
 - Mantido o processamento independente de todos os grupos de producao do pedido.
 
+NOVIDADE V1.11
+- Selecao de impressos: em Configuracoes > Configuracoes gerais > Selecao de impressos o
+  sistema escolhe o modelo do impresso para cada origem do pedido (Delivery, Comanda e
+  QR Code da mesa): Comanda, Ordem de preparo ou Producao, e se o impresso mostra de onde
+  veio o pedido. O servidor manda o impresso pronto e o agente so ajusta a largura da bobina.
+- Para atualizar: baixe o agente de novo em Comandas > Agentes de impressao, extraia por
+  cima da pasta atual (C:\NexaAgenteImpressao) e execute de novo o instalador que usou
+  (Instalar_Ao_Entrar_no_Windows.bat ou Instalar_Como_Sistema.bat). A
+  configuracao (config.json) e mantida.

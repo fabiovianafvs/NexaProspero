@@ -1218,7 +1218,24 @@ if (!function_exists('comanda_print_job_agent_payload')) {
       'created_at'=>$createdAt,
       'attempts'=>(int)($job['attempts'] ?? 0),
       'items'=>$outItems,
-    ];
+    ] + comanda_print_job_layout_payload($pdo, $companyId, $job, $items);
+  }
+}
+
+if (!function_exists('comanda_print_job_layout_payload')) {
+  /**
+   * Seleção de impressos (config/print_layouts.php): origem do pedido (DELIVERY, COMANDA,
+   * QR CODE MESA), modelo escolhido em Configurações gerais e as linhas já montadas.
+   * O Agente 1.11+ imprime `lines`; o antigo ignora e usa o modelo Comanda dele.
+   */
+  function comanda_print_job_layout_payload(PDO $pdo, int $companyId, array $job, array $items): array {
+    try {
+      require_once __DIR__ . '/print_layouts.php';
+      [$model, $origin, $originLabel, $lines] = print_layout_lines($pdo, $companyId, $job, $items);
+      return ['origin'=>$origin, 'origin_label'=>$originLabel, 'layout'=>$model, 'lines'=>$lines];
+    } catch (Throwable $e) {
+      return [];
+    }
   }
 }
 

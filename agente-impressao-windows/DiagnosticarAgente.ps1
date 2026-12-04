@@ -49,7 +49,7 @@ function Test-ProcessId([int]$ProcessId) {
     try { return $null -ne (Get-Process -Id $ProcessId -ErrorAction Stop) } catch { return $false }
 }
 
-Line 'DIAGNOSTICO DO AGENTE DE IMPRESSAO NEXA/PROSPERO V1.10'
+Line 'DIAGNOSTICO DO AGENTE DE IMPRESSAO NEXA/PROSPERO V1.11'
 Line '========================================================'
 Line ('Pasta: ' + $ScriptRoot)
 Line ('Configuracao: ' + $ConfigPath)
@@ -148,7 +148,7 @@ if ($cfg -and $cfg.ServerUrl -and $cfg.Token) {
     Line
     try {
         $sep = if ([string]$cfg.ServerUrl -match '\?') {'&'} else {'?'}
-        $headers = @{ Authorization='Bearer '+[string]$cfg.Token; 'X-Agent-Token'=[string]$cfg.Token; 'X-Agent-Machine'=[string]$cfg.StationName; 'X-Agent-Version'='1.10.1'; Accept='application/json' }
+        $headers = @{ Authorization='Bearer '+[string]$cfg.Token; 'X-Agent-Token'=[string]$cfg.Token; 'X-Agent-Machine'=[string]$cfg.StationName; 'X-Agent-Version'='1.11.0'; Accept='application/json' }
         $ping = Invoke-RestMethod -Method Get -Uri ([string]$cfg.ServerUrl+$sep+'action=ping') -Headers $headers -TimeoutSec 20
         if ($ping.ok) {
             Ok ("Servidor autenticou o agente '$($ping.agent.name)' da empresa '$($ping.company.name)'.")
