@@ -5,6 +5,7 @@ require __DIR__ . '/_chrome.php';
 require __DIR__ . '/_fiscal.php';
 require_once __DIR__ . '/../config/finance_module.php';
 require_once __DIR__ . '/../config/fiscal_entry_edit_module.php';
+require_once __DIR__ . '/../config/fiscal_xml_parcelas.php';
 
 $cid = fiscal_v10_entry_company_id($pdo);
 $entryCrossContext = fiscal_v10_entry_is_cross_context($pdo);
@@ -137,6 +138,8 @@ if ((string)($_GET['ajax'] ?? '') === 'products') {
       }
     }
     $out = [];
+    // Perfil com "Desativa preço de custo" não vê o custo na pesquisa.
+    $searchCostHidden = function_exists('access_product_cost_hidden') && access_product_cost_hidden($pdo, $cid);
     foreach ($rows as $r) {
       $productTax = $taxByProduct[(int)($r['id'] ?? 0)] ?? [];
       $barcode = '';
@@ -151,8 +154,9 @@ if ((string)($_GET['ajax'] ?? '') === 'products') {
         'reference' => trim((string)($r['referencia'] ?? '')),
         'category' => (string)($r['categoria'] ?? ''),
         'price' => (float)($r['preco'] ?? 0),
-        'cost' => isset($r['custo']) ? (float)$r['custo'] : 0.0,
+        'cost' => $searchCostHidden ? null : (isset($r['custo']) ? (float)$r['custo'] : 0.0),
         'stock' => isset($r['estoque_atual']) ? (float)$r['estoque_atual'] : null,
+        'is_service' => !empty($r['is_service']),
         'unit' => (string)($r['unidade_estoque'] ?? ''),
         'tax_profile_id' => (int)($productTax['tax_profile_id'] ?? 0),
         'tax_origin' => (string)($productTax['origem'] ?? ''),
@@ -214,6 +218,19 @@ try {
     if ($action === 'delete_entry') {
       fiscal_entry_delete($pdo, $cid, $id);
       header('Location: ' . fiscal_v10_entry_context_url('fiscal_entrada_notas.php?ok=' . rawurlencode('Nota de entrada excluída.')));
+      exit;
+    }
+    if ($action === 'save_installments' || $action === 'restore_installments') {
+      // Parcelas editadas antes de gerar a entrada (config/fiscal_xml_parcelas.php).
+      if (!$entryAllowFinance) throw new RuntimeException('Pelo F11 a entrada não gera Contas a Pagar; as parcelas não podem ser alteradas aqui.');
+      if ($action === 'restore_installments') {
+        fiscal_xml_parcelas_restore($pdo, $cid, $id);
+        $msgParc = 'Parcelas restauradas conforme o XML.';
+      } else {
+        $savedParc = fiscal_xml_parcelas_save($pdo, $cid, $id, (array)($_POST['inst'] ?? []));
+        $msgParc = count($savedParc) . ' parcela(s) gravada(s). Elas serão usadas no Contas a Pagar ao gerar a entrada.';
+      }
+      header('Location: ' . fiscal_v10_entry_context_url('fiscal_xml_entrada.php?id=' . $id . '&ok=' . rawurlencode($msgParc) . '#parcelasXml'));
       exit;
     }
     if ($action === 'save_entry_header') {
@@ -746,8 +763,66 @@ if ($iaRun && in_array((string)$iaRun['status'], ['PRONTA', 'REVISAR', 'ERRO'], 
 </div>
 
 <div class="fiscal-card" id="parcelasXml" style="margin-top:14px">
-  <div class="fiscal-list-head"><h2>Parcelas encontradas no XML</h2><span class="fiscal-list-count"><?= count($installments) ?> parcela(s)</span></div>
-  <?php if (!$installments): ?>
+  <?php
+    $parcEditable = !$xmlGenerated && $entryAllowFinance && !$entryContextBlocked;
+    $parcOriginal = $parcEditable ? fiscal_xml_parcelas_original($xml) : null;
+    $parcEdited = $parcEditable && fiscal_xml_parcelas_editadas($installments, $parcOriginal);
+    $parcRef = $parcEditable ? fiscal_xml_parcelas_total_ref($xml, $parcOriginal) : 0.0;
+  ?>
+  <div class="fiscal-list-head"><h2><?= $parcEdited ? 'Parcelas da nota (alteradas)' : 'Parcelas encontradas no XML' ?></h2><span class="fiscal-list-count"><?= count($installments) ?> parcela(s)</span></div>
+  <?php if ($parcEditable): ?>
+    <form method="post" class="xml-parc-form" id="xmlParcForm" data-ref="<?= number_format($parcRef, 2, '.', '') ?>">
+      <input type="hidden" name="action" value="save_installments"><input type="hidden" name="id" value="<?= (int)$id ?>">
+      <div class="fiscal-muted" style="margin-bottom:8px">Ajuste vencimentos e valores antes de gerar a entrada. A soma precisa fechar com o total da nota (<b>R$ <?= number_format($parcRef, 2, ',', '.') ?></b>).<?= $parcEdited ? ' <b>As parcelas foram alteradas e não estão como vieram no XML.</b>' : '' ?></div>
+      <div class="xml-parc-rows" id="xmlParcRows">
+        <?php foreach (($installments ?: [['number' => '001', 'due_date' => '', 'amount' => $parcRef]]) as $p): ?>
+          <div class="xml-parc-row">
+            <label>Parcela<input name="inst[number][]" maxlength="20" value="<?= fiscal_h((string)($p['number'] ?? '')) ?>"></label>
+            <label>Vencimento<input type="date" name="inst[due_date][]" value="<?= fiscal_h((string)($p['due_date'] ?? '')) ?>" required></label>
+            <label>Valor (R$)<input name="inst[amount][]" inputmode="decimal" class="xml-parc-amount" value="<?= number_format((float)($p['amount'] ?? 0), 2, ',', '.') ?>" required></label>
+            <button type="button" class="xml-parc-del" title="Remover parcela">×</button>
+          </div>
+        <?php endforeach; ?>
+      </div>
+      <div class="xml-parc-foot">
+        <button type="button" class="btn btn-sm" id="xmlParcAdd">+ Parcela</button>
+        <button type="button" class="btn btn-sm" id="xmlParcSplit" title="Divide o total da nota igualmente entre as parcelas da tela">Dividir igualmente</button>
+        <span class="xml-parc-sum" id="xmlParcSum"></span>
+        <button type="submit" class="btn btn-primary btn-sm">Gravar parcelas</button>
+      </div>
+    </form>
+    <?php if ($parcEdited): ?>
+      <form method="post" style="margin-top:6px" onsubmit="return confirm('Voltar as parcelas para como vieram no XML?');"><input type="hidden" name="action" value="restore_installments"><input type="hidden" name="id" value="<?= (int)$id ?>"><button class="btn btn-sm" type="submit">↺ Restaurar parcelas do XML</button></form>
+    <?php endif; ?>
+    <style>.xml-parc-rows{display:grid;gap:6px}.xml-parc-row{display:grid;grid-template-columns:110px 170px 170px 40px;gap:8px;align-items:end}.xml-parc-row label{display:grid;gap:3px;font-size:11px;font-weight:900;color:#334155}.xml-parc-row input{width:100%;box-sizing:border-box;min-height:38px}.xml-parc-amount{text-align:right}.xml-parc-del{height:38px;border-radius:10px;border:1px solid #fecaca;background:#fff;color:#b91c1c;font-weight:950;cursor:pointer}.xml-parc-foot{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px}.xml-parc-sum{margin-left:auto;font-weight:900}.xml-parc-sum.ok{color:#047857}.xml-parc-sum.bad{color:#b91c1c}@media(max-width:620px){.xml-parc-row{grid-template-columns:1fr 1fr}.xml-parc-sum{margin-left:0;width:100%}}</style>
+    <script>
+    (function(){
+      var form=document.getElementById('xmlParcForm'); if(!form) return;
+      var rows=document.getElementById('xmlParcRows'), sumEl=document.getElementById('xmlParcSum'), ref=parseFloat(form.dataset.ref||'0')||0;
+      function num(v){v=String(v||'').replace(/[R$\s]/g,'');if(v.indexOf(',')>=0&&v.indexOf('.')>=0)v=v.replace(/\./g,'');v=v.replace(',','.');var n=parseFloat(v);return isNaN(n)?0:n;}
+      function br(n){return n.toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2});}
+      function list(){return Array.prototype.slice.call(rows.querySelectorAll('.xml-parc-row'));}
+      function sum(){var t=0;list().forEach(function(r){t+=num(r.querySelector('.xml-parc-amount').value);});t=Math.round(t*100)/100;var diff=Math.round((ref-t)*100)/100;sumEl.textContent='Soma R$ '+br(t)+(Math.abs(diff)>0.01?(' · falta'+(diff<0?' tirar':'')+' R$ '+br(Math.abs(diff))):' · fecha com a nota');sumEl.className='xml-parc-sum '+(Math.abs(diff)>0.01?'bad':'ok');return diff;}
+      function renumber(){var all=list();all.forEach(function(r,i){var n=r.querySelector('input[name="inst[number][]"]');if(n&&/^\d{1,3}$/.test(n.value.trim()))n.value=String(i+1).padStart(3,'0');});}
+      function bind(r){r.querySelector('.xml-parc-del').addEventListener('click',function(){if(list().length<=1)return;r.remove();renumber();sum();});r.querySelector('.xml-parc-amount').addEventListener('input',sum);}
+      list().forEach(bind);
+      document.getElementById('xmlParcAdd').addEventListener('click',function(){
+        var last=list().pop(), r=last.cloneNode(true);
+        var d=last.querySelector('input[type=date]').value, nd='';
+        if(d){var y=+d.slice(0,4),m=+d.slice(5,7),dd=+d.slice(8,10);m++;if(m>12){m=1;y++;}var last=new Date(y,m,0).getDate();nd=y+'-'+String(m).padStart(2,'0')+'-'+String(Math.min(dd,last)).padStart(2,'0');}
+        r.querySelector('input[type=date]').value=nd;
+        var diff=sum(); r.querySelector('.xml-parc-amount').value=br(Math.max(0,diff));
+        rows.appendChild(r); bind(r); renumber(); sum();
+      });
+      document.getElementById('xmlParcSplit').addEventListener('click',function(){
+        var all=list(), n=all.length, cents=Math.round(ref*100), base=Math.floor(cents/n), rest=cents-base*n;
+        all.forEach(function(r,i){r.querySelector('.xml-parc-amount').value=br((base+(i===n-1?rest:0))/100);}); sum();
+      });
+      form.addEventListener('submit',function(e){if(Math.abs(sum())>0.01){e.preventDefault();alert('A soma das parcelas precisa fechar com o total da nota (R$ '+br(ref)+').');}});
+      sum();
+    })();
+    </script>
+  <?php elseif (!$installments): ?>
     <div class="fiscal-muted">O XML não trouxe parcelas. O vencimento fallback poderá ser utilizado na geração.</div>
   <?php else: ?>
     <div class="xml-installments">
@@ -771,7 +846,8 @@ if ($iaRun && in_array((string)$iaRun['status'], ['PRONTA', 'REVISAR', 'ERRO'], 
 </style>
 <?php if (!$xmlGenerated && $items): ?>
 <style>
-.xml-product-search-modal{position:fixed;inset:0;z-index:520;display:none;align-items:flex-start;justify-content:center;padding:6vh 18px;background:rgba(15,23,42,.58);backdrop-filter:blur(3px);overflow:auto}.xml-product-search-modal.open{display:flex}.xml-product-search-dialog{width:min(920px,100%);background:#fff;border-radius:22px;border:1px solid #dbe4f0;box-shadow:0 28px 90px rgba(2,6,23,.35);padding:16px}.xml-product-search-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}.xml-product-search-head h2{margin:0;color:#0b1f5b}.xml-product-search-controls{display:flex;gap:9px;align-items:flex-start;flex-wrap:wrap;margin-top:12px}.xml-product-search-field{display:grid;gap:5px;min-width:0}.xml-product-search-field span{font-size:11px;font-weight:900;color:#334155;line-height:1.2;min-height:14px}.xml-product-search-field-mode{flex:0 0 180px}.xml-product-search-field-query{flex:1 1 360px}.xml-product-search-action{display:flex;align-items:flex-start;padding-top:28px}.xml-product-search-action .btn{height:46px;min-height:46px;display:inline-flex;align-items:center;justify-content:center;white-space:nowrap;padding-top:0;padding-bottom:0;margin:0}.xml-product-search-select,.xml-product-search-input{width:100%;box-sizing:border-box}.xml-product-search-input{margin-top:0}.xml-product-search-results{display:grid;gap:6px;margin-top:10px;max-height:52vh;overflow:auto}.xml-product-search-result{border:1px solid #dbe4f0;border-radius:13px;padding:10px 12px;background:#fff;cursor:pointer;outline:none}.xml-product-search-result:hover,.xml-product-search-result.active{border-color:#60a5fa;background:#eff6ff}.xml-product-search-result strong{display:block;color:#0b1f5b}.xml-product-search-result small{display:block;color:#64748b;margin-top:3px}.xml-product-search-empty{border:1px dashed #cbd5e1;border-radius:14px;padding:18px;text-align:center;color:#64748b}.xml-product-search-actions{display:flex;justify-content:space-between;gap:10px;align-items:center;margin-top:12px;border-top:1px solid #e5edf6;padding-top:12px}@media(max-width:860px){.xml-product-search-field-mode{flex:1 1 220px}.xml-product-search-field-query{flex:1 1 100%}.xml-product-search-action{flex:1 1 calc(50% - 5px);padding-top:0}.xml-product-search-action .btn{width:100%}}@media(max-width:680px){.xml-product-link-row{grid-template-columns:1fr}.xml-product-search-field-mode,.xml-product-search-field-query,.xml-product-search-action{flex:1 1 100%}.xml-product-search-actions{flex-direction:column;align-items:stretch}.xml-product-search-actions .btn{width:100%}}
+.xml-product-search-modal{position:fixed;inset:0;z-index:520;display:none;align-items:flex-start;justify-content:center;padding:6vh 18px;background:rgba(15,23,42,.58);backdrop-filter:blur(3px);overflow:auto}.xml-product-search-modal.open{display:flex}.xml-product-search-dialog{width:min(920px,100%);background:#fff;border-radius:22px;border:1px solid #dbe4f0;box-shadow:0 28px 90px rgba(2,6,23,.35);padding:16px}.xml-product-search-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}.xml-product-search-head h2{margin:0;color:#0b1f5b}.xml-product-search-controls{display:flex;gap:9px;align-items:flex-start;flex-wrap:wrap;margin-top:12px}.xml-product-search-field{display:grid;gap:5px;min-width:0}.xml-product-search-field span{font-size:11px;font-weight:900;color:#334155;line-height:1.2;min-height:14px}.xml-product-search-field-mode{flex:0 0 180px}.xml-product-search-field-query{flex:1 1 360px}.xml-product-search-action{display:flex;align-items:flex-start;padding-top:28px}.xml-product-search-action .btn{height:46px;min-height:46px;display:inline-flex;align-items:center;justify-content:center;white-space:nowrap;padding-top:0;padding-bottom:0;margin:0}.xml-product-search-select,.xml-product-search-input{width:100%;box-sizing:border-box}.xml-product-search-input{margin-top:0}.xml-product-search-results{display:grid;gap:6px;margin-top:10px;max-height:52vh;overflow:auto}.xml-product-search-result{border:1px solid #dbe4f0;border-radius:13px;padding:10px 12px;background:#fff;cursor:pointer;outline:none}.xml-product-search-result:hover,.xml-product-search-result.active{border-color:#60a5fa;background:#eff6ff}.xml-product-search-result strong{display:block;color:#0b1f5b}.xml-product-search-result small{display:block;color:#64748b;margin-top:3px}
+.xml-product-search-result{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:center}.xps-main{min-width:0}.xps-nums{display:flex;gap:6px}.xps-num{display:grid;min-width:92px;text-align:right;border:1px solid #e2e8f0;border-radius:10px;padding:4px 8px;background:#f8fafc}.xps-num em{font-style:normal;font-size:10px;font-weight:900;text-transform:uppercase;color:#64748b;letter-spacing:.03em}.xps-num b{font-size:14px;color:#0b1f5b;white-space:nowrap}.xps-num.neg b{color:#dc2626}@media(max-width:700px){.xml-product-search-result{grid-template-columns:1fr}.xps-nums{flex-wrap:wrap}.xps-num{min-width:0;flex:1}}.xml-product-search-empty{border:1px dashed #cbd5e1;border-radius:14px;padding:18px;text-align:center;color:#64748b}.xml-product-search-actions{display:flex;justify-content:space-between;gap:10px;align-items:center;margin-top:12px;border-top:1px solid #e5edf6;padding-top:12px}@media(max-width:860px){.xml-product-search-field-mode{flex:1 1 220px}.xml-product-search-field-query{flex:1 1 100%}.xml-product-search-action{flex:1 1 calc(50% - 5px);padding-top:0}.xml-product-search-action .btn{width:100%}}@media(max-width:680px){.xml-product-link-row{grid-template-columns:1fr}.xml-product-search-field-mode,.xml-product-search-field-query,.xml-product-search-action{flex:1 1 100%}.xml-product-search-actions{flex-direction:column;align-items:stretch}.xml-product-search-actions .btn{width:100%}}
 
 .xml-link-confirm-modal{position:fixed;inset:0;z-index:540;display:none;align-items:flex-start;justify-content:center;padding:5vh 18px;background:rgba(15,23,42,.62);backdrop-filter:blur(3px);overflow:auto}.xml-link-confirm-modal.open{display:flex}.xml-link-confirm-dialog{width:min(1120px,100%);background:#fff;border-radius:22px;border:1px solid #dbe4f0;box-shadow:0 30px 95px rgba(2,6,23,.38);padding:16px}.xml-link-confirm-products{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:14px}.xml-link-confirm-products>div{border:1px solid #dbe4f0;border-radius:16px;background:#f8fafc;padding:12px;display:grid;gap:4px}.xml-link-confirm-products span{font-size:11px;font-weight:900;text-transform:uppercase;letter-spacing:.04em;color:#64748b}.xml-link-confirm-products strong{font-size:15px;color:#0b1f5b}.xml-link-confirm-products small{color:#64748b}.xml-link-confirm-factor{display:grid;grid-template-columns:220px minmax(0,1fr);gap:10px;align-items:end;margin-top:10px}.xml-link-confirm-factor label{display:grid;gap:5px;font-size:12px;font-weight:900;color:#334155}.xml-link-confirm-factor input{width:100%;min-height:44px;border:1px solid #dbe4f0;border-radius:14px;padding:10px 12px;box-sizing:border-box}.xml-link-confirm-summary{border:1px solid #bfdbfe;background:#eff6ff;color:#1e3a8a;border-radius:14px;padding:11px 12px;font-weight:850;min-height:44px;box-sizing:border-box;display:flex;align-items:center}.xml-link-confirm-commercial{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px;margin-top:10px}.xml-link-confirm-commercial label{display:grid;gap:4px;min-width:0;font-size:11px;font-weight:900;color:#334155}.xml-link-confirm-commercial input{width:100%;min-width:0;height:40px;border:1px solid #dbe4f0;border-radius:11px;padding:8px 9px;box-sizing:border-box;font:inherit}.xml-link-confirm-commercial input[readonly]{background:#f8fafc;color:#64748b}.xml-link-confirm-commercial .xml-editable{border-color:#93c5fd;background:#fff}.xml-link-product-tax{margin-top:10px;border:1px solid #dbe4f0;border-radius:14px;background:#fbfdff;padding:10px 12px}.xml-link-product-tax label{display:grid;gap:5px;font-size:12px;font-weight:900;color:#334155}.xml-link-product-tax select{width:100%;min-height:40px;border:1px solid #dbe4f0;border-radius:11px;padding:8px 10px;background:#fff;box-sizing:border-box;font:inherit}.xml-link-product-tax-preview{font-size:10px;line-height:1.35;color:#64748b;margin-top:5px;min-height:14px}.xml-link-confirm-tax{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:12px}.xml-link-confirm-tax input{width:100%;min-height:38px;border:1px solid #dbe4f0;border-radius:10px;padding:8px 9px;box-sizing:border-box}.xml-link-confirm-tax input[readonly]{background:#f8fafc;color:#64748b}.xml-link-confirm-message{display:none;margin-top:10px;border-radius:12px;padding:9px 11px;font-weight:850}.xml-link-confirm-message.ok{display:block;border:1px solid #bbf7d0;background:#f0fdf4;color:#166534}.xml-link-confirm-message.err{display:block;border:1px solid #fecaca;background:#fef2f2;color:#991b1b}.xml-link-confirm-buttons{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}@media(max-width:980px){.xml-link-confirm-commercial{grid-template-columns:repeat(3,minmax(0,1fr))}}@media(max-width:760px){.xml-link-confirm-modal{padding:10px}.xml-link-confirm-dialog{border-radius:18px}.xml-link-confirm-products,.xml-link-confirm-tax,.xml-link-confirm-factor{grid-template-columns:1fr}.xml-link-confirm-commercial{grid-template-columns:repeat(2,minmax(0,1fr))}.xml-link-confirm-buttons{width:100%}.xml-link-confirm-buttons .btn{width:100%}}@media(max-width:480px){.xml-link-confirm-commercial{grid-template-columns:1fr}}
 </style>
@@ -1038,7 +1114,14 @@ if ($iaRun && in_array((string)$iaRun['status'], ['PRONTA', 'REVISAR', 'ERRO'], 
     searchRows.forEach(function(r,idx){
       const el=document.createElement('div'); el.className='xml-product-search-result'; el.tabIndex=0; el.dataset.index=String(idx);
       let meta='Código '+escHtml(r.code||r.id); if(r.barcode) meta+=' • Barras '+escHtml(r.barcode); if(r.category) meta+=' • '+escHtml(r.category); if(r.unit) meta+=' • '+escHtml(r.unit);
-      el.innerHTML='<strong>'+escHtml(r.name||'Produto')+'</strong><small>'+meta+'</small>';
+      const fmtN=function(v,dec){return Number(v||0).toLocaleString('pt-BR',{minimumFractionDigits:dec,maximumFractionDigits:dec});};
+      const stockNum=(r.stock===null||r.stock===undefined)?null:Number(r.stock);
+      const stockTxt=r.is_service?'—':(stockNum===null?'—':fmtN(stockNum,Math.abs(stockNum%1)>0.0001?3:0));
+      const stockNeg=!r.is_service&&stockNum!==null&&stockNum<=0;
+      let nums='<span class="xps-num'+(stockNeg?' neg':'')+'"><em>Estoque</em><b>'+escHtml(stockTxt)+'</b></span>';
+      if(r.cost!==null&&r.cost!==undefined) nums+='<span class="xps-num"><em>Custo</em><b>R$ '+fmtN(r.cost,2)+'</b></span>';
+      nums+='<span class="xps-num"><em>Venda</em><b>R$ '+fmtN(r.price,2)+'</b></span>';
+      el.innerHTML='<div class="xps-main"><strong>'+escHtml(r.name||'Produto')+'</strong><small>'+meta+'</small></div><div class="xps-nums">'+nums+'</div>';
       el.addEventListener('click',function(){selectSearchRow(idx);});
       el.addEventListener('keydown',function(e){
         if(e.key==='ArrowDown'){e.preventDefault();focusSearchRow(idx+1);}
@@ -1731,6 +1814,27 @@ if ($iaRun && in_array((string)$iaRun['status'], ['PRONTA', 'REVISAR', 'ERRO'], 
       </div>
       <div class="fiscal-form-actions"><button class="btn btn-primary" id="generateEntryButton"><?= $entryAllowFinance ? 'Continuar / gerar entrada' : 'Continuar / gerar entrada de mercadoria' ?></button></div>
     </form>
+    <?php if ($entryAllowFinance): require_once __DIR__ . '/_buscar_f8.php'; nexa_buscar_f8_assets(); ?>
+    <script>
+    (function(){
+      // Plano de contas e centro de custo com a pesquisa F8 (igual ao Movimento financeiro:
+      // o plano de contas já abre listando todas as contas).
+      if (!window.NexaBuscarF8) return;
+      var form=document.getElementById('generateEntryForm'); if(!form) return;
+      [['chart_account_id',{title:'Buscar plano de contas',placeholder:'Selecione o plano de contas',registerUrl:'financeiro_plano_contas.php?new=1',registerLabel:'+ Cadastrar',listAllOnOpen:true}],
+       ['cost_center_id',{title:'Buscar centro de custo',placeholder:'Selecione o centro de custo',registerUrl:'financeiro_centros_custo.php?new=1',registerLabel:'+ Cadastrar',listAllOnOpen:true}]
+      ].forEach(function(f){
+        var select=form.querySelector('select[name="'+f[0]+'"]'); if(!select) return;
+        var inst=window.NexaBuscarF8.enhanceSelect(select,f[1]); if(!inst) return;
+        inst.display.addEventListener('keydown',function(e){
+          if(e.key.length!==1||e.ctrlKey||e.altKey||e.metaKey) return;
+          e.preventDefault(); window.NexaBuscarF8.open(inst);
+          requestAnimationFrame(function(){var q=document.getElementById('nexaF8Query'); if(q){q.value=e.key;q.focus();}});
+        });
+      });
+    })();
+    </script>
+    <?php endif; ?>
   <?php endif; ?>
 </div>
 
