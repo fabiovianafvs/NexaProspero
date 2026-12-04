@@ -3003,6 +3003,22 @@ if (!function_exists('fiscal_create_manual_movement_document')) {
       $isReturnRole = '';
       if ($sourceType === 'DEVOLUCAO_CLIENTE') $isReturnRole = 'FORNECEDOR';
       elseif ($direction === 'SAIDA' && str_contains(strtoupper((string)($operation['operation_type'] ?? '') . ' ' . (string)($operation['name'] ?? '')), 'DEVOL')) $isReturnRole = 'ADQUIRENTE';
+      // Devolução a fornecedor pela empresa do Simples Nacional: destaca base e ICMS com CSOSN 900
+      // quando o fornecedor não é optante (Res. CGSN 140/2018, art. 59 §§ 7º e 9º; config/fiscal_devolucao_icms.php).
+      // true = sempre; null = só os itens com base/valor do ICMS informados; false = nunca.
+      $devIcmsDestacar = false;
+      if ($isReturnRole === 'ADQUIRENTE' && function_exists('fiscal_dev_icms_destacar')) {
+        $devPurchaseCrt = '';
+        $devEntryIds = array_values(array_filter(array_map('intval', (array)($post['source_entry_ids'] ?? [])), static fn($v) => $v > 0));
+        if ($devEntryIds) {
+          try {
+            $devXmlSt = $pdo->prepare('SELECT xml_content FROM fiscal_xml_imports WHERE company_id=? AND id=? LIMIT 1');
+            $devXmlSt->execute([$companyId, $devEntryIds[0]]);
+            $devPurchaseCrt = fiscal_dev_icms_xml_crt((string)($devXmlSt->fetchColumn() ?: ''));
+          } catch (Throwable $e) { $devPurchaseCrt = ''; }
+        }
+        $devIcmsDestacar = fiscal_dev_icms_destacar((string)($cfg['crt'] ?? '1') ?: '1', fiscal_dev_icms_regime($pdo, $companyId, (int)($participant['person_id'] ?? 0)), $devPurchaseCrt);
+      }
       foreach ($items as $it) {
         $n++; $pid = (int)$it['product_id']; $manual = (array)($it['tax'] ?? []);
         $ps = $pdo->prepare('SELECT * FROM produtos WHERE company_id=? AND id=? LIMIT 1'); $ps->execute([$companyId, $pid]); $prod = $ps->fetch(PDO::FETCH_ASSOC) ?: [];
@@ -3027,6 +3043,10 @@ if (!function_exists('fiscal_create_manual_movement_document')) {
         $crt = preg_replace('/\D+/', '', (string)($cfg['crt'] ?? '1')) ?: '1';
         $icmsCst = $codeValue('icms_cst', preg_replace('/\D+/', '', (string)($tax['icms_cst'] ?? '00')) ?: '00');
         $csosn = $codeValue('icms_csosn', preg_replace('/\D+/', '', (string)($tax['icms_csosn'] ?? '102')) ?: '102');
+        if ($crt === '1' && $devIcmsDestacar !== false && $csosn !== '900') {
+          $devIcmsInformed = (float)($manual['icms_base'] ?? 0) > 0 || (float)($manual['icms_amount'] ?? 0) > 0;
+          if ($devIcmsDestacar === true || $devIcmsInformed) $csosn = '900';
+        }
         $icmsRate = $num('icms_rate', max(0.0,(float)($tax['icms_rate'] ?? 0))); $icmsBase = $num('icms_base', $icmsRate > 0 ? round($line + $itemFreight, 2) : 0.0); $icmsAmount = $num('icms_amount', round($icmsBase*$icmsRate/100,2));
         $icmsTag = fiscal_nfce_icms_xml_tag($crt, $icmsCst, $crt === '1' ? $csosn : '');
         $allowsOwnIcms = $crt !== '1' || $icmsTag === 'ICMSSN900';
@@ -8169,3 +8189,4 @@ if (!function_exists('fiscal_order_composition')) {
 
 require_once __DIR__ . '/fiscal_reemissao_duplicidade.php';
 require_once __DIR__ . '/fiscal_transporte_nfe.php';
+require_once __DIR__ . '/fiscal_devolucao_icms.php';

@@ -170,6 +170,17 @@ if($selectedEntries){
 }
 if($_SERVER['REQUEST_METHOD']==='POST'){foreach($prefillPerson as $key=>$value){$postKey='person_'.($key==='state_registration'?'ie':($key==='zip_code'?'zip':$key));if(array_key_exists($postKey,$_POST))$prefillPerson[$key]=(string)$_POST[$postKey];}}
 
+$devIcmsPrefill=false;$devIcmsMsg='';
+if($selectedEntries&&function_exists('fiscal_dev_icms_destacar')){
+  $devCfg=[];try{$devCfg=fiscal_company_config($pdo,$cid);}catch(Throwable $e){}
+  $devRegime=fiscal_dev_icms_regime($pdo,$cid,(int)($prefillPerson['person_id']??0));
+  $devXmlCrt=fiscal_dev_icms_xml_crt((string)($selectedEntries[0]['xml_content']??''));
+  $devIcmsPrefill=fiscal_dev_icms_destacar((string)($devCfg['crt']??'1')?:'1',$devRegime,$devXmlCrt);
+  if($devIcmsPrefill===true){
+    $why=$devRegime!==''?('o fornecedor está como '.fiscal_dev_icms_regime_label($devRegime).' no cadastro de Pessoas'):'a nota de compra é de empresa do regime normal';
+    $devIcmsMsg='Empresa do Simples Nacional devolvendo a fornecedor não optante ('.$why.'): a base e o valor do ICMS da compra serão destacados na NF-e com o CSOSN 900 (Resolução CGSN 140/2018, art. 59). Confira em “Impostos do item”; ao mudar a quantidade, a base e os impostos acompanham a proporção.';
+  }
+}
 $taxFields=['icms_origin','icms_cst','icms_csosn','icms_base','icms_rate','icms_amount','icms_st_base','icms_st_rate','icms_st_amount','icms_st_mva','icms_st_reduction','fcp_st_base','fcp_st_rate','fcp_st_amount','ipi_cst','ipi_cenq','ipi_base','ipi_rate','ipi_amount','pis_cst','pis_base','pis_rate','pis_amount','cofins_cst','cofins_base','cofins_rate','cofins_amount','ibs_cbs_class','ibs_cbs_cst','ibs_cbs_base','ibs_uf_rate','ibs_mun_rate','cbs_rate','is_class','is_cst','is_rate','is_rate_specific','is_unit','is_base_unit'];
 $isFields=['is_class'=>'cClassTrib do IS','is_cst'=>'CST do IS','is_rate'=>'Alíquota IS %','is_rate_specific'=>'Alíquota IS R$/unid.','is_unit'=>'Unidade do IS','is_base_unit'=>'Base do IS por unidade'];
 $isHolders=['is_class'=>'Do cadastro do produto','is_cst'=>'Do cClassTrib','is_rate'=>'Do produto','is_rate_specific'=>'Do produto','is_unit'=>'Do produto','is_base_unit'=>'Automática'];
@@ -183,9 +194,11 @@ if($_SERVER['REQUEST_METHOD']==='POST'&&$err!==''){
     foreach($taxFields as $f)$row[$f]=(string)(((array)($_POST[$f]??[]))[$i]??'');$itemRows[]=$row;
   }
 }elseif($selectedEntries){
+  // Empresa do Simples devolvendo a fornecedor não optante: o ICMS da compra vem destacado (CSOSN 900).
   foreach($selectedEntries as $entry){$xmlMap=fiscal_saida_xml_tax_map((string)($entry['xml_content']??''));try{$entryItems=fiscal_report_items($pdo,$cid,(int)$entry['id']);}catch(Throwable $e){$entryItems=[];}
     foreach($entryItems as $item){$payload=fiscal_report_item_system_payload($item);$pid=(int)($payload['product_id']??0);$label=trim((string)($payload['code']??'').' · '.(string)($payload['name']??''));if($pid<=0)$label=trim((string)($item['product_code']??'').' · '.(string)($item['name']??''));$taxData=fiscal_saida_tax_defaults($item,$xmlMap[(int)($item['item_number']??0)]??[]);
       $row=['product_id'=>$pid,'product_label'=>$label,'quantity'=>(string)(float)($item['quantity']??0),'max_quantity'=>(string)(float)($item['quantity']??0),'unit_value'=>number_format((float)($item['unit_value']??0),2,',',''),'cfop'=>'','source_item_id'=>(int)($item['id']??0),'source_label'=>'Entrada NF-e '.($entry['series']??'').'/'.($entry['number']??'').' · '.($entry['supplier_name']??''),'unit'=>$payload['unit']??($item['unit']??'UN'),'ncm'=>$payload['ncm']??($item['ncm']??''),'cest'=>$payload['cest']??($item['cest']??''),'original_cfop'=>$item['cfop']??'']+$taxData;
+      if($devIcmsPrefill===true)$row['icms_csosn']='900';
       if(trim((string)$row['ibs_cbs_class'])===''&&$pid>0){try{$prodTax=fiscal_product_tax($pdo,$cid,$pid);$row['ibs_cbs_class']=(string)($prodTax['ibs_cbs_classification_code']??'');if(strtoupper((string)($prodTax['ibs_cbs_rate_mode']??''))==='MANUAL'){foreach(['ibs_uf_rate','ibs_mun_rate','cbs_rate'] as $rk)$row[$rk]=(string)($prodTax[$rk]??'');}}catch(Throwable $e){}}
       $itemRows[]=$row;
     }
@@ -328,7 +341,7 @@ if($err)echo '<div class="msg err">'.fiscal_h($err).'</div>';
 <?php else: ?>
 <div class="fiscal-card"><div class="fiscal-list-head"><div><h2><?=$supplierReturnCrossContext?'Nova devolução a fornecedor':'Nova saída fiscal'?></h2><div class="fiscal-muted"><?=$supplierReturnCrossContext?'Carregue uma compra da empresa selecionada, mantenha os itens devolvidos e confira os tributos. Nesta etapa a gravação baixa o estoque, mas não transmite NF-e.':'Carregue uma compra, mantenha somente os itens devolvidos e confira todos os tributos antes de gerar a NF-e.'?></div></div><div class="fiscal-inline-actions"><button type="button" class="btn" id="openEntries">Buscar entradas/compras</button><button type="button" class="btn" id="openSupplier">Buscar fornecedor</button></div></div>
 <?php if($sourceSupplierWarning!==''):?><div class="msg" style="border-color:#fde68a;background:#fffbeb;color:#92400e"><?=fiscal_h($sourceSupplierWarning)?></div><?php endif;?>
-<?php if($selectedEntries):?><div class="msg ok"><?=count($selectedEntries)?> entrada(s) selecionada(s). Os produtos e impostos foram carregados para conferência.</div><?php endif;?>
+<?php if($selectedEntries):?><div class="msg ok"><?=count($selectedEntries)?> entrada(s) selecionada(s). Os produtos e impostos foram carregados para conferência.</div><?php endif;?><?php if($devIcmsMsg!==''):?><div class="msg" style="border-color:#bfdbfe;background:#eff6ff;color:#1e3a8a"><?=fiscal_h($devIcmsMsg)?></div><?php endif;?>
 <form method="post" class="fiscal-form" id="saidaForm"><?php foreach($selectedEntryIds as $entryId):?><input type="hidden" name="source_entry_ids[]" value="<?=(int)$entryId?>"><?php endforeach;?>
 <div class="fiscal-section"><h3>Operação fiscal</h3><div class="fiscal-form-grid"><div class="span-2"><label>Operação</label><select name="operation_id" required><option value="">Selecione</option><?php foreach($operations as $op):?><option value="<?=(int)$op['id']?>" <?=(string)($_POST['operation_id']??'')===(string)$op['id']?'selected':''?>><?=fiscal_h(($op['code']??'').' - '.($op['name']??''))?></option><?php endforeach;?></select></div><div><label>Chaves das entradas referenciadas</label><textarea name="reference_keys" placeholder="Uma chave por linha"><?=fiscal_h($referenceText)?></textarea></div><div class="span-3"><label>Observações</label><textarea name="notes"><?=fiscal_h((string)($_POST['notes']??''))?></textarea></div></div></div>
 <div class="fiscal-section"><div class="fiscal-list-head"><h3>Fornecedor / destinatário</h3><button type="button" class="btn btn-sm" id="openSupplier2">Buscar fornecedor</button></div><div class="fiscal-form-grid"><div><label>ID pessoa</label><input name="person_person_id" id="person_id" value="<?=fiscal_h((string)$prefillPerson['person_id'])?>" readonly></div><div class="span-2"><label>Nome/Razão social</label><input name="person_name" id="person_name" value="<?=fiscal_h((string)$prefillPerson['name'])?>" required></div><div><label>CPF/CNPJ</label><input name="person_document" id="person_document" value="<?=fiscal_h((string)$prefillPerson['document'])?>" required></div><div><label>IE</label><input name="person_ie" id="person_ie" value="<?=fiscal_h((string)$prefillPerson['state_registration'])?>"></div><div><label>Telefone</label><input name="person_phone" id="person_phone" value="<?=fiscal_h((string)$prefillPerson['phone'])?>"></div><div><label>E-mail</label><input name="person_email" id="person_email" value="<?=fiscal_h((string)$prefillPerson['email'])?>"></div><div><label>CEP</label><input name="person_zip" id="person_zip" value="<?=fiscal_h((string)$prefillPerson['zip_code'])?>"></div><div class="span-2"><label>Endereço</label><input name="person_address" id="person_address" value="<?=fiscal_h((string)$prefillPerson['address'])?>"></div><div><label>Número</label><input name="person_number" id="person_number" value="<?=fiscal_h((string)$prefillPerson['number'])?>"></div><div><label>Complemento</label><input name="person_complement" id="person_complement" value="<?=fiscal_h((string)$prefillPerson['complement'])?>"></div><div><label>Bairro</label><input name="person_district" id="person_district" value="<?=fiscal_h((string)$prefillPerson['district'])?>"></div><div><label>Cidade</label><input name="person_city" id="person_city" value="<?=fiscal_h((string)$prefillPerson['city'])?>"></div><div><label>IBGE da cidade</label><input name="person_city_ibge" id="person_city_ibge" maxlength="7" value="<?=fiscal_h((string)$prefillPerson['city_ibge'])?>"></div><div><label>UF</label><input name="person_state" id="person_state" maxlength="2" value="<?=fiscal_h((string)$prefillPerson['state'])?>"></div></div></div>
@@ -359,6 +372,33 @@ function bindRow(row){if(!row||row.dataset.bound)return;row.dataset.bound='1';co
 function addItem(){const t=document.getElementById('itemTemplate');const frag=t.content.cloneNode(true);const row=frag.querySelector('.saida-item-row');document.querySelector('#itemsTable tbody').appendChild(frag);bindRow(row);update()}document.querySelectorAll('.saida-item-row').forEach(bindRow);document.getElementById('addItem')?.addEventListener('click',addItem);document.getElementById('transp_freight')?.addEventListener('input',update);document.getElementById('transpMod')?.addEventListener('change',update);update();
 function open(id){document.getElementById(id).style.display='flex'}function close(id){document.getElementById(id).style.display='none'}document.getElementById('openEntries')?.addEventListener('click',()=>open('entriesModal'));document.getElementById('openSupplier')?.addEventListener('click',()=>open('supplierModal'));document.getElementById('openSupplier2')?.addEventListener('click',()=>open('supplierModal'));document.querySelectorAll('[data-close]').forEach(b=>b.addEventListener('click',()=>close(b.dataset.close)));document.getElementById('entrySearch')?.addEventListener('input',function(){const q=norm(this.value);document.querySelectorAll('[data-entry-search]').forEach(tr=>tr.style.display=!q||norm(tr.dataset.entrySearch).includes(q)?'':'none')});
 const results=document.getElementById('supplierResults');function fill(id,v){const el=document.getElementById(id);if(el)el.value=v||''}function pick(s){fill('person_id',s.id);fill('person_name',s.name);fill('person_document',s.document);fill('person_ie',s.ie);fill('person_phone',s.phone);fill('person_email',s.email);fill('person_zip',s.zip);fill('person_address',s.address);fill('person_number',s.number);fill('person_complement',s.complement);fill('person_district',s.district);fill('person_city',s.city);fill('person_city_ibge',s.city_ibge);fill('person_state',s.state);close('supplierModal')}function render(q=''){q=norm(q);const list=suppliers.map((s,i)=>({s,i})).filter(x=>!q||norm([x.s.name,x.s.document,x.s.phone,x.s.city].join(' ')).includes(q)).slice(0,100);results.innerHTML=list.length?list.map(x=>`<div class="saida-supplier-card"><div><strong>${esc(x.s.name)}</strong><div class="fiscal-muted">${esc((window.nexaMaskDoc||String)(x.s.document||''))} · ${esc(x.s.phone)} · ${esc(x.s.city)}/${esc(x.s.state)}</div></div><button type="button" class="btn btn-sm" data-pick="${x.i}">Selecionar</button></div>`).join(''):'<div class="fiscal-empty-state">Nenhum fornecedor encontrado.</div>';results.querySelectorAll('[data-pick]').forEach(b=>b.addEventListener('click',()=>pick(suppliers[Number(b.dataset.pick)])))}document.getElementById('supplierSearch')?.addEventListener('input',function(){render(this.value)});render();
+})();
+</script>
+<script>
+// Devolução parcial: base e valores dos impostos acompanham a quantidade devolvida (proporção da nota de compra).
+(function(){
+  const parse=v=>{v=String(v||'').trim();if(v.includes(','))v=v.replace(/\./g,'').replace(',','.');const n=parseFloat(v);return isFinite(n)?n:0};
+  const fmt=n=>(Math.round(n*100)/100).toFixed(2).replace('.',',');
+  const keys=['icms_base','icms_amount','icms_st_base','icms_st_amount','fcp_st_base','fcp_st_amount','ipi_base','ipi_amount','pis_base','pis_amount','cofins_base','cofins_amount'];
+  function setup(row){
+    if(!row||row.dataset.prop)return;row.dataset.prop='1';
+    const qty=row.querySelector('.saida-qty');const max=parse(row.querySelector('[name="max_quantity[]"]')?.value);
+    const tax=row.nextElementSibling&&row.nextElementSibling.classList.contains('saida-tax-row')?row.nextElementSibling:null;
+    if(!qty||!tax||max<=0)return;
+    const q0=parse(qty.value)||max;
+    const inputs=keys.map(k=>tax.querySelector('[name="'+k+'[]"]')).filter(Boolean);
+    inputs.forEach(i=>{
+      if(i.value.trim()!=='')i.dataset.perUnit=String(parse(i.value)/q0);
+      i.addEventListener('input',()=>{if(i.dataset.scaling)return;const q=parse(qty.value);if(q>0&&i.value.trim()!=='')i.dataset.perUnit=String(parse(i.value)/q);else delete i.dataset.perUnit;});
+    });
+    qty.addEventListener('input',()=>{
+      const q=parse(qty.value);if(q<=0)return;let first=null;
+      inputs.forEach(i=>{if(i.dataset.perUnit===undefined)return;i.dataset.scaling='1';i.value=fmt(parseFloat(i.dataset.perUnit)*q);if(!first)first=i;});
+      if(first)first.dispatchEvent(new Event('input',{bubbles:true}));
+      inputs.forEach(i=>{delete i.dataset.scaling;});
+    });
+  }
+  document.querySelectorAll('.saida-item-row').forEach(setup);
 })();
 </script>
 <?php endif;?>
