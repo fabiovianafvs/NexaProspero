@@ -2912,6 +2912,8 @@ if (!function_exists('fiscal_create_manual_movement_document')) {
     }
     $nature = trim((string)($operation['name'] ?? '')) ?: ($direction === 'ENTRADA' ? 'ENTRADA DE MERCADORIA' : 'SAÍDA DE MERCADORIA');
     $refs = fiscal_reference_keys_from_text($post['reference_keys'] ?? '');
+    // Transporte e volumes (Saídas fiscais): confere antes de gravar qualquer coisa.
+    $transpData = ($direction === 'SAIDA' && !$isInternalOrderReturn && function_exists('fiscal_transp_from_post') && fiscal_transp_ready($pdo)) ? fiscal_transp_from_post($post) : null;
     if ($sourceType === 'DEVOLUCAO_CLIENTE' && !$isInternalOrderReturn && !$refs) throw new RuntimeException('Informe a chave da NF-e/NFC-e original referenciada na devolução.');
     $shouldUpdateStock = ((int)($operation['update_stock'] ?? 0) === 1);
     if ($shouldUpdateStock) {
@@ -3132,6 +3134,7 @@ if (!function_exists('fiscal_create_manual_movement_document')) {
         $pdo->prepare('INSERT INTO fiscal_document_events (fiscal_document_id, company_id, event_type, event_sequence, event_datetime, status_code, status_message, request_xml, notes, created_at) VALUES (?,?,?,?,NOW(),?,?,?,?,NOW())')->execute([$docId, $companyId, 'DEVOLUCAO_INTERNA_PEDIDO', 1, 'INTERNA', 'Devolução interna registrada a partir de pedido sem documento fiscal.', null, 'Controle interno: sem chave de referência e sem transmissão para a SEFAZ.']);
       } else {
         fiscal_save_document_references($pdo, $companyId, $docId, $refs);
+        if ($transpData !== null) fiscal_transp_save($pdo, $companyId, $docId, $transpData);
         $xml = fiscal_nfce_build_draft_xml($pdo, $companyId, $docId);
         $pdo->prepare('UPDATE fiscal_documents SET xml_raw=?, xml_hash=?, updated_at=NOW() WHERE company_id=? AND id=?')->execute([$xml, hash('sha256', $xml), $companyId, $docId]);
         $pdo->prepare('INSERT INTO fiscal_document_events (fiscal_document_id, company_id, event_type, event_sequence, event_datetime, status_code, status_message, request_xml, notes, created_at) VALUES (?,?,?,?,NOW(),?,?,?,?,NOW())')->execute([$docId, $companyId, $direction === 'ENTRADA' ? 'PRE_NFE_ENTRADA' : 'PRE_NFE_SAIDA', 1, 'PRE', 'Documento fiscal manual gerado para conferência/emissão.', $xml, 'Lançamento criado pelas telas de entradas/saídas.']);
@@ -5451,9 +5454,12 @@ if (!function_exists('fiscal_nfce_build_draft_xml')) {
     // Total RTC deve fechar exatamente com a soma dos vItem.
     $add($total, 'vNFTot', $fmt(round($rtcTotalItems, 2)));
     $transp = $add($inf, 'transp', '');
-    $freightModeXml = $useDetailedFreight ? (string)($detailedMeta['freight_mode'] ?? '9') : '9';
+    // Transporte informado nas Saídas fiscais (devolução a fornecedor etc.): modalidade,
+    // transportadora e volumes/pesos (config/fiscal_transporte_nfe.php). Pedido Detalhado segue o dele.
+    $manualTransp = (!$useDetailedFreight && $model === '55' && function_exists('fiscal_transp_doc_data')) ? fiscal_transp_doc_data($doc) : [];
+    $freightModeXml = $useDetailedFreight ? (string)($detailedMeta['freight_mode'] ?? '9') : (string)($manualTransp['mod'] ?? '9');
     $add($transp, 'modFrete', $freightModeXml);
-    if ($useDetailedFreight) {
+    if ($useDetailedFreight || ($manualTransp && $freightModeXml !== '9')) {
       $carrier = fiscal_nfce_document_participant($pdo, $companyId, $docId, 'TRANSPORTADOR');
       if ($carrier) {
         $transporta = $add($transp, 'transporta', '');
@@ -5472,6 +5478,7 @@ if (!function_exists('fiscal_nfce_build_draft_xml')) {
         if ($carrierUf !== '') $add($transporta, 'UF', $carrierUf);
       }
     }
+    if ($manualTransp && function_exists('fiscal_transp_add_vol_xml')) fiscal_transp_add_vol_xml($add, $transp, $manualTransp);
 
     // Pagamento no XML:
     // - Em venda normal, preserva as formas de pagamento do documento.
@@ -8139,3 +8146,4 @@ if (!function_exists('fiscal_order_composition')) {
 }
 
 require_once __DIR__ . '/fiscal_reemissao_duplicidade.php';
+require_once __DIR__ . '/fiscal_transporte_nfe.php';

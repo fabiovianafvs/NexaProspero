@@ -9,7 +9,7 @@ $docId = (int)($_GET['doc_id'] ?? $_GET['id'] ?? $_POST['doc_id'] ?? $_POST['id'
 if ($docId <= 0) { header('Location: fiscal_documentos.php'); exit; }
 $returnTo = trim((string)($_GET['return_to'] ?? $_POST['return_to'] ?? ''));
 // Somente destinos locais conhecidos. Evita open redirect pela URL de retorno.
-if ($returnTo !== '' && !preg_match('~^fiscal_(?:lote_contingencia|documentos)\.php(?:\?.*)?$~', $returnTo)) $returnTo = '';
+if ($returnTo !== '' && !preg_match('~^fiscal_(?:lote_contingencia|documentos|saidas)\.php(?:\?.*)?$~', $returnTo)) $returnTo = '';
 $fromBatch = str_starts_with($returnTo, 'fiscal_lote_contingencia.php');
 $csrfToken = function_exists('multi_company_context_csrf_token') ? multi_company_context_csrf_token() : '';
 
@@ -76,6 +76,8 @@ $originalStatus = strtoupper(trim((string)($doc['status'] ?? '')));
 $batchStatuses = ['REJEITADA','CONTINGENCIA','EM_CONTINGENCIA','PENDENTE_CONTINGENCIA','OFFLINE','FS_DA'];
 $fromBatch = $fromBatch && in_array($originalStatus, $batchStatuses, true);
 $locked = in_array($originalStatus, ['AUTORIZADA','CANCELADA'], true);
+// Transporte e volumes (NF-e manual das Saídas fiscais; o Pedido Detalhado tem o dele).
+$transpEnabled = $docModel === '55' && $pedidoId <= 0 && strtoupper((string)($doc['direction'] ?? '')) === 'SAIDA' && function_exists('fiscal_transp_form_html');
 
 try {
   if ($_SERVER['REQUEST_METHOD'] === 'POST') {
@@ -286,6 +288,10 @@ try {
     if (function_exists('fiscal_is_columns_ready') && fiscal_is_columns_ready($pdo, 'fiscal_documents')) {
       $pdo->prepare('UPDATE fiscal_documents SET total_is=? WHERE company_id=? AND id=?')->execute([round($totalIs, 2), $cid, $docId]);
     }
+    if ($transpEnabled && fiscal_transp_ready($pdo)) {
+      $transpData = fiscal_transp_from_post($_POST);
+      if ($transpData !== null) fiscal_transp_save($pdo, $cid, $docId, $transpData);
+    }
     $xml = fiscal_nfce_build_draft_xml($pdo, $cid, $docId);
     $pdo->prepare('UPDATE fiscal_documents SET xml_raw=?, xml_hash=?, updated_at=NOW() WHERE company_id=? AND id=?')
       ->execute([$xml, hash('sha256', $xml), $cid, $docId]);
@@ -306,7 +312,9 @@ try {
         || str_contains(strtoupper((string)$operation), 'DEVOLUCAO'));
     $returnToDocs = ($docModel === '55') && str_contains($sourceTypeSaved, 'NFCE_REFERENCIADA');
 
-    if ($returnToDevolucoes) {
+    if ($docModel === '55' && str_starts_with($sourceTypeSaved, 'SAIDA_MANUAL')) {
+      header('Location: fiscal_saidas.php?ok=' . rawurlencode('Saída fiscal corrigida e XML regenerado. Agora use o botão Gerar NF-e na lista.'));
+    } elseif ($returnToDevolucoes) {
       header('Location: fiscal_devolucoes.php?ok=' . rawurlencode('Dados da devolução salvos e XML regenerado. Agora clique em Gerar nota de devolução.'));
     } elseif ($returnToDocs) {
       header('Location: fiscal_documentos.php?ok=' . rawurlencode('Pré-NF-e referenciada conferida e XML regenerado. Agora clique em Reenviar NF-e.'));
@@ -586,6 +594,10 @@ if ($err !== '') echo '<div class="msg err">' . fiscal_h($err) . '</div>';
     <?php endforeach; ?>
   </div>
 
+  <?php if ($transpEnabled): ?>
+  <?= fiscal_transp_form_html($pdo, $cid, fiscal_transp_doc_values($pdo, $cid, $doc), [], $locked, 'fiscal-card', 'h2') ?>
+  <?php endif; ?>
+
   <div class="fiscal-card">
     <h2>Pagamentos</h2>
     <div class="table-wrap"><table class="fiscal-table nfce-edit-table" style="min-width:880px">
@@ -609,7 +621,7 @@ if ($err !== '') echo '<div class="msg err">' . fiscal_h($err) . '</div>';
 
   <div class="nfce-edit-actions">
     <?php if (!$locked): ?><button class="btn btn-primary" type="submit">Salvar correções e regenerar XML</button><?php endif; ?>
-    <a class="btn" href="<?= $fromBatch ? fiscal_h($returnTo) : ($pedidoId > 0 ? ('fiscal_nfce_pedido.php?pedido_id=' . (int)$pedidoId) : 'fiscal_documentos.php') ?>">Voltar</a>
+    <a class="btn" href="<?= ($fromBatch || str_starts_with($returnTo, 'fiscal_saidas.php')) ? fiscal_h($returnTo) : ($pedidoId > 0 ? ('fiscal_nfce_pedido.php?pedido_id=' . (int)$pedidoId) : 'fiscal_documentos.php') ?>">Voltar</a>
     <a class="btn" data-no-processing href="fiscal_nfce_acao.php?action=download_xml&doc_id=<?= (int)$docId ?>">Baixar XML atual</a>
   </div>
 </form>
