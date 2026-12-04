@@ -31,7 +31,7 @@ import { URL, fileURLToPath } from 'node:url';
 import QRCode from 'qrcode';
 import pino from 'pino';
 
-const SERVICE_VERSION = 'engine-1.13';
+const SERVICE_VERSION = 'engine-1.14';
 const HOST = process.env.HOST || '127.0.0.1';
 const PORT = Number(process.env.PORT || 3333);
 const DATA_DIR = process.env.DATA_DIR || '/var/lib/nexa-wa';
@@ -46,6 +46,7 @@ const BROWSER_NAME = String(process.env.BROWSER_NAME || 'Nexa Próspero');
 const WEBHOOK_URL = String(process.env.INBOUND_WEBHOOK_URL || '').trim();
 const WEBHOOK_HOST = String(process.env.INBOUND_WEBHOOK_HOST || '').trim();
 const WEBHOOK_SECRET = String(process.env.INBOUND_WEBHOOK_SECRET || '').trim();
+// engine-1.14: POST /pin = fixar/desafixar mensagem na conversa (para os dois lados; 24 h, 7 ou 30 dias).
 // engine-1.13: GET /profile-picture = foto de perfil (miniatura) do contato ou grupo, para a lista de conversas.
 // engine-1.12: POST /clear-for-me = "apagar para mim" no aparelho da empresa (conversa com a IA do Nexa Brain).
 // engine-1.11: arquivos de até 64 MB (o Base64 do envio ocupa cerca de 4/3 do arquivo).
@@ -699,6 +700,7 @@ async function sendContent(sid, to, jidHint, content, options = {}) {
     if (options.quoted) options.quoted.key.remoteJid = jid;
     if (content.delete && !content.delete.remoteJid) content.delete.remoteJid = jid;
     if (content.edit && !content.edit.remoteJid) content.edit.remoteJid = jid;
+    if (content.pin && !content.pin.remoteJid) content.pin.remoteJid = jid;
     const sent = await state.sock.sendMessage(jid, content, options);
     rememberSent(state, sent);
     return { jid, id: String(sent?.key?.id || '') };
@@ -1160,6 +1162,23 @@ const routes = {
     const to = normalizePhone(body.to);
     const sent = await sendContent(sid, to, body.jid, { text: message, edit: { remoteJid: '', fromMe: true, id } }, {});
     sendJson(res, 200, { ok: true, company_id: sid, jid: sent.jid, message_id: id });
+  },
+
+  // Fixa (ou desafixa, pin=false) uma mensagem na conversa, para os dois lados. seconds: 86400 (24 h),
+  // 604800 (7 dias, padrão) ou 2592000 (30 dias). from_me = mensagem enviada pela empresa; em grupo,
+  // participant = quem escreveu a mensagem recebida.
+  'POST /pin': async (req, res, body) => {
+    const sid = safeId(body.company_id);
+    if (!isCompany(req, sid)) return denied(res);
+    const id = String(body.message_id || '').replace(/[^0-9A-Za-z_-]/g, '').slice(0, 80);
+    if (!id || (!body.to && !body.jid)) return sendJson(res, 400, { ok: false, error: 'Mensagem e destino são obrigatórios.' });
+    const unpin = body.pin === false || body.pin === 0 || body.pin === '0';
+    const seconds = [86400, 604800, 2592000].includes(Number(body.seconds)) ? Number(body.seconds) : 604800;
+    const key = { remoteJid: '', fromMe: Boolean(body.from_me), id };
+    const participant = String(body.participant || '').trim();
+    if (participant && /^[0-9]{5,20}(:[0-9]+)?@(s\.whatsapp\.net|lid)$/.test(participant)) key.participant = participant;
+    const sent = await sendContent(sid, normalizePhone(body.to), body.jid, unpin ? { pin: key, type: 2 } : { pin: key, type: 1, time: seconds }, {});
+    sendJson(res, 200, { ok: true, company_id: sid, jid: sent.jid, message_id: id, pinned: !unpin });
   },
 
   // Grupos de que o número participa (para a aba Grupos do Atendimento).
