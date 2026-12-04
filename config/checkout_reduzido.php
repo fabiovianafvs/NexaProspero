@@ -65,10 +65,28 @@ if (!function_exists('checkout_reduced_link_customer')) {
   }
 }
 
+if (!function_exists('checkout_reduced_company_place')) {
+  /** Cidade, UF e código IBGE da empresa (Configurações fiscais). Vazio quando não configurado. */
+  function checkout_reduced_company_place(PDO $pdo, int $companyId): array {
+    $out = ['city' => '', 'uf' => '', 'ibge' => ''];
+    try {
+      $st = $pdo->prepare('SELECT company_city, uf, city_ibge FROM fiscal_company_config WHERE company_id=? LIMIT 1');
+      $st->execute([$companyId]);
+      $r = $st->fetch(PDO::FETCH_ASSOC) ?: [];
+      $out['city'] = trim((string)($r['company_city'] ?? ''));
+      $out['uf'] = strtoupper(substr(preg_replace('/[^A-Za-z]/', '', (string)($r['uf'] ?? '')) ?: '', 0, 2));
+      $ibge = preg_replace('/\D+/', '', (string)($r['city_ibge'] ?? '')) ?: '';
+      $out['ibge'] = strlen($ibge) === 7 ? $ibge : '';
+    } catch (Throwable $e) {}
+    return $out;
+  }
+}
+
 if (!function_exists('checkout_reduced_create_customer')) {
   /** Cadastra o cliente sem CPF/CNPJ (só com o aceite da LGPD). Devolve o id da pessoa. */
   function checkout_reduced_create_customer(PDO $pdo, int $companyId, string $name, string $phone, string $birth): int {
     $digits = preg_replace('/\D+/', '', $phone) ?: '';
+    $place = checkout_reduced_company_place($pdo, $companyId);
     $cols = ['company_id']; $params = [$companyId];
     if (function_exists('company_sequence_has_column') && company_sequence_has_column($pdo, 'pessoas')) {
       $cols[] = 'numero_cadastro';
@@ -80,6 +98,10 @@ if (!function_exists('checkout_reduced_create_customer')) {
       'birth_opening_date' => $birth !== '' ? $birth : null,
       'phone' => $digits !== '' ? $digits : null,
       'whatsapp' => $digits !== '' ? $digits : null,
+      // Cliente novo do checkout reduzido fica com a cidade/UF/IBGE da própria empresa.
+      'city' => $place['city'] !== '' ? $place['city'] : null,
+      'state' => $place['uf'] !== '' ? $place['uf'] : null,
+      'city_ibge' => $place['ibge'] !== '' ? $place['ibge'] : null,
       'is_customer' => 1,
       'active' => 1,
     ] as $col => $value) { $cols[] = $col; $params[] = $value; }
