@@ -254,6 +254,8 @@ if (!function_exists('nfse_pronim_build_dps_xml')) {
       $cIntContrib = substr(preg_replace('/[^a-zA-Z0-9]+/', '', (string)($tax['cnae'] ?? '')) ?: '', 0, 20);
       if ($cIntContrib !== '') nfse_emitter_xml_add($dom, $cServ, 'cIntContrib', $cIntContrib);
     }
+    // Construção civil: grupo da obra (E0370), mesmo leiaute da DPS nacional.
+    if (!empty($context['obra']) && function_exists('nfse_obra_add_xml')) nfse_obra_add_xml($dom, $serv, $context['obra']);
 
     $valores = nfse_emitter_xml_element($dom,'valores'); $inf->appendChild($valores);
     $vServPrest = nfse_emitter_xml_element($dom,'vServPrest'); $valores->appendChild($vServPrest);

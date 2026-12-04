@@ -223,6 +223,51 @@ if ($err !== '') echo '<div class="msg err">' . fiscal_h($err) . '</div>';
     <div class="msg">O pedido está apto para gerar, assinar e transmitir a DPS por <b><?= fiscal_h($providerLabel) ?></b> no ambiente <b><?= fiscal_h($environment) ?></b>.</div>
   <?php endif; ?>
 
+  <?php
+    // Construção civil: dados da obra exigidos pelo Sistema Nacional (E0370). config/nfse_obra.php
+    $obraRequired = !empty($selectedContext['obra_required']) && function_exists('nfse_obra_modes');
+    $obraDocStatus = $existingDocument ? strtoupper((string)($existingDocument['status'] ?? '')) : '';
+    $obraEditable = !in_array($obraDocStatus, ['AUTORIZADA','CANCELADA','TRANSMITINDO','ERRO_COMUNICACAO'], true);
+    if ($obraRequired):
+      $obraSaved = $selectedContext['obra'] ?? null;
+      $obraForm = $obraSaved ?: nfse_obra_from_tomador((array)($selectedContext['tomador'] ?? []));
+      $obraCode = preg_replace('/\D+/', '', (string)($selectedContext['tax']['nfse_national_tax_code'] ?? '')) ?? '';
+      $obraCodeFmt = strlen($obraCode) === 6 ? substr($obraCode,0,2) . '.' . substr($obraCode,2,2) . '.' . substr($obraCode,4,2) : $obraCode;
+  ?>
+    <details class="nfse-obra" <?= (!$obraSaved && $obraEditable) ? 'open' : '' ?>>
+      <summary><b>Dados da obra</b> · serviço <?= fiscal_h($obraCodeFmt) ?> (construção civil)
+        <?php if ($obraSaved): ?><span class="fiscal-badge">Preenchido</span> <span class="fiscal-muted"><?= fiscal_h(nfse_obra_summary($obraSaved)) ?></span>
+        <?php else: ?><span class="fiscal-badge off">Falta preencher</span><?php endif; ?>
+      </summary>
+      <p class="fiscal-muted" style="margin:8px 0 10px">Para serviços de construção civil o Sistema Nacional exige a identificação da obra na nota. Informe <b>um</b> dos três: o endereço da obra, o número da obra no CNO (Cadastro Nacional de Obras, antigo CEI) ou o código do imóvel (CIB).<?= $obraSaved ? '' : ' Os campos vêm com o endereço do cliente: confira se a obra é nesse endereço antes de gravar.' ?></p>
+      <?php if ($obraEditable): ?>
+      <form method="post" action="<?= fiscal_h($nfseActionUrl) ?>" class="nfse-obra-form">
+        <input type="hidden" name="csrf_token" value="<?= fiscal_h($csrf) ?>">
+        <?php if ($nfseF11): ?><input type="hidden" name="mc_csrf" value="<?= fiscal_h($nfseMcCsrf) ?>"><?php endif; ?>
+        <input type="hidden" name="action" value="save_obra">
+        <input type="hidden" name="pedido_id" value="<?= $selectedOrderId ?>">
+        <input type="hidden" name="return_to" value="<?= fiscal_h($returnTo) ?>">
+        <label class="w2"><span>Como identificar a obra</span>
+          <select name="obra[mode]" data-obra-mode>
+            <?php foreach (nfse_obra_modes() as $mk => $ml): ?><option value="<?= fiscal_h($mk) ?>" <?= $obraForm['mode'] === $mk ? 'selected' : '' ?>><?= fiscal_h($ml) ?></option><?php endforeach; ?>
+          </select>
+        </label>
+        <label class="w2"><span>Inscrição imobiliária fiscal <small>(opcional)</small></span><input name="obra[insc_imob]" maxlength="30" value="<?= fiscal_h($obraForm['insc_imob']) ?>"></label>
+        <label data-obra-show="CNO" class="w2"><span>Nº da obra no CNO</span><input name="obra[cno]" maxlength="30" value="<?= fiscal_h($obraForm['cno']) ?>" placeholder="Ex.: 90.000.12345/67"></label>
+        <label data-obra-show="CIB" class="w2"><span>Código do imóvel (CIB)</span><input name="obra[cib]" maxlength="8" value="<?= fiscal_h($obraForm['cib']) ?>" placeholder="8 caracteres"></label>
+        <label data-obra-show="ENDERECO"><span>CEP</span><input name="obra[cep]" maxlength="9" inputmode="numeric" value="<?= fiscal_h($obraForm['cep']) ?>"></label>
+        <label data-obra-show="ENDERECO" class="w3"><span>Logradouro</span><input name="obra[logradouro]" maxlength="255" value="<?= fiscal_h($obraForm['logradouro']) ?>"></label>
+        <label data-obra-show="ENDERECO"><span>Número</span><input name="obra[numero]" maxlength="60" value="<?= fiscal_h($obraForm['numero']) ?>"></label>
+        <label data-obra-show="ENDERECO" class="w2"><span>Complemento</span><input name="obra[complemento]" maxlength="156" value="<?= fiscal_h($obraForm['complemento']) ?>"></label>
+        <label data-obra-show="ENDERECO" class="w2"><span>Bairro</span><input name="obra[bairro]" maxlength="60" value="<?= fiscal_h($obraForm['bairro']) ?>"></label>
+        <div class="w4" style="display:flex;justify-content:flex-end"><button class="btn btn-primary" type="submit">Gravar dados da obra</button></div>
+      </form>
+      <?php endif; ?>
+    </details>
+    <style>.nfse-obra{border:1px solid #fcd34d;background:#fffbeb;border-radius:14px;padding:12px 14px;margin:12px 0}.nfse-obra summary{cursor:pointer;display:flex;gap:8px;align-items:center;flex-wrap:wrap}.nfse-obra-form{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}.nfse-obra-form label{display:flex;flex-direction:column;gap:5px;font-weight:800;font-size:13px}.nfse-obra-form .w2{grid-column:span 2}.nfse-obra-form .w3{grid-column:span 3}.nfse-obra-form .w4{grid-column:span 4}.nfse-obra-form [hidden]{display:none!important}@media(max-width:900px){.nfse-obra-form{grid-template-columns:1fr}.nfse-obra-form .w2,.nfse-obra-form .w3,.nfse-obra-form .w4{grid-column:auto}}</style>
+    <script>(function(){var f=document.querySelector('.nfse-obra-form');if(!f)return;var sel=f.querySelector('[data-obra-mode]');function upd(){f.querySelectorAll('[data-obra-show]').forEach(function(el){el.hidden=el.getAttribute('data-obra-show')!==sel.value;});}sel.addEventListener('change',upd);upd();})();</script>
+  <?php endif; ?>
+
   <?php if ($existingDocument):
     $status = strtoupper((string)($existingDocument['status'] ?? 'PREPARADA'));
     $docId = (int)$existingDocument['id'];

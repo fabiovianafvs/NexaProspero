@@ -36,7 +36,7 @@ function nfse_action_redirect(string $returnTo, string $key, string $message): v
 function nfse_action_f11_guard(PDO $pdo, int $companyId, bool $isF11, string $action, int $docId, int $pedidoId): void {
   if (!$isF11) return;
 
-  $allowed = ['prepare','emit','emit_quick','recover','query','download_dps','download_nfse','cancel','download_cancel_event'];
+  $allowed = ['prepare','emit','emit_quick','recover','query','download_dps','download_nfse','cancel','download_cancel_event','save_obra'];
   if (!in_array($action, $allowed, true)) {
     throw new RuntimeException('V11.51 Multiempresa: esta ação NFS-e ainda não foi homologada pelo F11.');
   }
@@ -151,6 +151,14 @@ try {
 
   if ($_SERVER['REQUEST_METHOD'] !== 'POST') throw new RuntimeException('Ação inválida.');
   nfse_emitter_csrf_check((string)($_POST['csrf_token'] ?? ''), 'nfse_emitter');
+
+  if ($action === 'save_obra') {
+    // Dados da obra (construção civil, E0370): gravados por pedido; entram na próxima DPS.
+    require_once __DIR__ . '/../config/nfse_obra.php';
+    if ($pedidoId <= 0) throw new RuntimeException('Pedido não informado.');
+    $obraSaved = nfse_obra_save($pdo, $cid, $pedidoId, (array)($_POST['obra'] ?? []));
+    nfse_action_redirect($returnTo, 'ok', 'Dados da obra gravados (' . nfse_obra_summary($obraSaved) . '). Agora gere/regere a DPS e transmita.');
+  }
 
   if ($action === 'prepare') {
     if ($pedidoId <= 0) throw new RuntimeException('Pedido não informado.');

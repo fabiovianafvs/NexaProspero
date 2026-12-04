@@ -433,6 +433,18 @@ if (!function_exists('nfse_emitter_order_context')) {
     if ($gross <= 0) $issues[] = 'O valor bruto dos serviços deve ser maior que zero.';
 
     $tax = $serviceItems[0] ?? [];
+    // Construção civil (07.02.01, 07.06.02…): o Sistema Nacional exige o grupo da obra
+    // (E0370). Os dados vêm da tela NFS-e > "Dados da obra" (config/nfse_obra.php).
+    if (!function_exists('nfse_obra_required') && is_file(__DIR__ . '/nfse_obra.php')) require_once __DIR__ . '/nfse_obra.php';
+    $obraRequired = false;
+    $obra = null;
+    if ($serviceItems && function_exists('nfse_obra_required')) {
+      $obraRequired = nfse_obra_required(str_pad(substr(nfse_emitter_digits($tax['nfse_national_tax_code'] ?? ''), 0, 6), 6, '0', STR_PAD_LEFT));
+      if ($obraRequired) {
+        $obra = nfse_obra_get($pdo, $companyId, $orderId);
+        if (!$obra) $issues[] = 'Este serviço é de construção civil e a NFS-e exige os dados da obra (endereço, CNO ou CIB). Preencha o quadro "Dados da obra" na tela NFS-e deste pedido.';
+      }
+    }
     if ($customerIssWithheld === 'RETER' && $serviceItems && (float)($tax['iss_rate'] ?? 0) <= 0) {
       $issues[] = 'O cliente está marcado com "ISS retido pelo tomador", mas a tributação do serviço não tem alíquota do ISS. Informe a alíquota na tributação para reter o ISS.';
     }
@@ -503,6 +515,8 @@ if (!function_exists('nfse_emitter_order_context')) {
       'description'=>nfse_emitter_text($serviceDescriptionFull, 1000),
       'tomador'=>$tomador,
       'iss_withheld_customer'=>$customerIssWithheld,
+      'obra_required'=>$obraRequired,
+      'obra'=>$obra,
       'service_city_ibge'=>strlen($tomador['city_ibge']) === 7 ? $tomador['city_ibge'] : $cityIbge,
     ];
   }
@@ -790,6 +804,7 @@ if (!function_exists('nfse_emitter_build_dps_xml')) {
     nfse_emitter_xml_add($dom,$cServ,'xDescServ',$context['description']);
     $nbs = substr(nfse_emitter_digits($tax['nbs_code'] ?? ''),0,9);
     if (strlen($nbs) === 9) nfse_emitter_xml_add($dom,$cServ,'cNBS',$nbs);
+    if (!empty($context['obra']) && function_exists('nfse_obra_add_xml')) nfse_obra_add_xml($dom, $serv, $context['obra']);
     // O número do pedido do Nexa não vai para a NFS-e (pedido da empresa em 27/11/2026):
     // sem cIntContrib "PED…", sem xPed e sem o texto "Serviço referente ao pedido #…"
     // (infoCompl e cIntContrib são opcionais no leiaute da DPS nacional).
