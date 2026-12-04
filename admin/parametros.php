@@ -460,6 +460,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
       'checkout' => [
         'customer_name_label' => $checkoutCustomerNameLabel,
         'customer_name_placeholder' => $checkoutCustomerNamePlaceholder,
+        // Checkout reduzido: Identificação só com telefone, nome e data de nascimento (checkout.php).
+        'reduced' => post_bool('checkout_reduced'),
+        // Sem a etapa "2. Entrega": os pedidos do catálogo entram como Retirada.
+        'no_delivery_step' => post_bool('checkout_no_delivery_step'),
       ],
       'event_sales' => [
         'enabled' => post_bool('event_sales_enabled'),
@@ -1242,6 +1246,16 @@ admin_topbar('Central - Configurações','params');
             <input class="field" name="checkout_customer_name_placeholder" value="<?= e((string)($checkoutCfg['customer_name_placeholder'] ?? 'Nome completo ou razão social')) ?>" placeholder="Nome completo ou razão social">
           </div>
         </div>
+        <label class="checkline" style="margin-top:12px;">
+          <input type="checkbox" name="checkout_reduced" value="1" <?= !empty($checkoutCfg['reduced']) ? 'checked' : '' ?>>
+          <span>Habilita checkout reduzido</span>
+        </label>
+        <div class="hint">Na etapa “1. Identificação” do Catálogo de Pedidos o cliente informa só o telefone (WhatsApp), o nome e a data de nascimento. Com o aceite da LGPD, o cliente é cadastrado em Pessoas pelo telefone; se já existir um cliente com o mesmo telefone e o mesmo primeiro nome, o pedido fica ligado a ele.</div>
+        <label class="checkline" style="margin-top:12px;">
+          <input type="checkbox" name="checkout_no_delivery_step" value="1" <?= !empty($checkoutCfg['no_delivery_step']) ? 'checked' : '' ?>>
+          <span>Desabilita “2. Entrega”</span>
+        </label>
+        <div class="hint">A etapa de entrega (endereço e tipo de entrega) não aparece no checkout e os pedidos do catálogo entram como <b>Retirada</b>, sem taxa de entrega.</div>
       </div>
     </div>
 

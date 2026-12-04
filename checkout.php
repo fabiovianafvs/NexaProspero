@@ -13,6 +13,7 @@ require_once __DIR__ . '/config/whatsapp_service.php';
 require_once __DIR__ . '/config/firebird_runner.php';
 require_once __DIR__ . '/config/company_sequences.php';
 require_once __DIR__ . '/config/brain_realtime.php';
+require_once __DIR__ . '/config/checkout_reduzido.php';
 
 $page_title = $app['site_name'] . ' - Finalizar';
 
@@ -793,12 +794,25 @@ if (!array_key_exists('entrega', $checkoutOrderTypesCfg) || !empty($checkoutOrde
 if (!array_key_exists('retirada', $checkoutOrderTypesCfg) || !empty($checkoutOrderTypesCfg['retirada'])) $checkoutDeliveryTypes[] = 'retirada';
 if (!$checkoutDeliveryTypes) $checkoutDeliveryTypes = ['retirada'];
 $tipoEntrega = in_array('entrega', $checkoutDeliveryTypes, true) ? 'entrega' : $checkoutDeliveryTypes[0];
+// Configurações gerais > Checkout: "Habilita checkout reduzido" (Identificação só com telefone,
+// nome e data de nascimento) e "Desabilita 2. Entrega" (sem a etapa; pedido = Retirada).
+$checkoutReduced = !empty($checkoutCfg['reduced']);
+$checkoutNoDeliveryStep = !empty($checkoutCfg['no_delivery_step']);
+if ($checkoutReduced && $customerNameLabel === 'Nome/Razão social') {
+  // No reduzido não há pessoa jurídica: o rótulo padrão vira só "Nome".
+  $customerNameLabel = 'Nome';
+  if (in_array($customerNamePlaceholder, ['Nome/Razão social', 'Nome completo ou razão social'], true)) $customerNamePlaceholder = 'Nome completo';
+}
+if ($checkoutNoDeliveryStep) {
+  $checkoutDeliveryTypes = ['retirada'];
+  $tipoEntrega = 'retirada';
+}
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
   $customerId = (int)($_POST['customer_id'] ?? 0);
   $customerAddressId = (int)($_POST['customer_address_id'] ?? 0);
   $personType = strtoupper(trim((string)($_POST['person_type'] ?? 'FISICA'))) === 'JURIDICA' ? 'JURIDICA' : 'FISICA';
-  $lookupDigits = checkout_digits((string)($_POST['document'] ?? ''));
+  $lookupDigits = $checkoutReduced ? '' : checkout_digits((string)($_POST['document'] ?? ''));
   $document = '';
   if (strlen($lookupDigits) === 14 && checkout_valid_cnpj($lookupDigits)) {
     $document = $lookupDigits;
@@ -809,8 +823,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
   }
 
   $nome = trim((string)($_POST['nome'] ?? ''));
+  if ($checkoutReduced) $personType = 'FISICA';
   $fantasyName = $personType === 'JURIDICA' ? trim((string)($_POST['fantasy_name'] ?? '')) : '';
-  $email = trim((string)($_POST['email'] ?? ''));
+  $email = $checkoutReduced ? '' : trim((string)($_POST['email'] ?? ''));
   $whatsapp = preg_replace('/\D+/', '', (string)($_POST['whatsapp'] ?? ''));
   if ($whatsapp === '' && $document === '' && strlen($lookupDigits) >= 8) {
     $whatsapp = $lookupDigits;
@@ -849,6 +864,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
   $scheduledDeliveryTime = checkout_time_or_null((string)($_POST['scheduled_delivery_time'] ?? '')) ?: '';
   $lgpdAccept = !empty($_POST['lgpd_accept']);
   $customerAlreadyRegistered = false;
+  if ($checkoutReduced) $customerId = 0; // no reduzido o cliente é achado no servidor pelo telefone
   if ($customerId > 0) {
     try {
       $rowCustomer = finance_query_one($pdo, 'SELECT id FROM finance_people WHERE company_id = ? AND id = ? AND active = 1 AND is_customer = 1 LIMIT 1', [COMPANY_ID, $customerId]);
@@ -893,7 +909,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
   } elseif ($document !== '' && !$lgpdAccept && !$customerAlreadyRegistered) {
     $erro = 'Para salvar os dados para próximos pedidos, confirme o aceite da LGPD.';
   } elseif ($whatsapp === '') {
-    $erro = 'Informe o WhatsApp para contato do pedido.';
+    $erro = $checkoutReduced ? 'Informe o telefone (WhatsApp) para contato do pedido.' : 'Informe o WhatsApp para contato do pedido.';
+  } elseif ($checkoutReduced && checkout_reduced_phone_key($whatsapp) === '') {
+    $erro = 'Informe o telefone (WhatsApp) com DDD.';
   } elseif ($tipoEntrega === 'entrega' && $endereco === '') {
     $erro = 'Informe o endereço para entrega.';
   } elseif ($tipoEntrega === 'entrega' && $bairro === '') {
@@ -971,6 +989,25 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             'state' => $uf,
             'label' => trim((string)($_POST['address_label'] ?? '')) ?: 'Entrega',
           ], !empty($_POST['save_address']) || $customerId <= 0, !empty($_POST['address_default']) || $customerId <= 0);
+        }
+
+        // Checkout reduzido: acha o cliente pelo telefone + primeiro nome; sem cadastro e com o
+        // aceite da LGPD, cadastra em Pessoas (sem CPF). Mais de um cadastro igual = não liga.
+        if ($checkoutReduced && $customerId <= 0) {
+          $reducedFound = checkout_reduced_find_customer($pdo, (int)COMPANY_ID, $whatsapp, $nome);
+          if ($reducedFound > 0) {
+            $customerId = $reducedFound;
+            checkout_reduced_link_customer($pdo, (int)COMPANY_ID, $customerId, $whatsapp, $birthOpeningDate);
+          } elseif ($reducedFound === 0 && $lgpdAccept) {
+            $customerId = checkout_reduced_create_customer($pdo, (int)COMPANY_ID, $nome, $whatsapp, $birthOpeningDate);
+          }
+          if ($customerId > 0 && $tipoEntrega === 'entrega' && trim($endereco) !== '' && ($reducedFound === 0 || !empty($_POST['save_address'])) && function_exists('gestao_create_customer_address')) {
+            gestao_create_customer_address($pdo, (int)COMPANY_ID, $customerId, [
+              'label' => trim((string)($_POST['address_label'] ?? '')) ?: 'Entrega',
+              'zip_code' => $zipCode, 'address' => $endereco, 'number' => $numero, 'complement' => $complemento,
+              'reference' => $referencia, 'district' => $bairro, 'city' => $cidade, 'state' => $uf,
+            ], $reducedFound === 0 || !empty($_POST['address_default']));
+          }
         }
 
         $cols = ['company_id'];
@@ -1320,33 +1357,42 @@ require __DIR__ . '/_layout_top.php';
       }
     </style>
 
-    <?php $checkoutWizardSteps = $deliverySchedulingEnabled ? 4 : 3; ?>
+    <?php
+      // Etapas do assistente (a "2. Entrega" sai com "Desabilita 2. Entrega").
+      $checkoutStepList = ['identification' => 'Identificação'];
+      if (!$checkoutNoDeliveryStep) $checkoutStepList['delivery'] = 'Entrega';
+      if ($deliverySchedulingEnabled) $checkoutStepList['schedule'] = 'Previsão';
+      $checkoutStepList['payment'] = 'Pagamento';
+      $checkoutStepNo = array_flip(array_keys($checkoutStepList));
+      $checkoutWizardSteps = count($checkoutStepList);
+    ?>
     <form method="post" class="checkout-form checkout-modern" id="checkoutForm" novalidate>
       <input type="hidden" name="customer_id" id="customerId" value="<?= (int)$customerId ?>">
       <input type="hidden" name="checkout_step" id="checkoutStepInput" value="1">
 
       <div class="checkout-stepper" id="checkoutStepper" style="--checkout-steps:<?= (int)$checkoutWizardSteps ?>" aria-label="Etapas do checkout">
-        <div class="checkout-step-pill is-active" data-step-pill="0"><span class="checkout-step-number">1</span>Identificação</div>
-        <div class="checkout-step-pill" data-step-pill="1"><span class="checkout-step-number">2</span>Entrega</div>
-        <?php if ($deliverySchedulingEnabled): ?>
-          <div class="checkout-step-pill" data-step-pill="2"><span class="checkout-step-number">3</span>Previsão</div>
-          <div class="checkout-step-pill" data-step-pill="3"><span class="checkout-step-number">4</span>Pagamento</div>
-        <?php else: ?>
-          <div class="checkout-step-pill" data-step-pill="2"><span class="checkout-step-number">3</span>Pagamento</div>
-        <?php endif; ?>
+        <?php $pillIdx = 0; foreach ($checkoutStepList as $stepLabel): ?>
+          <div class="checkout-step-pill<?= $pillIdx === 0 ? ' is-active' : '' ?>" data-step-pill="<?= $pillIdx ?>"><span class="checkout-step-number"><?= $pillIdx + 1 ?></span><?= e($stepLabel) ?></div>
+        <?php $pillIdx++; endforeach; ?>
       </div>
 
-      <div class="checkout-section checkout-step is-active" data-checkout-step="identification">
+      <div class="checkout-section checkout-step is-active<?= $checkoutReduced ? ' checkout-reduced' : '' ?>" data-checkout-step="identification">
         <h3>1. Identificação</h3>
+        <?php if ($checkoutReduced): ?>
+          <style>
+            .checkout-reduced .ck-full-only{display:none!important}
+            .checkout-reduced .ck-r-phone{order:-3}.checkout-reduced .ck-r-name{order:-2}.checkout-reduced .ck-r-birth{order:-1}
+          </style>
+        <?php endif; ?>
         <div class="checkout-grid three">
-          <div>
+          <div class="ck-full-only">
             <label>Tipo</label>
             <select class="field" name="person_type" id="personType">
               <option value="FISICA" <?= $personType === 'FISICA' ? 'selected' : '' ?>>Pessoa Física</option>
               <option value="JURIDICA" <?= $personType === 'JURIDICA' ? 'selected' : '' ?>>Pessoa Jurídica</option>
             </select>
           </div>
-          <div class="span-2">
+          <div class="span-2 ck-full-only">
             <label id="documentLabel">CPF ou CNPJ</label>
             <div class="checkout-inline">
               <input class="field" name="document" id="document" placeholder="Digite CPF, CNPJ ou telefone para pesquisar" value="<?= e($document) ?>" inputmode="numeric" autocomplete="off">
@@ -1354,20 +1400,24 @@ require __DIR__ . '/_layout_top.php';
             </div>
             <div id="customerLookupStatus" class="checkout-status">Opcional. Se não informar CPF/CNPJ, o pedido fica como consumidor final e não grava cadastro.</div>
           </div>
-          <div class="span-2"><label><?= e($customerNameLabel) ?> *</label><input class="field" name="nome" id="nome" placeholder="<?= e($customerNamePlaceholder) ?>" value="<?= e($nome) ?>" required></div>
-          <div id="fantasyNameWrap"><label>Nome fantasia</label><input class="field" name="fantasy_name" id="fantasyName" value="<?= e($fantasyName) ?>"></div>
-          <div><label>WhatsApp *</label><input class="field" name="whatsapp" id="whatsapp" placeholder="WhatsApp com DDD" value="<?= e($whatsapp) ?>" inputmode="tel" required><div id="whatsappLengthWarning" class="checkout-status" style="margin-top:6px;"></div></div>
-          <div><label>E-mail</label><input class="field" type="email" name="email" id="email" value="<?= e($email) ?>"></div>
-          <div class="checkout-field-compact"><label id="dateLabel">Data de nascimento *</label><input class="field" type="date" name="birth_opening_date" id="birthOpeningDate" value="<?= e($birthOpeningDate) ?>" required></div>
+          <div class="span-2 ck-r-name"><label><?= e($customerNameLabel) ?> *</label><input class="field" name="nome" id="nome" placeholder="<?= e($customerNamePlaceholder) ?>" value="<?= e($nome) ?>" required></div>
+          <div id="fantasyNameWrap" class="ck-full-only"><label>Nome fantasia</label><input class="field" name="fantasy_name" id="fantasyName" value="<?= e($fantasyName) ?>"></div>
+          <div class="ck-r-phone"><label><?= $checkoutReduced ? 'Telefone (WhatsApp) *' : 'WhatsApp *' ?></label><input class="field" name="whatsapp" id="whatsapp" placeholder="<?= $checkoutReduced ? '(00) 00000-0000' : 'WhatsApp com DDD' ?>" value="<?= e($whatsapp) ?>" inputmode="tel" required><div id="whatsappLengthWarning" class="checkout-status" style="margin-top:6px;"></div></div>
+          <div class="ck-full-only"><label>E-mail</label><input class="field" type="email" name="email" id="email" value="<?= e($email) ?>"></div>
+          <div class="checkout-field-compact ck-r-birth"><label id="dateLabel">Data de nascimento *</label><input class="field" type="date" name="birth_opening_date" id="birthOpeningDate" value="<?= e($birthOpeningDate) ?>" required></div>
         </div>
         <label class="checkout-lgpd" id="lgpdBox" style="margin-top:12px;">
           <input type="checkbox" name="lgpd_accept" id="lgpdAccept" value="1" <?= $lgpdAccept ? 'checked' : '' ?>>
-          <span id="lgpdText">Autorizo o armazenamento dos dados informados para facilitar próximos pedidos, conforme a LGPD. Obrigatório apenas para novo cadastro com CPF/CNPJ.</span>
+          <span id="lgpdText"><?= $checkoutReduced ? 'Autorizo guardar meu telefone, nome e data de nascimento para facilitar os próximos pedidos, conforme a LGPD (opcional).' : 'Autorizo o armazenamento dos dados informados para facilitar próximos pedidos, conforme a LGPD. Obrigatório apenas para novo cadastro com CPF/CNPJ.' ?></span>
         </label>
         <div id="lgpdAlreadyRegistered" class="checkout-status ok" style="display:none;margin-top:8px;">Cliente já cadastrado. Não é necessário marcar novo aceite de LGPD para finalizar este pedido.</div>
       </div>
 
+      <?php if ($checkoutNoDeliveryStep): ?>
+      <div class="checkout-section" data-checkout-step-off="delivery" style="display:none" aria-hidden="true">
+      <?php else: ?>
       <div class="checkout-section checkout-step" data-checkout-step="delivery">
+      <?php endif; ?>
         <h3>2. Entrega</h3>
         <div style="display:flex;gap:14px;flex-wrap:wrap;align-items:center;margin-bottom:12px;">
           <?php if (in_array('entrega', $checkoutDeliveryTypes, true)): ?>
@@ -1422,7 +1472,7 @@ require __DIR__ . '/_layout_top.php';
 
       <?php if ($deliverySchedulingEnabled): ?>
         <div class="checkout-section checkout-step" data-checkout-step="schedule">
-          <h3>3. Previsão / agendamento</h3>
+          <h3><?= (int)($checkoutStepNo['schedule'] ?? 2) + 1 ?>. Previsão / agendamento</h3>
           <div class="checkout-grid checkout-schedule-grid">
             <div class="checkout-field-compact"><label><?= e($deliverySchedulingLabel) ?> - Data<?= $deliverySchedulingRequired ? ' *' : '' ?></label><input class="field" type="date" name="scheduled_delivery_date" id="scheduledDeliveryDate" value="<?= e($scheduledDeliveryDate) ?>" <?= $deliverySchedulingOnlyBusinessHours ? 'data-restrict-hours="1"' : '' ?> <?= $deliverySchedulingRequired ? 'required' : '' ?>></div>
             <div class="checkout-field-compact"><label><?= e($deliverySchedulingLabel) ?> - Hora<?= $deliverySchedulingRequired ? ' *' : '' ?></label><input class="field" type="time" name="scheduled_delivery_time" id="scheduledDeliveryTime" value="<?= e(substr($scheduledDeliveryTime, 0, 5)) ?>" <?= $deliverySchedulingOnlyBusinessHours ? 'data-restrict-hours="1"' : '' ?> <?= $deliverySchedulingRequired ? 'required' : '' ?>></div>
@@ -1434,7 +1484,7 @@ require __DIR__ . '/_layout_top.php';
       <?php endif; ?>
 
       <div class="checkout-section checkout-step" data-checkout-step="payment">
-        <h3><?= $deliverySchedulingEnabled ? '4' : '3' ?>. Pagamento e observações</h3>
+        <h3><?= (int)($checkoutStepNo['payment'] ?? 2) + 1 ?>. Pagamento e observações</h3>
         <div class="checkout-grid">
           <div>
             <label>Forma de pagamento *</label>
