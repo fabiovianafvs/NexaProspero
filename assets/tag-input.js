@@ -10,12 +10,14 @@
   const PAL = [['#dcfce7', '#166534'], ['#dbeafe', '#1e40af'], ['#fef3c7', '#92400e'], ['#fce7f3', '#9d174d'], ['#ede9fe', '#5b21b6'], ['#ffedd5', '#9a3412'], ['#ccfbf1', '#115e59'], ['#fee2e2', '#991b1b']];
   const color = (t) => { let h = 0; for (const ch of String(t).trim().toLowerCase()) h = (h * 31 + ch.codePointAt(0)) % 4294967296; return PAL[h % PAL.length]; };
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const list = (v) => {
+  // max: quantas etiquetas cabem (padrão 8; <input data-max="20"> muda).
+  const list = (v, max) => {
     const out = [], seen = new Set();
+    max = max > 0 ? max : 8;
     String(v || '').split(/[,;]+/).forEach((t) => {
       t = t.replace(/\s+/g, ' ').trim().slice(0, 30);
       const k = t.toLowerCase();
-      if (t && !seen.has(k) && out.length < 8) { seen.add(k); out.push(t); }
+      if (t && !seen.has(k) && out.length < max) { seen.add(k); out.push(t); }
     });
     return out;
   };
@@ -37,6 +39,7 @@
   function attach(input) {
     if (!input || input.__nexaTags) return input && input.__nexaTags;
     let suggest = [];
+    const max = parseInt(input.getAttribute('data-max') || '8', 10) || 8;
     try { suggest = JSON.parse(input.getAttribute('data-suggest') || '[]') || []; } catch (_) {}
     const box = document.createElement('div');
     box.className = 'nexa-tags-box';
@@ -50,7 +53,7 @@
     input.type = 'hidden';
     input.parentNode.insertBefore(box, input.nextSibling);
     let sel = 0, items = [];
-    const tags = () => list(input.value);
+    const tags = () => list(input.value, max);
     const render = () => {
       box.querySelectorAll('.nexa-tag').forEach((n) => n.remove());
       tags().forEach((t, i) => {
@@ -68,7 +71,7 @@
     const add = (t) => {
       t = String(t || '').replace(/[,;]/g, ' ').replace(/\s+/g, ' ').trim();
       if (!t) return;
-      input.value = list(input.value + ',' + t).join(', ');
+      input.value = list(input.value + ',' + t, max).join(', ');
       typer.value = ''; render(); sug.classList.remove('on');
     };
     // force: mostra todas as sugestões (seta para baixo); senão só enquanto digita.

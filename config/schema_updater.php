@@ -1070,6 +1070,16 @@ if (!function_exists('nexa_schema_updater_registry')) {
         'sha256' => '02645b9b6bb68f06ed8f533ba217bd1e1aaad26d2a705a6ebf4758a3bb452d81',
         'order' => 202612040100,
       ],
+      [
+        'id' => '20261204_pessoas_etiquetas_v1',
+        'module' => 'pessoas_etiquetas',
+        'version' => 202612040200,
+        'label' => 'Pessoas - Etiquetas v1',
+        'description' => 'Aba Etiquetas no cadastro de Pessoas (VIP, Revenda, Atacado...): uma ou mais etiquetas por pessoa, coluna e filtro na lista de Pessoas e público "Por etiquetas" nas Campanhas do WhatsApp (enviar para quem tem e não enviar para quem tem). Cria a tabela finance_people_tags.',
+        'file' => __DIR__ . '/../db/20261204_pessoas_etiquetas_v1.sql',
+        'sha256' => '4dc571af8f878608012078fb49e28b69a1369b7743d85f4798da5728ac168b47',
+        'order' => 202612040200,
+      ],
     ];
   }
 }

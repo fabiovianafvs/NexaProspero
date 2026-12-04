@@ -6,7 +6,8 @@ declare(strict_types=1);
  *
  * Dois tipos:
  *  - UNICA:       envio programado para um público (aniversariantes de um período, quem comprou
- *                 nos últimos N dias, quem não compra há N dias ou todos). Antes de agendar a
+ *                 nos últimos N dias, quem não compra há N dias, por etiquetas do cadastro de
+ *                 Pessoas ou todos; em qualquer público dá para tirar quem tem certas etiquetas). Antes de agendar a
  *                 pessoa gera a PRÉVIA (lista gravada em whatsapp_campaign_recipients), confere,
  *                 tira quem não deve receber e confirma. Na hora marcada a lista vai para a fila.
  *  - ANIVERSARIO: automática; todo dia, na hora marcada, envia para quem faz aniversário hoje
@@ -20,6 +21,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/whatsapp_service.php';
 require_once __DIR__ . '/config_store.php';
+require_once __DIR__ . '/person_tags.php';
 if (is_file(__DIR__ . '/ambiente.php')) require_once __DIR__ . '/ambiente.php';
 
 const WA_CAMP_CONFIG_KEY = 'whatsapp_campanhas';
@@ -100,6 +102,7 @@ if (!function_exists('wa_camp_audiences')) {
       'ANIVERSARIANTES' => 'Aniversariantes',
       'COMPRARAM' => 'Quem comprou nos últimos dias',
       'SEM_COMPRA' => 'Quem não compra há algum tempo',
+      'ETIQUETAS' => 'Por etiquetas (cadastro de Pessoas)',
       'TODOS' => 'Todos com WhatsApp',
     ];
   }
@@ -375,6 +378,26 @@ if (!function_exists('wa_camp_save')) {
         if ($days < 1 || $days > 1095) throw new RuntimeException('Informe a quantidade de dias (1 a 1095).');
         $opts['days'] = $days;
       }
+      // Etiquetas do cadastro de Pessoas: "enviar para quem tem" (só no público Por etiquetas) e
+      // "não enviar para quem tem" (qualquer público). tags_form = a tela trouxe a seção.
+      if (!empty($in['tags_form']) || $audience === 'ETIQUETAS') {
+        $tagsIn = $audience === 'ETIQUETAS' ? person_tags_list((array)($in['tags_in'] ?? []), 200) : [];
+        $tagsOut = person_tags_list((array)($in['tags_out'] ?? []), 200);
+        if (($tagsIn || $tagsOut) && !person_tags_ready($pdo)) throw new RuntimeException('As etiquetas ainda não estão disponíveis: aplique a migração "Pessoas - Etiquetas v1" no Atualizador do Banco.');
+        if ($audience === 'ETIQUETAS' && !$tagsIn) throw new RuntimeException('Marque ao menos uma etiqueta em "Enviar para quem tem".');
+        $outKeys = array_map('person_tags_key', $tagsOut);
+        foreach ($tagsIn as $t) {
+          if (in_array(person_tags_key($t), $outKeys, true)) throw new RuntimeException('A etiqueta "' . $t . '" está marcada para enviar e para não enviar. Deixe em uma só.');
+        }
+        if ($tagsIn) {
+          $opts['tags_in'] = $tagsIn;
+          $opts['tags_match'] = strtoupper((string)($in['tags_match'] ?? 'ANY')) === 'ALL' ? 'ALL' : 'ANY';
+        }
+        if ($tagsOut) $opts['tags_out'] = $tagsOut;
+      } elseif ($cur && $cur['kind'] === 'UNICA') {
+        foreach (['tags_in', 'tags_match', 'tags_out'] as $k) if (array_key_exists($k, $cur['opts'] ?? [])) $opts[$k] = $cur['opts'][$k];
+        if ($audience !== 'ETIQUETAS') unset($opts['tags_in'], $opts['tags_match']);
+      }
       $date = trim((string)($in['scheduled_date'] ?? ''));
       $time = trim((string)($in['scheduled_time'] ?? ''));
       if ($date !== '') {
@@ -488,7 +511,7 @@ if (!function_exists('wa_camp_audience')) {
    * telefone, sem descadastrados e só com celular válido. Também devolve o resumo do que ficou de fora.
    */
   function wa_camp_audience(PDO $pdo, int $companyId, array $camp, DateTimeImmutable $sendDay, ?array &$skipped = null): array {
-    $skipped = ['sem_whatsapp' => 0, 'descadastrado' => 0, 'repetido' => 0];
+    $skipped = ['sem_whatsapp' => 0, 'descadastrado' => 0, 'repetido' => 0, 'etiqueta' => 0];
     $cfg = wa_camp_config($pdo, $companyId);
     $onlyCustomers = array_key_exists('only_customers', $camp['opts'] ?? []) ? !empty($camp['opts']['only_customers']) : !empty($cfg['only_customers']);
     $audience = ($camp['kind'] ?? '') === 'ANIVERSARIO' ? 'ANIVERSARIANTES' : (string)($camp['audience'] ?? 'TODOS');
@@ -511,6 +534,12 @@ if (!function_exists('wa_camp_audience')) {
       }
     }
     $purchases = in_array($audience, ['COMPRARAM', 'SEM_COMPRA'], true) ? wa_camp_last_purchases($pdo, $companyId) : [];
+    // Etiquetas: quem tem (público Por etiquetas; qualquer uma ou todas) e quem fica de fora.
+    $tagsIn = $audience === 'ETIQUETAS' ? array_values(array_unique(array_filter(array_map('person_tags_key', (array)($camp['opts']['tags_in'] ?? []))))) : [];
+    $tagsOut = ($camp['kind'] ?? '') === 'UNICA' ? array_values(array_unique(array_filter(array_map('person_tags_key', (array)($camp['opts']['tags_out'] ?? []))))) : [];
+    $tagsAll = ($camp['opts']['tags_match'] ?? 'ANY') === 'ALL';
+    if ($audience === 'ETIQUETAS' && !$tagsIn) return [];
+    $tagsByPerson = ($tagsIn || $tagsOut) ? person_tags_keys_by_person($pdo, $companyId, array_merge($tagsIn, $tagsOut)) : [];
     $limitAt = $sendDay->modify('-' . (int)(($camp['opts']['days'] ?? 90)) . ' days')->format('Y-m-d 00:00:00');
 
     $optouts = wa_camp_optout_phones($pdo, $companyId);
@@ -532,7 +561,12 @@ if (!function_exists('wa_camp_audience')) {
         if (!isset($purchases[$pid]) || $purchases[$pid] < $limitAt) continue;
       } elseif ($audience === 'SEM_COMPRA') {
         if (!isset($purchases[$pid]) || $purchases[$pid] >= $limitAt) continue;
+      } elseif ($audience === 'ETIQUETAS') {
+        $mine = $tagsByPerson[$pid] ?? [];
+        $hits = count(array_intersect_key(array_flip($tagsIn), $mine));
+        if ($tagsAll ? $hits < count($tagsIn) : $hits === 0) continue;
       }
+      if ($tagsOut && array_intersect_key(array_flip($tagsOut), $tagsByPerson[$pid] ?? [])) { $skipped['etiqueta']++; continue; }
       if (isset($purchases[$pid])) $vars['ultima_compra'] = date('d/m/Y', strtotime($purchases[$pid]));
       $phone = wa_camp_phone((string)($p['whatsapp'] ?? ''), (string)($p['phone'] ?? ''));
       if ($phone === '') { $skipped['sem_whatsapp']++; continue; }
@@ -655,7 +689,7 @@ if (!function_exists('wa_camp_confirm')) {
     $when = (string)($c['scheduled_at'] ?? '');
     if ($sendNow || $when === '' || strtotime($when) <= time()) {
       // A lista foi montada para o dia marcado; enviar em outro dia exige refazer a prévia.
-      if ($when !== '' && substr($when, 0, 10) !== date('Y-m-d') && $c['audience'] !== 'TODOS') {
+      if ($when !== '' && substr($when, 0, 10) !== date('Y-m-d') && !in_array($c['audience'], ['TODOS', 'ETIQUETAS'], true)) {
         throw new RuntimeException('A prévia foi montada para ' . date('d/m/Y', strtotime($when)) . '. Ajuste a data para hoje e gere a prévia de novo antes de enviar agora.');
       }
       $when = date('Y-m-d H:i:s');
@@ -912,11 +946,19 @@ if (!function_exists('wa_camp_audience_summary')) {
     switch ((string)$c['audience']) {
       case 'ANIVERSARIANTES':
         $p = (string)($o['birth_period'] ?? 'HOJE');
-        if ($p === 'INTERVALO') return 'Aniversariantes de ' . implode('/', array_reverse(explode('-', (string)($o['birth_from'] ?? '')))) . ' a ' . implode('/', array_reverse(explode('-', (string)($o['birth_to'] ?? ''))));
-        return 'Aniversariantes: ' . mb_strtolower(wa_camp_birth_periods()[$p] ?? $p, 'UTF-8');
-      case 'COMPRARAM': return 'Compraram nos últimos ' . (int)($o['days'] ?? 90) . ' dias';
-      case 'SEM_COMPRA': return 'Não compram há ' . (int)($o['days'] ?? 90) . ' dias ou mais';
-      default: return 'Todos com WhatsApp';
+        if ($p === 'INTERVALO') $txt = 'Aniversariantes de ' . implode('/', array_reverse(explode('-', (string)($o['birth_from'] ?? '')))) . ' a ' . implode('/', array_reverse(explode('-', (string)($o['birth_to'] ?? ''))));
+        else $txt = 'Aniversariantes: ' . mb_strtolower(wa_camp_birth_periods()[$p] ?? $p, 'UTF-8');
+        break;
+      case 'COMPRARAM': $txt = 'Compraram nos últimos ' . (int)($o['days'] ?? 90) . ' dias'; break;
+      case 'SEM_COMPRA': $txt = 'Não compram há ' . (int)($o['days'] ?? 90) . ' dias ou mais'; break;
+      case 'ETIQUETAS':
+        $tin = array_map('strval', (array)($o['tags_in'] ?? []));
+        $txt = 'Etiquetas: ' . implode(count($tin) > 1 && ($o['tags_match'] ?? 'ANY') === 'ALL' ? ' e ' : ', ', $tin) . (count($tin) > 1 ? (($o['tags_match'] ?? 'ANY') === 'ALL' ? ' (todas)' : ' (qualquer uma)') : '');
+        break;
+      default: $txt = 'Todos com WhatsApp';
     }
+    $tout = array_map('strval', (array)($o['tags_out'] ?? []));
+    if ($tout) $txt .= ' · menos quem tem: ' . implode(', ', $tout);
+    return $txt;
   }
 }

@@ -30,12 +30,14 @@ if ($ready && $_SERVER['REQUEST_METHOD'] === 'POST') {
         $c = wa_camp_get($pdo, $cid, $newId);
         if ($c && $c['kind'] === 'UNICA') {
           [$n, $sk] = wa_camp_preview($pdo, $cid, $newId);
-          $go('whatsapp_campanhas.php?id=' . $newId, 'Campanha salva. Prévia com ' . $n . ' pessoa(s). Confira a lista e confirme o envio.');
+          $tagOut = (int)($sk['etiqueta'] ?? 0);
+          $go('whatsapp_campanhas.php?id=' . $newId, 'Campanha salva. Prévia com ' . $n . ' pessoa(s)' . ($tagOut > 0 ? ' (' . $tagOut . ' ficaram de fora pelas etiquetas)' : '') . '. Confira a lista e confirme o envio.');
         }
         $go('whatsapp_campanhas.php?id=' . $newId, 'Campanha salva. Ligue-a para começar a enviar.');
       case 'preview':
-        [$n] = wa_camp_preview($pdo, $cid, $id);
-        $go($back, 'Prévia refeita: ' . $n . ' pessoa(s) na lista.');
+        [$n, $sk] = wa_camp_preview($pdo, $cid, $id);
+        $tagOut = (int)($sk['etiqueta'] ?? 0);
+        $go($back, 'Prévia refeita: ' . $n . ' pessoa(s) na lista' . ($tagOut > 0 ? ' (' . $tagOut . ' ficaram de fora pelas etiquetas)' : '') . '.');
       case 'toggle':
         wa_camp_recipient_toggle($pdo, $cid, $id, (int)($_POST['rid'] ?? 0));
         header('Location: ' . $back . '#lista'); exit;
@@ -130,6 +132,14 @@ admin_topbar('Campanhas do WhatsApp', 'whatsapp_campanhas');
 .wcp-note.info{background:#eff6ff;border-color:#bfdbfe;color:#1e3a8a}
 .wcp-tabs{display:flex;gap:6px;flex-wrap:wrap;margin-top:12px}.wcp-tabs a{padding:7px 14px;border-radius:999px;border:1px solid #dbe4f0;background:#f8fbff;color:#0b1f5b;font-weight:700;font-size:13px;text-decoration:none}.wcp-tabs a.on{background:#0b1f5b;color:#fff;border-color:#0b1f5b}
 .wcp-hide{display:none!important}
+.wcp-tags{display:flex;flex-wrap:wrap;gap:6px;max-height:190px;overflow:auto;padding:8px;border:1px solid #e2e8f0;border-radius:10px;background:#fff}
+.wcp-tagopt{display:inline-flex;align-items:center;gap:5px;border:1px solid #e2e8f0;border-radius:999px;padding:2px 9px 2px 6px;cursor:pointer;font-size:12px;user-select:none;background:#fff}
+.wcp-tagopt input{width:14px!important;height:14px!important;min-height:0!important;margin:0!important;padding:0!important;flex:0 0 auto;vertical-align:middle}
+.wcp-tagopt .nexa-tag{margin:0!important}
+.wcp-tagopt small{color:#64748b;font-weight:700}
+.wcp-tagopt.in:has(input:checked){border-color:#2563eb;background:#eff6ff;box-shadow:0 0 0 1px #2563eb}
+.wcp-tagopt.out:has(input:checked){border-color:#dc2626;background:#fef2f2;box-shadow:0 0 0 1px #dc2626}
+.wcp-tagfind{margin-bottom:6px;max-width:260px}
 .wcp-btns .btn{font-size:13px!important;padding:8px 14px!important;min-height:0!important;line-height:1.2!important}
 </style>
 <div class="wcp">
@@ -194,6 +204,28 @@ admin_topbar('Campanhas do WhatsApp', 'whatsapp_campanhas');
     }
     return $def;
   };
+  // Etiquetas do cadastro de Pessoas (público "Por etiquetas" e "não enviar para quem tem").
+  $wcpTagsReady = person_tags_ready($pdo);
+  $wcpTagsAll = $wcpTagsReady ? person_tags_all($pdo, $cid) : [];
+  $wcpTagsSel = static function (string $k) use ($formIn, $o): array {
+    $raw = $formIn !== null ? (array)($formIn[$k] ?? []) : (array)($o[$k] ?? []);
+    return person_tags_list($raw, 200);
+  };
+  $wcpTagsIn = $wcpTagsSel('tags_in');
+  $wcpTagsOut = $wcpTagsSel('tags_out');
+  $wcpTagsOpts = [];
+  foreach ($wcpTagsAll as $tk => $ti) $wcpTagsOpts[$tk] = $ti;
+  foreach (array_merge($wcpTagsIn, $wcpTagsOut) as $t) if (!isset($wcpTagsOpts[person_tags_key($t)])) $wcpTagsOpts[person_tags_key($t)] = ['tag' => $t, 'count' => 0];
+  $wcpTagsBox = static function (string $name, array $selected, string $cls) use ($wcpTagsOpts, $h): string {
+    $selKeys = array_flip(array_map('person_tags_key', $selected));
+    $html = count($wcpTagsOpts) > 15 ? '<input type="search" class="wcp-tagfind" placeholder="Procurar etiqueta" data-tagfind>' : '';
+    $html .= '<div class="wcp-tags" data-tagbox="' . $h($cls) . '">';
+    foreach ($wcpTagsOpts as $tk => $ti) {
+      $html .= '<label class="wcp-tagopt ' . $h($cls) . '" data-tagname="' . $h(person_tags_key($ti['tag'])) . '"><input type="checkbox" name="' . $h($name) . '[]" value="' . $h($ti['tag']) . '" data-tagkey="' . $h($tk) . '"' . (isset($selKeys[$tk]) ? ' checked' : '') . '>'
+        . person_tags_chip($ti['tag']) . '<small>' . (int)$ti['count'] . '</small></label>';
+    }
+    return $html . '</div>';
+  };
   $onlyCust = $formIn !== null ? !empty($formIn['only_customers']) : (array_key_exists('only_customers', $o) ? !empty($o['only_customers']) : !empty($cfg['only_customers']));
   $defaultMsg = $kind === 'ANIVERSARIO'
     ? "Olá, {{primeiro_nome}}! 🎉\nA equipe da {{empresa}} deseja um feliz aniversário!\nNo seu dia, você ganha 10% de desconto nas compras. Esperamos você!"
@@ -210,7 +242,7 @@ admin_topbar('Campanhas do WhatsApp', 'whatsapp_campanhas');
       <div class="wcp-field"><label>Nome da campanha</label><input type="text" name="name" maxlength="120" required value="<?= $h($v('name', $kind === 'ANIVERSARIO' ? 'Feliz aniversário' : '')) ?>" placeholder="Ex.: Aniversariantes de dezembro"></div>
       <?php if ($kind === 'UNICA'): $aud = (string)$v('audience', 'ANIVERSARIANTES'); $per = (string)$v('birth_period', 'SEMANA'); ?>
       <div class="wcp-field"><label>Quem recebe</label>
-        <select name="audience" id="wcpAud"><?php foreach (wa_camp_audiences() as $k => $lbl): ?><option value="<?= $h($k) ?>" <?= $aud === $k ? 'selected' : '' ?>><?= $h($lbl) ?></option><?php endforeach; ?></select></div>
+        <select name="audience" id="wcpAud"><?php foreach (wa_camp_audiences() as $k => $lbl): if ($k === 'ETIQUETAS' && !$wcpTagsReady && $aud !== 'ETIQUETAS') continue; ?><option value="<?= $h($k) ?>" <?= $aud === $k ? 'selected' : '' ?>><?= $h($lbl) ?></option><?php endforeach; ?></select></div>
       <div class="wcp-grid" data-aud="ANIVERSARIANTES">
         <div class="wcp-field"><label>Que fazem aniversário</label><select name="birth_period" id="wcpPer"><?php foreach (wa_camp_birth_periods() as $k => $lbl): ?><option value="<?= $h($k) ?>" <?= $per === $k ? 'selected' : '' ?>><?= $h($lbl) ?></option><?php endforeach; ?></select></div>
         <div class="wcp-field" data-per="INTERVALO"><label>De (dia/mês)</label><input type="text" name="birth_from" placeholder="01/12" maxlength="5" value="<?= $h($v('birth_from')) ?>"></div>
@@ -218,6 +250,20 @@ admin_topbar('Campanhas do WhatsApp', 'whatsapp_campanhas');
       </div>
       <div class="wcp-field" data-aud="COMPRARAM SEM_COMPRA"><label id="wcpDaysLbl">Dias</label>
         <select name="days"><?php $dv = (int)$v('days', 90); foreach ([7, 15, 30, 60, 90, 120, 180, 365] as $d): ?><option value="<?= $d ?>" <?= $dv === $d ? 'selected' : '' ?>><?= $d ?> dias<?= $d === 90 ? ' (3 meses)' : ($d === 180 ? ' (6 meses)' : ($d === 365 ? ' (1 ano)' : '')) ?></option><?php endforeach; ?></select></div>
+      <?php if ($wcpTagsReady): ?>
+      <input type="hidden" name="tags_form" value="1">
+      <?php if (!$wcpTagsOpts): ?>
+      <div class="wcp-muted" data-aud="ETIQUETAS" style="padding:10px;border:1px dashed #cbd5e1;border-radius:10px">Nenhuma etiqueta cadastrada ainda. Marque as pessoas na aba <b>Etiquetas</b> do cadastro de Pessoas e volte aqui.</div>
+      <?php else: ?>
+      <div class="wcp-field" data-aud="ETIQUETAS"><label>Enviar para quem tem as etiquetas</label>
+        <?= $wcpTagsBox('tags_in', $wcpTagsIn, 'in') ?>
+        <div style="display:flex;gap:8px;align-items:center;margin-top:6px;font-size:13px"><span>Recebe quem tem</span>
+          <select name="tags_match" style="width:auto"><?php $tm = (string)$v('tags_match', 'ANY'); ?><option value="ANY" <?= $tm !== 'ALL' ? 'selected' : '' ?>>qualquer uma das marcadas</option><option value="ALL" <?= $tm === 'ALL' ? 'selected' : '' ?>>todas as marcadas</option></select></div></div>
+      <div class="wcp-field"><label>Não enviar para quem tem as etiquetas <span class="wcp-muted" style="font-weight:600">(opcional)</span></label>
+        <?= $wcpTagsBox('tags_out', $wcpTagsOut, 'out') ?>
+        <div class="wcp-muted" style="margin-top:4px">Quem tiver qualquer uma destas fica fora da lista, em qualquer público. O número ao lado é quantas pessoas ativas têm a etiqueta.</div></div>
+      <?php endif; ?>
+      <?php endif; ?>
       <div class="wcp-grid">
         <div class="wcp-field"><label>Dia do envio</label><input type="date" name="scheduled_date" value="<?= $h($v('scheduled_date', date('Y-m-d'))) ?>" required></div>
         <div class="wcp-field"><label>Hora do envio</label><input type="time" name="scheduled_time" value="<?= $h($v('scheduled_time', '09:00')) ?>" required></div>
@@ -276,6 +322,16 @@ admin_topbar('Campanhas do WhatsApp', 'whatsapp_campanhas');
     if (dl) dl.textContent = aud.value === 'SEM_COMPRA' ? 'Sem comprar há pelo menos' : 'Compraram nos últimos';
   };
   aud && aud.addEventListener('change', sync); per && per.addEventListener('change', sync); sync();
+  // Etiquetas: a mesma não pode estar em "enviar" e "não enviar" ao mesmo tempo.
+  document.querySelectorAll('[data-tagbox] input[type=checkbox]').forEach((cb) => cb.addEventListener('change', () => {
+    if (!cb.checked) return;
+    const other = cb.closest('[data-tagbox]').dataset.tagbox === 'in' ? 'out' : 'in';
+    document.querySelectorAll('[data-tagbox="' + other + '"] input[data-tagkey="' + CSS.escape(cb.dataset.tagkey) + '"]').forEach((o) => { o.checked = false; });
+  }));
+  document.querySelectorAll('[data-tagfind]').forEach((inp) => inp.addEventListener('input', () => {
+    const q = inp.value.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
+    inp.nextElementSibling.querySelectorAll('[data-tagname]').forEach((l) => { l.style.display = !q || l.dataset.tagname.includes(q) || l.querySelector('input').checked ? '' : 'none'; });
+  }));
 })();
 </script>
 

@@ -71,6 +71,34 @@ $paAction = (string)($_REQUEST['action'] ?? '');
 // Aba Contatos (quem chama, contador, financeiro...): config/person_contacts.php.
 require_once __DIR__ . '/../config/person_contacts.php';
 $pcReady = person_contacts_ready($pdo);
+// Aba Etiquetas (VIP, Revenda...): config/person_tags.php; usadas no público das Campanhas do WhatsApp.
+require_once __DIR__ . '/../config/person_tags.php';
+$ptReady = person_tags_ready($pdo);
+if ($paAction === 'pt_save') {
+  if (($_SERVER['REQUEST_METHOD']??'GET') !== 'POST') {http_response_code(405);exit('Método não permitido.');}
+  if (!hash_equals(fp_grid_csrf_token(),(string)($_POST['csrf']??''))) {http_response_code(403);exit('Sessão expirada.');}
+  $personId = max(0,(int)($_POST['person_id'] ?? 0));
+  if ($personId <= 0 || !pa_person_exists($pdo,$cid,$personId)) { http_response_code(404); exit('Pessoa não encontrada.'); }
+  if ($customerCrossContext) {
+    $field = $financePersonCrossContext ? 'is_supplier' : 'is_customer';
+    $stmt=$pdo->prepare('SELECT '.$field.' FROM finance_people WHERE company_id=? AND id=? LIMIT 1');
+    $stmt->execute([$cid,$personId]);
+    if (!$stmt->fetchColumn()) { http_response_code(403);exit('Acesso não autorizado.'); }
+  }
+  try {
+    $saved = person_tags_set($pdo, $cid, $personId, (string)($_POST['tags'] ?? ''), fp_grid_user_id());
+    $msg = $saved ? 'Etiquetas salvas.' : 'Etiquetas removidas.';
+  } catch (Throwable $e) {
+    $msg = 'Falha: '.$e->getMessage();
+  }
+  $params=['edit'=>$personId,'tab'=>'etiquetas','pt_result'=>$msg];
+  if ($customerCrossContext) {
+    $params['role']=$financePersonCrossContext?'supplier':'customer';
+    $params[$financePersonCrossContext?'mc_finance':'mc_customer']='1';
+  }
+  header('Location: financeiro_pessoas.php?'.http_build_query($params),true,303);
+  exit;
+}
 if (in_array($paAction, ['pc_save','pc_delete'], true)) {
   if (($_SERVER['REQUEST_METHOD']??'GET') !== 'POST') {http_response_code(405);exit('Método não permitido.');}
   if (!hash_equals(fp_grid_csrf_token(),(string)($_POST['csrf']??''))) {http_response_code(403);exit('Sessão expirada.');}
@@ -228,10 +256,14 @@ if (!function_exists('fp_grid_filter_menu')) {
 $fpGridUserId=fp_grid_user_id();
 $fpGridColumns=['codigo','nome','nascimento','documento','telefone','email','endereco','papeis','acoes'];
 $fpGridLabels=['codigo'=>'Código','nome'=>'Nome','nascimento'=>'Data de nascimento','documento'=>'Documento','telefone'=>'Telefone','email'=>'E-mail','endereco'=>'Endereço','papeis'=>'Papéis','acoes'=>'Ações'];
+if ($ptReady) { // coluna Etiquetas (logo depois do Nome)
+  array_splice($fpGridColumns, 2, 0, ['etiquetas']);
+  $fpGridLabels = array_slice($fpGridLabels, 0, 2, true) + ['etiquetas'=>'Etiquetas'] + array_slice($fpGridLabels, 2, null, true);
+}
 $fpGridKey='finance_people_grid_user_'.$fpGridUserId;
-$fpGridDefaults=['visible'=>$fpGridColumns,'order'=>$fpGridColumns,'widths'=>['codigo'=>90,'nome'=>220,'nascimento'=>130,'documento'=>160,'telefone'=>150,'email'=>210,'endereco'=>300,'papeis'=>210,'acoes'=>245]];
+$fpGridDefaults=['visible'=>$fpGridColumns,'order'=>$fpGridColumns,'widths'=>['codigo'=>90,'nome'=>220,'nascimento'=>130,'documento'=>160,'telefone'=>150,'email'=>210,'endereco'=>300,'etiquetas'=>180,'papeis'=>210,'acoes'=>245]];
 $fpGridPrefs=$fpGridDefaults;
-try{$st=$pdo->prepare('SELECT cfg_json FROM app_config WHERE company_id=? AND cfg_key=? LIMIT 1');$st->execute([$cid??$customerCompanyId,$fpGridKey]);$raw=$st->fetchColumn();if(is_string($raw)&&trim($raw)!==''){$j=json_decode($raw,true);if(is_array($j)){$n=fp_grid_preferences_normalize($j,$fpGridColumns);$fpGridPrefs=['visible'=>$n['visible'],'order'=>$n['order'],'widths'=>array_merge($fpGridDefaults['widths'],$n['widths'])];}}}catch(Throwable $e){}
+try{$st=$pdo->prepare('SELECT cfg_json FROM app_config WHERE company_id=? AND cfg_key=? LIMIT 1');$st->execute([$cid??$customerCompanyId,$fpGridKey]);$raw=$st->fetchColumn();if(is_string($raw)&&trim($raw)!==''){$j=json_decode($raw,true);if(is_array($j)){if($ptReady&&!in_array('etiquetas',(array)($j['order']??[]),true)){ /* coluna nova entra visível, depois do Nome, para quem já tinha o layout salvo */if(is_array($j['visible']??null))$j['visible'][]='etiquetas';if(is_array($j['order']??null)){$pos=array_search('nome',$j['order'],true);array_splice($j['order'],$pos===false?count($j['order']):$pos+1,0,['etiquetas']);}}$n=fp_grid_preferences_normalize($j,$fpGridColumns);$fpGridPrefs=['visible'=>$n['visible'],'order'=>$n['order'],'widths'=>array_merge($fpGridDefaults['widths'],$n['widths'])];}}}catch(Throwable $e){}
 
 if(($_SERVER['REQUEST_METHOD']??'GET')==='POST' && (string)($_POST['action']??'')==='save_people_grid_preferences'){
   header('Content-Type: application/json; charset=utf-8');
@@ -558,8 +590,11 @@ $q = trim((string)($_GET['q'] ?? ''));
 $role = $customerCrossContext ? ($financePersonCrossContext ? 'supplier' : 'customer') : trim((string)($_GET['role'] ?? ''));
 $birthdayFrom=trim((string)($_GET['birthday_from']??''));$birthdayTo=trim((string)($_GET['birthday_to']??''));
 $birthdayFromMd=fp_birthday_md($birthdayFrom);$birthdayToMd=fp_birthday_md($birthdayTo);
-$didSearchPeople = isset($_GET['searched']) || $q!=='' || $role!=='' || $birthdayFrom!=='' || $birthdayTo!=='';
+$tagFilter = $ptReady ? person_tags_clean((string)($_GET['tag'] ?? '')) : '';
+$fpAllTags = $ptReady ? person_tags_all($pdo, $cid) : [];
+$didSearchPeople = isset($_GET['searched']) || $q!=='' || $role!=='' || $birthdayFrom!=='' || $birthdayTo!=='' || $tagFilter!=='';
 $rows = [];
+$fpRowTags = [];
 if ($didSearchPeople) {
   $where = ['company_id = ?', 'active = 1'];
   $params = [$cid];
@@ -568,8 +603,10 @@ if ($didSearchPeople) {
     if ($hasIntegrationCode) $searchParts[] = 'integration_code LIKE ?';
     $like = nexa_search_like($q);$searchParams = array_fill(0, count($searchParts), $like);$qDigits = preg_replace('/\D+/', '', $q);
     if ($hasPessoaNumero && $qDigits !== '') {$searchParts[] = 'numero_cadastro = ?';$searchParams[] = (int)$qDigits;} elseif ($hasPessoaNumero) {$searchParts[] = 'CAST(numero_cadastro AS CHAR) LIKE ?';$searchParams[] = $like;}
+    if ($ptReady) {$searchParts[] = 'EXISTS (SELECT 1 FROM finance_people_tags fpt WHERE fpt.company_id = finance_people.company_id AND fpt.person_id = finance_people.id AND fpt.tag LIKE ?)';$searchParams[] = $like;}
     $where[] = '(' . implode(' OR ', $searchParts) . ')';$params = array_merge($params, $searchParams);
   }
+  if ($tagFilter !== '') {$where[] = 'EXISTS (SELECT 1 FROM finance_people_tags fpt WHERE fpt.company_id = finance_people.company_id AND fpt.person_id = finance_people.id AND fpt.tag_key = ?)';$params[] = person_tags_key($tagFilter);}
   if ($role === 'customer') $where[] = 'is_customer = 1';if ($role === 'supplier') $where[] = 'is_supplier = 1';if ($role === 'seller') $where[] = 'is_seller = 1';if ($role === 'employee') $where[] = 'is_employee = 1';if ($role === 'professional') $where[] = 'is_professional = 1';if ($role === 'carrier') $where[] = 'is_carrier = 1';
   if($birthdayFrom!==''||$birthdayTo!==''){
     if($birthdayFromMd===null||$birthdayToMd===null){$err=$err?:'Informe o período de aniversariantes no formato dd/mm.';}
@@ -580,8 +617,9 @@ if ($didSearchPeople) {
     }
   }
   if($err===''){$orderPeople = $hasPessoaNumero ? 'COALESCE(numero_cadastro, id) ASC, id ASC' : 'name ASC';$rows = finance_query_all($pdo, 'SELECT * FROM finance_people WHERE ' . implode(' AND ', $where) . ' ORDER BY ' . $orderPeople . ' LIMIT 700', $params);}
+  $fpRowTags = ($ptReady && $rows) ? person_tags_map($pdo, $cid, array_column($rows, 'id')) : [];
 }
-$peopleListParams=['searched'=>1];if($q!=='')$peopleListParams['q']=$q;if($role!=='')$peopleListParams['role']=$role;if($birthdayFrom!=='')$peopleListParams['birthday_from']=$birthdayFrom;if($birthdayTo!=='')$peopleListParams['birthday_to']=$birthdayTo;if($financePersonCrossContext)$peopleListParams['mc_finance']=1;$peopleReturnUrl='financeiro_pessoas.php?'.http_build_query($peopleListParams);
+$peopleListParams=['searched'=>1];if($q!=='')$peopleListParams['q']=$q;if($role!=='')$peopleListParams['role']=$role;if($birthdayFrom!=='')$peopleListParams['birthday_from']=$birthdayFrom;if($birthdayTo!=='')$peopleListParams['birthday_to']=$birthdayTo;if($tagFilter!=='')$peopleListParams['tag']=$tagFilter;if($financePersonCrossContext)$peopleListParams['mc_finance']=1;$peopleReturnUrl='financeiro_pessoas.php?'.http_build_query($peopleListParams);
 
 finance_admin_start($customerCrossContext ? ($financePersonCrossContext ? 'Fornecedores - Multiempresa V11.4' : 'Clientes - Multiempresa V7') : 'Financeiro - Pessoas', $customerCrossContext ? ($financePersonCrossContext ? 'fin_pessoas' : 'gestao_clientes') : 'fin_pessoas');
 echo nexa_ml_redirect_script($showForm);
@@ -611,7 +649,7 @@ if ($err): ?><div class="msg err"><?= finance_h($err) ?></div><?php endif; ?>
 <?php if ($fpMobile):
   $fpRoleLabels = ['customer' => 'Clientes', 'supplier' => 'Fornecedores', 'seller' => 'Vendedores', 'employee' => 'Colaboradores', 'professional' => 'Profissionais', 'carrier' => 'Transportadoras'];
   $fpRoleFlags = ['is_customer' => 'Cliente', 'is_supplier' => 'Fornecedor', 'is_seller' => 'Vendedor', 'is_employee' => 'Colaborador', 'is_professional' => 'Profissional', 'is_carrier' => 'Transportadora'];
-  $fpActive = ($role !== '' && !$customerCrossContext ? 1 : 0) + ($birthdayFrom !== '' || $birthdayTo !== '' ? 1 : 0);
+  $fpActive = ($role !== '' && !$customerCrossContext ? 1 : 0) + ($birthdayFrom !== '' || $birthdayTo !== '' ? 1 : 0) + ($tagFilter !== '' ? 1 : 0);
   $fpBackParams = $peopleListParams + ['m' => 1];
   $fpData = [];
   foreach ($rows as $r) {
@@ -640,6 +678,7 @@ if ($err): ?><div class="msg err"><?= finance_h($err) ?></div><?php endif; ?>
       'bmd' => $isPf && $birthRaw !== '' ? substr($birthRaw, 5, 5) : '',
       'ro' => $roles,
       'ic' => trim((string)($r['integration_code'] ?? '')),
+      'tg' => $fpRowTags[(int)$r['id']] ?? [],
       'eu' => $editUrl,
       'bu' => $canBirthday ? 'pessoa_aniversario_whatsapp.php?id=' . (int)$r['id'] . '&return_to=' . rawurlencode($peopleReturnUrl . '&m=1') : '',
     ];
@@ -669,6 +708,7 @@ if ($err): ?><div class="msg err"><?= finance_h($err) ?></div><?php endif; ?>
           <label>Até (dd/mm)<input name="birthday_to" inputmode="numeric" maxlength="5" value="<?= finance_h($birthdayTo) ?>" placeholder="dd/mm" data-birthday-mask></label>
         </div>
       </div>
+      <?php if ($ptReady && $fpAllTags): $fpTagOpts = ['' => 'Todas']; foreach ($fpAllTags as $ti) $fpTagOpts[$ti['tag']] = $ti['tag']; ?><div class="rm-group"><b>Etiqueta</b><?= nexa_ml_chips('tag', $fpTagOpts, $tagFilter) ?></div><?php endif; ?>
       <div class="rm-actions">
         <a class="rm-btn" href="financeiro_pessoas.php?m=1<?= $financePersonCrossContext ? '&role=supplier&mc_finance=1' : '' ?>">Limpar</a>
         <button class="rm-btn pri" type="submit">Filtrar</button>
@@ -708,7 +748,7 @@ if ($err): ?><div class="msg err"><?= finance_h($err) ?></div><?php endif; ?>
     },
     card:function(r,h){
       var sub='#'+h.esc(r.c)+(r.d?' · '+h.esc(r.d):'');
-      var tags=(r.ro||[]).map(function(x){return '<span class="info">'+h.esc(x)+'</span>';}).join('');
+      var tags=(r.ro||[]).map(function(x){return '<span class="info">'+h.esc(x)+'</span>';}).join('')+(r.tg||[]).map(function(x){return '<span class="info" style="background:#fef3c7;color:#92400e">🏷 '+h.esc(x)+'</span>';}).join('');
       var det=h.item('Nome fantasia',r.f,'full')+h.item('Telefone',r.ph)+h.item('E-mail',r.em)+h.item('Nascimento',r.bd)+h.item('Inscrição estadual',r.ie)+h.item('Código integração',r.ic)+h.item('Endereço',r.ad,'full');
       var btns='<a class="pri" href="'+h.esc(r.eu)+'">Editar</a>';
       if(r.tel) btns+='<a href="tel:'+h.esc(r.tel)+'">📞 Ligar</a>';
@@ -729,7 +769,7 @@ if ($err): ?><div class="msg err"><?= finance_h($err) ?></div><?php endif; ?>
 </script>
 <?php else: ?>
 <style>
-.fp-filter-line{display:grid;grid-template-columns:minmax(260px,1.8fr) minmax(150px,.75fr) minmax(120px,.55fr) minmax(120px,.55fr) auto;gap:10px;align-items:end}.fp-filter-line label{display:block;font-weight:800;font-size:12px;margin-bottom:5px;color:#334155}.fp-filter-line input,.fp-filter-line select{width:100%;min-height:42px}.fp-filter-actions{display:flex;gap:8px;align-items:center}.fp-grid-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.fp-grid-tools{margin-left:auto;display:flex;align-items:center;gap:8px}.fp-grid-status{font-size:11px;font-weight:800;color:#64748b}.fp-grid-status.saved{color:#047857}.fp-grid-status.saving{color:#a16207}.fp-grid-status.error{color:#b91c1c}.fp-col-picker{position:relative}.fp-col-picker>summary{list-style:none;cursor:pointer}.fp-col-picker>summary::-webkit-details-marker{display:none}.fp-col-menu{position:absolute;right:0;top:calc(100% + 7px);z-index:120;min-width:230px;max-height:390px;overflow:auto;background:#fff;border:1px solid #dbe4f0;border-radius:14px;padding:12px;box-shadow:0 16px 38px rgba(15,35,80,.2)}.fp-col-menu strong{display:block;margin-bottom:8px}.fp-col-menu label{display:flex;align-items:center;gap:8px;padding:6px 2px;font-size:12px}.fp-col-menu input{width:16px;height:16px}.fp-grid-wrap{overflow-x:auto;overflow-y:visible;border:1px solid #e2e8f0;border-radius:12px}.fp-grid{width:100%;border-collapse:separate;border-spacing:0;table-layout:fixed;font-size:12px}.fp-grid th,.fp-grid td{padding:8px 9px;border-bottom:1px solid #e9eff8;border-right:1px solid #f1f5f9;vertical-align:middle;overflow:visible;text-overflow:ellipsis}.fp-grid td{overflow:hidden}.fp-grid thead th{position:relative;background:#f7faff;color:#243b70;font-size:10px;text-transform:uppercase;font-weight:900}.fp-grid thead th.fp-filter-open{z-index:95}.fp-grid thead tr:first-child th{position:sticky;top:0;z-index:12}.fp-grid tbody tr:nth-child(even) td{background:#f8fafc}.fp-grid tbody tr:hover td{background:#eef5ff}.fp-th{display:flex;align-items:center;gap:5px;min-height:22px;cursor:pointer}.fp-th-label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.fp-drag{width:14px;color:#94a3b8;cursor:grab;letter-spacing:-2px}.fp-resizer{position:absolute;right:-3px;top:0;width:7px;height:100%;cursor:col-resize}.fp-resizer:after{content:"";position:absolute;left:3px;top:20%;bottom:20%;width:1px;background:#c8d4e8}.fp-sort-asc .fp-th-label:after{content:' ▲';font-size:8px}.fp-sort-desc .fp-th-label:after{content:' ▼';font-size:8px}.fp-filter-menu{position:relative;flex:0 0 auto;text-transform:none;letter-spacing:normal}.fp-filter-menu>summary{list-style:none}.fp-filter-menu>summary::-webkit-details-marker{display:none}.fp-filter-trigger{width:22px;height:22px;display:inline-flex;align-items:center;justify-content:center;border:1px solid transparent;border-radius:6px;color:#71809c;cursor:pointer;background:transparent}.fp-filter-trigger:hover{background:#eaf1ff;color:#2448b8;border-color:#cfdbf5}.fp-filter-trigger svg{width:14px;height:14px}.fp-filter-menu.has-filter .fp-filter-trigger,.fp-filter-menu[open] .fp-filter-trigger{background:#e8efff;color:#163da8;border-color:#b9c9f3;box-shadow:inset 0 -2px 0 #3558c9}.fp-filter-popover{position:absolute;top:calc(100% + 7px);right:0;z-index:120;width:240px;padding:12px;background:#fff;border:1px solid #d9e3f2;border-radius:12px;box-shadow:0 16px 38px rgba(15,35,80,.22);text-transform:none;letter-spacing:normal;font-weight:600}.fp-filter-title{font-size:12px;font-weight:900;color:#18336f;margin-bottom:8px}.fp-filter-input{width:100%;height:36px;border:1px solid #ccd8ea;border-radius:8px;padding:6px 9px;background:#fff;color:#0f172a;font-size:12px;outline:none;text-transform:none}.fp-filter-input:focus{border-color:#4c6fff;box-shadow:0 0 0 2px rgba(76,111,255,.10)}.fp-filter-actions-menu{display:flex;gap:7px;margin-top:9px}.fp-filter-actions-menu .btn{min-height:32px;padding:6px 10px;font-size:11px;flex:1;justify-content:center}.fp-hidden{display:none!important}.fp-actions-col{position:sticky!important;right:0;z-index:10;background:#fff!important;box-shadow:-5px 0 10px rgba(15,35,80,.05)}.fp-actions{display:flex;gap:5px;align-items:center;flex-wrap:wrap}.fp-actions .btn{padding:6px 8px;font-size:11px}.fp-wa-action{position:relative;flex:0 0 auto;width:58px;min-width:58px;height:48px;padding:4px 3px;display:inline-flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;border:1px solid #1ebe57;border-radius:10px;background:#25D366;color:#fff!important;text-decoration:none;text-align:center;font-weight:800;line-height:1;box-shadow:0 5px 12px rgba(37,211,102,.18);transition:background .14s ease,border-color .14s ease,transform .14s ease}.fp-wa-action:hover{background:#1fbd5a;border-color:#18a94c;color:#fff!important;transform:translateY(-1px)}.fp-wa-icon{display:block;font-size:17px;line-height:18px;font-weight:900}.fp-wa-label{display:block;max-width:100%;font-size:8.5px;line-height:1.05;font-weight:850}.fp-disabled{opacity:.45;pointer-events:none;filter:grayscale(.25)}.fp-mobile{display:none}.fp-mobile-card{display:block;text-decoration:none;color:inherit;background:#fff;border:1px solid #dbe4f0;border-radius:13px;padding:11px 12px;box-shadow:0 3px 10px rgba(15,23,42,.04)}.fp-mobile-top{display:flex;align-items:center;gap:8px}.fp-mobile-code{font-size:11px;font-weight:900;color:#3558c9}.fp-mobile-name{font-size:14px;font-weight:900;color:#0f172a;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.fp-mobile-line{font-size:11px;color:#64748b;margin-top:5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.fp-no-results{display:none;padding:20px;text-align:center;color:#64748b}.fp-drop-before{box-shadow:inset 3px 0 0 #3558c9}.fp-drop-after{box-shadow:inset -3px 0 0 #3558c9}.fp-dragging{opacity:.55}
+.fp-filter-line{display:grid;grid-template-columns:minmax(260px,1.8fr) minmax(150px,.75fr) minmax(120px,.55fr) minmax(120px,.55fr)<?= $ptReady ? ' minmax(150px,.75fr)' : '' ?> auto;gap:10px;align-items:end}.fp-filter-line label{display:block;font-weight:800;font-size:12px;margin-bottom:5px;color:#334155}.fp-filter-line input,.fp-filter-line select{width:100%;min-height:42px}.fp-filter-actions{display:flex;gap:8px;align-items:center}.fp-grid-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.fp-grid-tools{margin-left:auto;display:flex;align-items:center;gap:8px}.fp-grid-status{font-size:11px;font-weight:800;color:#64748b}.fp-grid-status.saved{color:#047857}.fp-grid-status.saving{color:#a16207}.fp-grid-status.error{color:#b91c1c}.fp-col-picker{position:relative}.fp-col-picker>summary{list-style:none;cursor:pointer}.fp-col-picker>summary::-webkit-details-marker{display:none}.fp-col-menu{position:absolute;right:0;top:calc(100% + 7px);z-index:120;min-width:230px;max-height:390px;overflow:auto;background:#fff;border:1px solid #dbe4f0;border-radius:14px;padding:12px;box-shadow:0 16px 38px rgba(15,35,80,.2)}.fp-col-menu strong{display:block;margin-bottom:8px}.fp-col-menu label{display:flex;align-items:center;gap:8px;padding:6px 2px;font-size:12px}.fp-col-menu input{width:16px;height:16px}.fp-grid-wrap{overflow-x:auto;overflow-y:visible;border:1px solid #e2e8f0;border-radius:12px}.fp-grid{width:100%;border-collapse:separate;border-spacing:0;table-layout:fixed;font-size:12px}.fp-grid th,.fp-grid td{padding:8px 9px;border-bottom:1px solid #e9eff8;border-right:1px solid #f1f5f9;vertical-align:middle;overflow:visible;text-overflow:ellipsis}.fp-grid td{overflow:hidden}.fp-grid thead th{position:relative;background:#f7faff;color:#243b70;font-size:10px;text-transform:uppercase;font-weight:900}.fp-grid thead th.fp-filter-open{z-index:95}.fp-grid thead tr:first-child th{position:sticky;top:0;z-index:12}.fp-grid tbody tr:nth-child(even) td{background:#f8fafc}.fp-grid tbody tr:hover td{background:#eef5ff}.fp-th{display:flex;align-items:center;gap:5px;min-height:22px;cursor:pointer}.fp-th-label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.fp-drag{width:14px;color:#94a3b8;cursor:grab;letter-spacing:-2px}.fp-resizer{position:absolute;right:-3px;top:0;width:7px;height:100%;cursor:col-resize}.fp-resizer:after{content:"";position:absolute;left:3px;top:20%;bottom:20%;width:1px;background:#c8d4e8}.fp-sort-asc .fp-th-label:after{content:' ▲';font-size:8px}.fp-sort-desc .fp-th-label:after{content:' ▼';font-size:8px}.fp-filter-menu{position:relative;flex:0 0 auto;text-transform:none;letter-spacing:normal}.fp-filter-menu>summary{list-style:none}.fp-filter-menu>summary::-webkit-details-marker{display:none}.fp-filter-trigger{width:22px;height:22px;display:inline-flex;align-items:center;justify-content:center;border:1px solid transparent;border-radius:6px;color:#71809c;cursor:pointer;background:transparent}.fp-filter-trigger:hover{background:#eaf1ff;color:#2448b8;border-color:#cfdbf5}.fp-filter-trigger svg{width:14px;height:14px}.fp-filter-menu.has-filter .fp-filter-trigger,.fp-filter-menu[open] .fp-filter-trigger{background:#e8efff;color:#163da8;border-color:#b9c9f3;box-shadow:inset 0 -2px 0 #3558c9}.fp-filter-popover{position:absolute;top:calc(100% + 7px);right:0;z-index:120;width:240px;padding:12px;background:#fff;border:1px solid #d9e3f2;border-radius:12px;box-shadow:0 16px 38px rgba(15,35,80,.22);text-transform:none;letter-spacing:normal;font-weight:600}.fp-filter-title{font-size:12px;font-weight:900;color:#18336f;margin-bottom:8px}.fp-filter-input{width:100%;height:36px;border:1px solid #ccd8ea;border-radius:8px;padding:6px 9px;background:#fff;color:#0f172a;font-size:12px;outline:none;text-transform:none}.fp-filter-input:focus{border-color:#4c6fff;box-shadow:0 0 0 2px rgba(76,111,255,.10)}.fp-filter-actions-menu{display:flex;gap:7px;margin-top:9px}.fp-filter-actions-menu .btn{min-height:32px;padding:6px 10px;font-size:11px;flex:1;justify-content:center}.fp-hidden{display:none!important}.fp-actions-col{position:sticky!important;right:0;z-index:10;background:#fff!important;box-shadow:-5px 0 10px rgba(15,35,80,.05)}.fp-actions{display:flex;gap:5px;align-items:center;flex-wrap:wrap}.fp-actions .btn{padding:6px 8px;font-size:11px}.fp-wa-action{position:relative;flex:0 0 auto;width:58px;min-width:58px;height:48px;padding:4px 3px;display:inline-flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;border:1px solid #1ebe57;border-radius:10px;background:#25D366;color:#fff!important;text-decoration:none;text-align:center;font-weight:800;line-height:1;box-shadow:0 5px 12px rgba(37,211,102,.18);transition:background .14s ease,border-color .14s ease,transform .14s ease}.fp-wa-action:hover{background:#1fbd5a;border-color:#18a94c;color:#fff!important;transform:translateY(-1px)}.fp-wa-icon{display:block;font-size:17px;line-height:18px;font-weight:900}.fp-wa-label{display:block;max-width:100%;font-size:8.5px;line-height:1.05;font-weight:850}.fp-disabled{opacity:.45;pointer-events:none;filter:grayscale(.25)}.fp-mobile{display:none}.fp-mobile-card{display:block;text-decoration:none;color:inherit;background:#fff;border:1px solid #dbe4f0;border-radius:13px;padding:11px 12px;box-shadow:0 3px 10px rgba(15,23,42,.04)}.fp-mobile-top{display:flex;align-items:center;gap:8px}.fp-mobile-code{font-size:11px;font-weight:900;color:#3558c9}.fp-mobile-name{font-size:14px;font-weight:900;color:#0f172a;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.fp-mobile-line{font-size:11px;color:#64748b;margin-top:5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.fp-no-results{display:none;padding:20px;text-align:center;color:#64748b}.fp-drop-before{box-shadow:inset 3px 0 0 #3558c9}.fp-drop-after{box-shadow:inset -3px 0 0 #3558c9}.fp-dragging{opacity:.55}
 @media(max-width:980px){.fp-filter-line{grid-template-columns:1fr 1fr}.fp-filter-line .fp-search{grid-column:1/-1}.fp-filter-actions{grid-column:1/-1}.fp-grid-tools{width:100%;margin-left:0;justify-content:flex-end}}
 @media(max-width:720px){.fp-filter-line{grid-template-columns:1fr 1fr}.fp-grid-wrap{display:none}.fp-grid-tools{display:none}.fp-mobile{display:grid;gap:8px}.finance-mobile-note{display:block}.fp-filter-actions .btn{flex:1}.fp-filter-line input,.fp-filter-line select{min-height:44px}}
 </style>
@@ -740,6 +780,7 @@ if ($err): ?><div class="msg err"><?= finance_h($err) ?></div><?php endif; ?>
     <?php if (!$customerCrossContext): ?><div><label>Papel</label><select name="role"><option value="">Todos</option><option value="customer" <?= $role==='customer'?'selected':'' ?>>Clientes</option><option value="supplier" <?= $role==='supplier'?'selected':'' ?>>Fornecedores</option><option value="seller" <?= $role==='seller'?'selected':'' ?>>Vendedores</option><option value="employee" <?= $role==='employee'?'selected':'' ?>>Colaboradores</option><option value="professional" <?= $role==='professional'?'selected':'' ?>>Profissionais</option><option value="carrier" <?= $role==='carrier'?'selected':'' ?>>Transportadoras</option></select></div><?php else: ?><input type="hidden" name="role" value="<?= $financePersonCrossContext ? 'supplier' : 'customer' ?>"><?php if ($financePersonCrossContext): ?><input type="hidden" name="mc_finance" value="1"><?php endif; ?><?php endif; ?>
     <div><label>Aniversariantes de</label><input name="birthday_from" inputmode="numeric" maxlength="5" value="<?=finance_h($birthdayFrom)?>" placeholder="dd/mm" data-birthday-mask></div>
     <div><label>Até</label><input name="birthday_to" inputmode="numeric" maxlength="5" value="<?=finance_h($birthdayTo)?>" placeholder="dd/mm" data-birthday-mask></div>
+    <?php if ($ptReady): $tagFilterKey = person_tags_key($tagFilter); ?><div><label>Etiqueta</label><select name="tag"><option value="">Todas</option><?php foreach ($fpAllTags as $tk => $ti): ?><option value="<?=finance_h($ti['tag'])?>" <?= $tagFilterKey === $tk ? 'selected' : '' ?>><?=finance_h($ti['tag'])?> (<?= (int)$ti['count'] ?>)</option><?php endforeach; ?><?php if ($tagFilter !== '' && !isset($fpAllTags[$tagFilterKey])): ?><option value="<?=finance_h($tagFilter)?>" selected><?=finance_h($tagFilter)?> (0)</option><?php endif; ?></select></div><?php endif; ?>
     <div class="fp-filter-actions"><button class="btn btn-primary" type="submit">Filtrar</button><a class="btn" href="financeiro_pessoas.php">Limpar</a></div>
   </form>
 </div>
@@ -757,6 +798,7 @@ if ($err): ?><div class="msg err"><?= finance_h($err) ?></div><?php endif; ?>
     <tr data-fp-row="<?=(int)$r['id']?>">
       <td data-col="codigo" data-sort="<?=(int)$numeroPessoa?>"><strong>#<?=(int)$numeroPessoa?></strong><?php if(trim((string)($r['integration_code']??''))!==''):?><br><span class="finance-muted" style="font-size:11px" title="Código integração">Int.: <?=finance_h((string)$r['integration_code'])?></span><?php endif;?></td>
       <td data-col="nome" data-sort="<?=finance_h(mb_strtolower((string)$r['name'],'UTF-8'))?>"><strong><?=finance_h($r['name'])?></strong><?php if(trim((string)($r['fantasy_name']??''))!==''):?><br><span class="finance-muted"><?=finance_h($r['fantasy_name'])?></span><?php endif;?></td>
+      <?php if ($ptReady): ?><td data-col="etiquetas" style="white-space:normal"><?= person_tags_html($fpRowTags[(int)$r['id']] ?? []) ?></td><?php endif; ?>
       <td data-col="nascimento" data-sort="<?=finance_h((string)($r['birth_opening_date']??''))?>"><?=$birth?></td>
       <td data-col="documento"><?=finance_h($r['document']??'')?><?php if(!empty($r['state_registration'])):?><br><span class="finance-muted">IE: <?=finance_h($r['state_registration'])?></span><?php endif;?></td>
       <td data-col="telefone"><?=finance_h($phone?:'—')?></td>
@@ -811,9 +853,10 @@ if ($err): ?><div class="msg err"><?= finance_h($err) ?></div><?php endif; ?>
     </div>
 
     <?php $pcContacts = ((int)($edit['id'] ?? 0) > 0 && $pcReady) ? person_contacts_by_person($pdo, $cid, (int)$edit['id']) : [];
-      // Abas do cadastro: Dados, Endereços, Contatos e Anexos.
+      // Abas do cadastro: Dados, Endereços, Contatos, Etiquetas e Anexos.
       $adTab = (int)($edit['id'] ?? 0) > 0 && !$financePersonCrossContext;
-      $fpTabs = (int)($edit['id'] ?? 0) > 0 && ($paAccessAllowed || $pcReady || $adTab); ?>
+      $ptTags = ((int)($edit['id'] ?? 0) > 0 && $ptReady) ? person_tags_get($pdo, $cid, (int)$edit['id']) : [];
+      $fpTabs = (int)($edit['id'] ?? 0) > 0 && ($paAccessAllowed || $pcReady || $adTab || $ptReady); ?>
     <?php if ($fpTabs): ?>
     <style>
     .pa-tabs{display:flex;gap:8px;margin:12px 0 16px;border-bottom:1px solid #d9e5f4;padding-bottom:9px}
@@ -832,6 +875,7 @@ if ($err): ?><div class="msg err"><?= finance_h($err) ?></div><?php endif; ?>
       <button type="button" role="tab" id="paTabDados" aria-controls="financePersonForm" aria-selected="true" data-pa-tab="dados">Dados</button>
       <?php if ($adTab): ?><button type="button" role="tab" id="paTabEnderecos" aria-controls="adPanel" aria-selected="false" data-pa-tab="enderecos">Endereços (<?=count($personAddresses)?>)</button><?php endif; ?>
       <?php if ($pcReady): ?><button type="button" role="tab" id="paTabContatos" aria-controls="pcPanel" aria-selected="false" data-pa-tab="contatos">Contatos (<?=count($pcContacts)?>)</button><?php endif; ?>
+      <?php if ($ptReady): ?><button type="button" role="tab" id="paTabEtiquetas" aria-controls="ptPanel" aria-selected="false" data-pa-tab="etiquetas">Etiquetas (<?=count($ptTags)?>)</button><?php endif; ?>
       <?php if ($paAccessAllowed): ?><button type="button" role="tab" id="paTabAnexos" aria-controls="paPanel" aria-selected="false" data-pa-tab="anexos">Anexos (<?=count($paRows)?>)</button><?php endif; ?>
     </div>
     <?php endif; ?>
@@ -1049,7 +1093,7 @@ if ($err): ?><div class="msg err"><?= finance_h($err) ?></div><?php endif; ?>
     </section>
     <?php endif; ?>
     <?php if ((int)($edit['id'] ?? 0) > 0 && $pcReady): $pcRoles = person_contact_roles(); ?>
-    <script src="/assets/tag-input.js?v=20261112-1"></script>
+    <script src="/assets/tag-input.js?v=20261204-1"></script>
     <section id="pcPanel" role="tabpanel" aria-labelledby="paTabContatos" hidden style="padding:12px 4px 20px">
       <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap">
         <div><h3 style="margin:0">Contatos</h3><p class="finance-muted" style="margin:4px 0 0">Quem fala pela empresa: responsável, financeiro, contador, compras... O WhatsApp do contato identifica de qual cliente é a conversa no Atendimento.</p></div>
@@ -1099,12 +1143,40 @@ if ($err): ?><div class="msg err"><?= finance_h($err) ?></div><?php endif; ?>
       })();
     </script>
     <?php endif; ?>
+    <?php if ((int)($edit['id'] ?? 0) > 0 && $ptReady): $ptAll = person_tags_all($pdo, $cid); ?>
+    <script src="/assets/tag-input.js?v=20261204-1"></script>
+    <section id="ptPanel" role="tabpanel" aria-labelledby="paTabEtiquetas" hidden style="padding:12px 4px 20px">
+      <h3 style="margin:0">Etiquetas</h3>
+      <p class="finance-muted" style="margin:4px 0 0">Marque a pessoa com uma ou mais etiquetas (ex.: VIP, Revenda, Atacado, Bairro Centro). Elas aparecem na lista de Pessoas, servem de filtro na pesquisa e escolhem quem recebe as <b>Campanhas do WhatsApp</b>.</p>
+      <?php if (isset($_GET['pt_result'])): ?><div class="msg <?= str_starts_with((string)$_GET['pt_result'], 'Falha') ? 'err' : 'ok' ?>" style="margin-top:10px"><?=finance_h((string)$_GET['pt_result'])?></div><?php endif; ?>
+      <form method="post" class="finance-form" id="ptForm" style="margin-top:12px">
+        <input type="hidden" name="action" value="pt_save"><input type="hidden" name="person_id" value="<?= (int)$editId ?>">
+        <input type="hidden" name="csrf" value="<?=finance_h(fp_grid_csrf_token())?>">
+        <label>Etiquetas desta pessoa (até <?= person_tags_max() ?> — digite e tecle Enter; seta para baixo mostra as já usadas)</label>
+        <input name="tags" id="ptTags" data-tag-input data-max="<?= person_tags_max() ?>" value="<?=finance_h(implode(', ', $ptTags))?>" data-suggest="<?=finance_h(json_encode(array_values(array_map(static fn($t) => $t['tag'], $ptAll)), JSON_UNESCAPED_UNICODE))?>" placeholder="Digite a etiqueta e tecle Enter">
+        <?php if ($ptAll): ?>
+        <div style="margin-top:12px"><div class="finance-muted" style="font-size:12px;margin-bottom:4px">Etiquetas já usadas na empresa (clique para incluir):</div>
+          <div style="display:flex;flex-wrap:wrap;gap:4px"><?php foreach ($ptAll as $ti): ?><button type="button" class="js-pt-add" data-tag="<?=finance_h($ti['tag'])?>" style="border:0;background:transparent;padding:0;cursor:pointer" title="<?= (int)$ti['count'] ?> pessoa(s)"><?= person_tags_chip($ti['tag']) ?><small class="finance-muted" style="margin-right:6px"><?= (int)$ti['count'] ?></small></button><?php endforeach; ?></div></div>
+        <?php endif; ?>
+        <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px"><button class="btn btn-primary" type="submit">Salvar etiquetas</button></div>
+      </form>
+    </section>
+    <script>
+      document.addEventListener('DOMContentLoaded',function(){
+        const input=document.getElementById('ptTags');if(!input)return;
+        document.querySelectorAll('.js-pt-add').forEach(b=>b.addEventListener('click',()=>{
+          if(!window.NexaTags)return;
+          input.value=NexaTags.list(input.value+','+b.dataset.tag,<?= person_tags_max() ?>).join(', ');NexaTags.sync(input);
+        }));
+      });
+    </script>
+    <?php endif; ?>
     <?php if ($fpTabs): ?>
     <script>
       document.addEventListener('DOMContentLoaded',function(){
         // Abas do cadastro: Dados / Contatos / Anexos.
         const form=document.getElementById('financePersonForm'),extras=document.getElementById('paFormExtras');
-        const panels={enderecos:document.getElementById('adPanel'),contatos:document.getElementById('pcPanel'),anexos:document.getElementById('paPanel')};
+        const panels={enderecos:document.getElementById('adPanel'),contatos:document.getElementById('pcPanel'),etiquetas:document.getElementById('ptPanel'),anexos:document.getElementById('paPanel')};
         const tabs=Array.from(document.querySelectorAll('[data-pa-tab]'));
         if(!form||!tabs.length)return;
         const activate=(which)=>{
@@ -1115,7 +1187,7 @@ if ($err): ?><div class="msg err"><?= finance_h($err) ?></div><?php endif; ?>
           tabs.forEach(t=>t.setAttribute('aria-selected',String(t.dataset.paTab===which)));
         };
         tabs.forEach(t=>t.addEventListener('click',()=>activate(t.dataset.paTab)));
-        activate(<?=json_encode(in_array((string)($_GET['tab']??''),['anexos','contatos','enderecos'],true)?(string)$_GET['tab']:'dados')?>);
+        activate(<?=json_encode(in_array((string)($_GET['tab']??''),['anexos','contatos','enderecos','etiquetas'],true)?(string)$_GET['tab']:'dados')?>);
       });
     </script>
     <?php endif; ?>
