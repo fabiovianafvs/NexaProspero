@@ -1308,8 +1308,7 @@ require __DIR__ . '/_layout_top.php';
     <div class="muted" style="font-size:1.18rem; font-weight:700; line-height:1.35;">Número do pedido: <b style="font-size:1.55rem; font-weight:900; color:#111827;">#<?= (int)$pedidoNumero ?></b></div>
 
     <div class="notice" style="margin-top:14px; padding:18px 16px; line-height:1.45;">
-      <div style="font-size:1.32rem; font-weight:800; line-height:1.25;">Pedido realizado com sucesso!</div>
-      <div style="font-size:1.12rem; font-weight:700; margin-top:6px;">Aguarde a confirmação do pedido!</div>
+      <div style="font-size:1.32rem; font-weight:800; line-height:1.25;">Aguarde a confirmação do Pedido!</div>
       <?php
         try {
           $waCfgView = whatsapp_load_config($pdo, COMPANY_ID);
@@ -1317,10 +1316,9 @@ require __DIR__ . '/_layout_top.php';
           $waCfgView = [];
         }
       ?>
+      <?php // Só diz que o resumo foi pelo WhatsApp quando a empresa envia a confirmação ao cliente. ?>
       <?php if (!empty($waCfgView['enabled']) && !empty($waCfgView['send_order_confirmation_to_customer'])): ?>
-        <div style="font-size:1rem; font-weight:600; margin-top:10px;">
-          A mensagem completa do pedido será enviada automaticamente pelo WhatsApp.
-        </div>
+        <div style="font-size:1.12rem; font-weight:700; margin-top:6px;">Resumo do pedido foi enviado no seu WhatsApp.</div>
       <?php endif; ?>
     </div>
 
