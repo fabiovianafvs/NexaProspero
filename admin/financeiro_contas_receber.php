@@ -671,6 +671,27 @@ if ($showSettle && $settleTitle && $financeCrossContext) {
 $settleCre = $settleTitle ? finance_cre_adjustments($pdo, $cid, $settleTitle, date('Y-m-d'), finance_cre_title_principal_open($pdo, $cid, $settleTitle)) : ['fine_amount'=>0.0,'interest_amount'=>0.0,'discount_amount'=>0.0];
 $settlePrincipalOpen = $settleTitle ? finance_cre_title_principal_open($pdo, $cid, $settleTitle) : 0.0;
 $editPrincipalOpen = ($edit && !empty($edit['id'])) ? finance_cre_title_principal_open($pdo, $cid, $edit) : 0.0;
+// Última pesquisa lembrada NO SERVIDOR (como no Contas a Pagar): a tela já abre com a lista,
+// sem a página de filtros vazia e sem recarregar pelo navegador. Sem pesquisa guardada = Em aberto.
+$creFilterKeys = ['status','q','person_id','issue_ini','issue_fim','due_ini','due_fim','settle_ini','settle_fim'];
+$creListMode = !isset($_GET['edit']) && !isset($_GET['new']) && !isset($_GET['settle']) && !isset($_GET['action']) && !isset($_GET['id']);
+if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET' && $creListMode) {
+  if (!isset($_SESSION['nexa_cre_filtros']) || !is_array($_SESSION['nexa_cre_filtros'])) $_SESSION['nexa_cre_filtros'] = [];
+  $creFilterSlot = (string)$cid;
+  if (isset($_GET['limpar_filtros'])) {
+    unset($_SESSION['nexa_cre_filtros'][$creFilterSlot]);
+  } else {
+    $creHasFilter = false;
+    foreach ($creFilterKeys as $k) if (array_key_exists($k, $_GET)) { $creHasFilter = true; break; }
+    if ($creHasFilter) {
+      $keep = [];
+      foreach ($creFilterKeys as $k) if (isset($_GET[$k]) && is_scalar($_GET[$k])) $keep[$k] = mb_substr(trim((string)$_GET[$k]), 0, 120);
+      $_SESSION['nexa_cre_filtros'][$creFilterSlot] = $keep;
+    } elseif (!empty($_SESSION['nexa_cre_filtros'][$creFilterSlot]) && is_array($_SESSION['nexa_cre_filtros'][$creFilterSlot])) {
+      foreach ($_SESSION['nexa_cre_filtros'][$creFilterSlot] as $k => $v) if (in_array($k, $creFilterKeys, true)) $_GET[$k] = (string)$v;
+    }
+  }
+}
 $status = trim((string)($_GET['status'] ?? 'ABERTO'));
 $q = trim((string)($_GET['q'] ?? ''));
 $personFilter = (int)($_GET['person_id'] ?? 0);
@@ -721,9 +742,9 @@ if ($personFilter > 0) {
     if ($selectedPersonName === '') $personFilter = 0;
   } catch (Throwable $ignored) { $personFilter = 0; }
 }
-// A tela abre sem consultar: a lista só é carregada ao clicar em Filtrar (ou ao
-// voltar de uma ação com os filtros lembrados). Deixa a entrada leve.
-$receivableListRequested = isset($_GET['filtrar']);
+// A lista abre direto (última pesquisa ou Em aberto, até 500 títulos). Na edição, inclusão e
+// baixa a lista não é consultada, para essas telas abrirem rápido.
+$receivableListRequested = isset($_GET['filtrar']) || $creListMode;
 // Endereço de volta com a mesma consulta (ex.: depois de enviar o boleto pelo WhatsApp).
 $receivableReturnParams = ['filtrar' => '1'];
 foreach (['status','q','person_id','issue_ini','issue_fim','due_ini','due_fim','settle_ini','settle_fim'] as $receivableFilterKey) {
@@ -904,6 +925,7 @@ if (!function_exists('receivable_payment_editor')) {
   }
 }
 finance_admin_start('Financeiro - Contas a Receber', 'fin_receber');
+finance_loading_overlay('Carregando contas a receber…');
 finance_page_header('Contas a Receber', '', [
   ['href'=>'financeiro_contas_receber.php?new=1','label'=>'+ Novo recebimento','class'=>'btn btn-primary'],
 ]);
@@ -927,7 +949,7 @@ finance_flash(); if ($err): ?><div class="msg err"><?= finance_h($err) ?></div><
 <?php endif; ?>
 
 <div class="finance-card finance-filter-card">
-  <form method="get" class="receivable-filter-form" data-lembrar-filtros="contas_receber" data-lembrar-ignorar="edit,new,settle,action,id" data-lembrar-somente-retorno="1"><input type="hidden" name="filtrar" value="1">
+  <form method="get" class="receivable-filter-form" data-fin-loading-submit><input type="hidden" name="filtrar" value="1">
     <div class="receivable-filter-grid">
       <div><label>Emissão inicial</label><input type="date" name="issue_ini" value="<?= finance_h($issueIni ?? '') ?>"></div>
       <div><label>Emissão final</label><input type="date" name="issue_fim" value="<?= finance_h($issueFim ?? '') ?>"></div>
@@ -956,7 +978,7 @@ finance_flash(); if ($err): ?><div class="msg err"><?= finance_h($err) ?></div><
       <div class="receivable-history receivable-history-second"><label>Histórico</label><input name="q" value="<?= finance_h($q) ?>" placeholder="Histórico, documento, cliente, fantasia ou código"></div>
       <div class="receivable-filter-actions"><button class="btn btn-primary" type="submit">Filtrar</button><a class="btn" href="financeiro_contas_receber.php?limpar_filtros=1">Limpar filtros</a></div>
     </div>
-  </form><script src="/assets/nexa-lembrar-filtros.js?v=2"></script>
+  </form>
 </div>
 
 <?php

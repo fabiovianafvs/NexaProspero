@@ -670,6 +670,41 @@ function finance_tabs(string $active): void {
   echo '</div>';
 }
 
+/**
+ * Tela "Carregando…" das listas grandes (Contas a Pagar/Receber): aparece logo no início da página,
+ * cobre os filtros e a grade enquanto o navegador monta tudo e some quando a grade fica pronta
+ * (classe ntg-ready do nexa_titles_grid.js) ou a página termina de carregar (máx. 8 s).
+ * Também aparece ao clicar em Filtrar (formulário com data-fin-loading-submit) e em Limpar filtros.
+ */
+function finance_loading_overlay(string $text = 'Carregando…'): void {
+  ?>
+  <style>
+    #finLoading{position:fixed;inset:0;z-index:2147483000;display:flex;align-items:center;justify-content:center;background:rgba(248,250,252,.96);transition:opacity .18s ease}
+    #finLoading.is-hidden{opacity:0;pointer-events:none}
+    #finLoading .fin-loading-box{display:flex;flex-direction:column;align-items:center;gap:12px;color:#0b1f5b;font-weight:800;font-size:15px}
+    #finLoading .fin-loading-spin{width:46px;height:46px;border-radius:50%;border:4px solid #dbe4f0;border-top-color:var(--admin-primary,#1d4ed8);animation:finSpin .8s linear infinite}
+    @keyframes finSpin{to{transform:rotate(360deg)}}
+    @media print{#finLoading{display:none!important}}
+  </style>
+  <div id="finLoading" role="status" aria-live="polite"><div class="fin-loading-box"><div class="fin-loading-spin"></div><span><?= finance_h($text) ?></span></div></div>
+  <script>
+  (function(){
+    var el=document.getElementById('finLoading'),root=document.documentElement,done=false;
+    function hide(){if(done||!el)return;done=true;el.classList.add('is-hidden');setTimeout(function(){if(done)el.style.display='none'},220)}
+    function show(){if(!el)return;done=false;el.style.display='flex';el.classList.remove('is-hidden')}
+    function gridPending(){return !!document.querySelector('.ntg-wrap')&&!root.classList.contains('ntg-ready')}
+    try{new MutationObserver(function(){if(root.classList.contains('ntg-ready'))hide()}).observe(root,{attributes:true,attributeFilter:['class']})}catch(e){}
+    document.addEventListener('DOMContentLoaded',function(){if(!gridPending())hide()});
+    window.addEventListener('load',hide);
+    window.addEventListener('pageshow',function(ev){if(ev.persisted)hide()});
+    setTimeout(hide,8000);
+    document.addEventListener('submit',function(ev){var f=ev.target;if(f&&f.hasAttribute&&f.hasAttribute('data-fin-loading-submit')&&!ev.defaultPrevented)show()});
+    document.addEventListener('click',function(ev){var a=ev.target&&ev.target.closest?ev.target.closest('a[href*="limpar_filtros=1"]'):null;if(a&&!ev.ctrlKey&&!ev.metaKey&&!ev.shiftKey)show()});
+  })();
+  </script>
+  <?php
+}
+
 function finance_page_header(string $title, string $description, array $actions = []): void {
   $cross = isset($GLOBALS['pdo']) && $GLOBALS['pdo'] instanceof PDO && finance_multi_company_cross_context($GLOBALS['pdo']);
   if ($cross) {
