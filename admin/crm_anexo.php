@@ -8,8 +8,8 @@ $st=$pdo->prepare('SELECT a.* FROM crm_attachments a JOIN crm_attendances c ON c
 $st->execute([$cid,$id]);$a=$st->fetch(PDO::FETCH_ASSOC);
 if(!$a){http_response_code(404);exit('Anexo não encontrado.');}
 try{
-  $path=crm_commercial_upload_dir($cid).'/'.basename((string)$a['storage_name']);
-  if(!is_file($path)||!is_readable($path))throw new RuntimeException('Arquivo indisponível.');
+  $path=crm_commercial_attachment_path($cid,(string)$a['storage_name']);
+  if($path===null)throw new RuntimeException('Arquivo indisponível.');
   $mime=(string)$a['mime_type'];
   header('X-Content-Type-Options: nosniff');
   header('Cache-Control: private, no-store');
