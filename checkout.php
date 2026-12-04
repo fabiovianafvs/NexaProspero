@@ -1021,8 +1021,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
           ], !empty($_POST['save_address']) || $customerId <= 0, !empty($_POST['address_default']) || $customerId <= 0);
         }
 
-        // Checkout reduzido: acha o cliente pelo telefone + primeiro nome; sem cadastro, cadastra em
-        // Pessoas (sem CPF). Mais de um cadastro igual = não liga nem cadastra outro.
+        // Checkout reduzido: acha o cliente pelo telefone + primeiro nome (cadastro repetido = o
+        // escolhido por checkout_reduced_pick); sem cadastro, cadastra em Pessoas (sem CPF).
         if ($checkoutReduced && $customerId <= 0) {
           $reducedFound = checkout_reduced_find_customer($pdo, (int)COMPANY_ID, $whatsapp, $nome);
           if ($reducedFound > 0) {

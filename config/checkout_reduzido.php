@@ -55,23 +55,34 @@ if (!function_exists('checkout_reduced_phone_hits')) {
 }
 
 if (!function_exists('checkout_reduced_pick')) {
-  /** Uma pessoa só: a única achada ou, havendo várias, a única marcada como cliente. Senão null. */
+  /**
+   * Escolhe UMA pessoa entre as que têm o telefone (cadastro repetido é comum: o mesmo cliente
+   * cadastrado mais de uma vez). Ordem: marcada como cliente → com data de nascimento → a mais
+   * antiga (o cadastro original). Sem ninguém = null.
+   */
   function checkout_reduced_pick(array $hits): ?array {
-    if (count($hits) === 1) return $hits[0];
-    $customers = array_values(array_filter($hits, static fn($r) => (int)($r['is_customer'] ?? 0) === 1));
-    return count($customers) === 1 ? $customers[0] : null;
+    if (!$hits) return null;
+    usort($hits, static function (array $a, array $b): int {
+      $c = (int)($b['is_customer'] ?? 0) <=> (int)($a['is_customer'] ?? 0);
+      if ($c !== 0) return $c;
+      $ba = (string)($a['birth_opening_date'] ?? '') >= '1000-01-01' ? 1 : 0;
+      $bb = (string)($b['birth_opening_date'] ?? '') >= '1000-01-01' ? 1 : 0;
+      if ($ba !== $bb) return $bb <=> $ba;
+      return (int)$a['id'] <=> (int)$b['id'];
+    });
+    return $hits[0];
   }
 }
 
 if (!function_exists('checkout_reduced_find_customer')) {
-  /** Pessoa ativa com o mesmo telefone e o mesmo primeiro nome: id; 0 = nenhuma; -1 = mais de uma (não liga). */
+  /** Pessoa ativa com o mesmo telefone e o mesmo primeiro nome (várias = a escolhida por checkout_reduced_pick): id; 0 = nenhuma. */
   function checkout_reduced_find_customer(PDO $pdo, int $companyId, string $phone, string $name): int {
     $first = checkout_reduced_first_name($name);
     if ($first === '') return 0;
     $same = array_values(array_filter(checkout_reduced_phone_hits($pdo, $companyId, $phone), static fn($r) => checkout_reduced_first_name((string)$r['name']) === $first));
     if (!$same) return 0;
     $pick = checkout_reduced_pick($same);
-    return $pick ? (int)$pick['id'] : -1;
+    return $pick ? (int)$pick['id'] : 0;
   }
 }
 
@@ -137,8 +148,8 @@ if (!function_exists('checkout_reduced_create_customer')) {
 if (!function_exists('checkout_reduced_lookup_phone')) {
   /**
    * Busca do checkout reduzido ao digitar o telefone: só o NOME e se a data de nascimento já está
-   * no cadastro (a data em si, CPF e endereço nunca saem). Acha só quando há UM cliente ativo com
-   * esse telefone (qualquer papel; com várias, a única marcada como cliente); senão = não achou.
+   * no cadastro (a data em si, CPF e endereço nunca saem). Pessoa ativa de qualquer papel com
+   * esse telefone; com várias, a escolhida por checkout_reduced_pick.
    */
   function checkout_reduced_lookup_phone(PDO $pdo, int $companyId, string $phone): array {
     if (checkout_reduced_phone_key($phone) === '') return ['ok' => false, 'found' => false];
