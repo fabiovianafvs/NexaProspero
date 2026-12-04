@@ -23,7 +23,7 @@ comanda_ensure_schema($pdo);
 
 // Download do Agente de Impressão montado na hora a partir da pasta agente-impressao-windows
 // (sempre a versão do código; sem config.json, que é de cada computador).
-if (($_GET['download_agent'] ?? '') === '1') {
+if (($_GET['download'] ?? '') === '1') {
   $agentDir = dirname(__DIR__) . '/agente-impressao-windows';
   $agentVer = '';
   if (preg_match('/\$AgentVersion\s*=\s*\'([0-9.]+)\'/', (string)@file_get_contents($agentDir . '/AgenteImpressao.ps1'), $mv)) $agentVer = $mv[1];
@@ -115,7 +115,7 @@ gestao_admin_start('Agentes de Impressão', 'gestao_comandas_agentes');
 gestao_page_header('Agentes de Impressão Automática', 'Instale um agente em cada computador ou use um único computador para várias impressoras. O agente recebe a fila e imprime sem abrir a janela do navegador.', [
   ['label'=>'Configuração de Comandas','href'=>$agentContextUrl('gestao_comandas_config.php'),'class'=>'btn'],
   ['label'=>'Monitor da fila','href'=>$agentContextUrl('gestao_comandas_impressao.php'),'class'=>'btn'],
-  ['label'=>'Baixar Agente V' . $agentDownloadVersion,'href'=>$agentContextUrl('gestao_comandas_agentes.php?download_agent=1'),'class'=>'btn btn-primary'],
+  ['label'=>'Baixar Agente V' . $agentDownloadVersion,'href'=>$agentContextUrl('gestao_comandas_agentes.php?download=1'),'class'=>'btn btn-primary'],
 ]);
 gestao_tabs('gestao_comandas_agentes');
 gestao_flash();

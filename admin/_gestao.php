@@ -67,7 +67,7 @@ function gestao_admin_start(string $title, string $active = 'gestao'): void {
 
 function gestao_admin_end(): void { echo '</div>'; admin_footer(); }
 
-function gestao_tabs(string $active, bool $openAuxActive = true): void {
+function gestao_tabs(string $active, bool $openAuxActive = false): void {
   $items = [
     'gestao' => ['Dashboard vendas', 'gestao.php'],
     'gestao_pdv_resumido' => ['PDV Resumido', 'gestao_pdv_resumido.php'],
