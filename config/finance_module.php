@@ -1980,9 +1980,11 @@ if (!function_exists('finance_fixed_expense_sync_open_amounts')) {
    * Valor da Despesa Fixa alterado: atualiza as contas a pagar dela que ainda estão em aberto e
    * intocadas — situação ABERTO, nada pago, sem baixa ativa, sem multa/juros/desconto e com o valor
    * igual ao que foi gerado ou ao valor anterior da despesa (quem corrigiu o valor de um mês à mão não é sobrescrito).
+   * $force (botão Recompor): troca TODAS as contas ainda não pagas (ABERTO, nada pago, sem baixa ativa),
+   * inclusive as alteradas à mão; multa/juros/desconto lançados continuam somados ao saldo.
    * Devolve ['updated' => contas atualizadas, 'kept' => contas em aberto mantidas porque foram alteradas à mão].
    */
-  function finance_fixed_expense_sync_open_amounts(PDO $pdo, int $companyId, int $fixedExpenseId, float $newAmount, ?float $oldAmount = null): array {
+  function finance_fixed_expense_sync_open_amounts(PDO $pdo, int $companyId, int $fixedExpenseId, float $newAmount, ?float $oldAmount = null, bool $force = false): array {
     $out = ['updated' => 0, 'kept' => 0];
     $newAmount = round($newAmount, 2);
     if ($companyId <= 0 || $fixedExpenseId <= 0 || $newAmount <= 0) return $out;
@@ -2007,9 +2009,11 @@ if (!function_exists('finance_fixed_expense_sync_open_amounts')) {
         $untouched = (abs($amount - round((float)$r['generated_amount'], 2)) < 0.005 || ($oldAmount !== null && abs($amount - round($oldAmount, 2)) < 0.005))
           && (float)$r['paid_amount'] <= 0.009 && (float)$r['fine_amount'] <= 0.009
           && (float)$r['interest_amount'] <= 0.009 && (float)$r['discount_amount'] <= 0.009;
+        if ($force) $untouched = (float)$r['paid_amount'] <= 0.009;
         if ($untouched && $chk) { $chk->execute([$companyId, (int)$r['id']]); if ($chk->fetchColumn()) $untouched = false; }
         if (!$untouched) { $out['kept']++; continue; }
-        $upP->execute([$newAmount, $newAmount, $companyId, (int)$r['id']]);
+        $open = round(max(0, $newAmount + (float)$r['fine_amount'] + (float)$r['interest_amount'] - (float)$r['discount_amount']), 2);
+        $upP->execute([$newAmount, $open, $companyId, (int)$r['id']]);
         if ($upP->rowCount() > 0) {
           $upL->execute([$newAmount, $companyId, (int)$r['link_id']]);
           $out['updated']++;

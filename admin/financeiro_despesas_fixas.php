@@ -144,14 +144,30 @@ try {
       finance_redirect('financeiro_despesas_fixas.php?ok=' . rawurlencode($active ? 'Despesa fixa reativada e provisões recompostas: ' . $created . '.' : 'Despesa fixa inativada. As contas já geradas foram preservadas.'));
     }
 
+    // Recompor = todas as contas ainda não pagas passam para o valor atual da despesa fixa
+    // (inclusive as alteradas à mão) e o horizonte de provisões é completado.
+    $syncRule = static function (PDO $pdo, int $cid, int $ruleId): int {
+      $st = $pdo->prepare('SELECT average_amount FROM finance_fixed_expenses WHERE company_id=? AND id=? LIMIT 1');
+      $st->execute([$cid, $ruleId]);
+      $val = round((float)($st->fetchColumn() ?: 0), 2);
+      if ($val <= 0) return 0;
+      return (int)(finance_fixed_expense_sync_open_amounts($pdo, $cid, $ruleId, $val, null, true)['updated'] ?? 0);
+    };
+    $syncMsg = static function (int $n): string { return $n > 0 ? ' ' . $n . ' conta(s) não paga(s) atualizada(s) para o valor atual.' : ''; };
+
     if ($postAction === 'replenish') {
       $id = (int)($_POST['id'] ?? 0);
       if ($financeFixedCrossContext) $assertFixedRule($pdo, $cid, $id);
+      $synced = $syncRule($pdo, $cid, $id);
       $created = finance_fixed_expense_ensure_horizon($pdo, $cid, $id);
-      finance_redirect('financeiro_despesas_fixas.php?ok=' . rawurlencode($created > 0 ? $created . ' nova(s) provisão(ões) gerada(s).' : 'O horizonte de provisões já está completo.'));
+      finance_redirect('financeiro_despesas_fixas.php?ok=' . rawurlencode(($created > 0 ? $created . ' nova(s) provisão(ões) gerada(s).' : 'O horizonte de provisões já está completo.') . $syncMsg($synced)));
     }
 
     if ($postAction === 'replenish_all') {
+      $synced = 0;
+      foreach (finance_query_all($pdo, 'SELECT id FROM finance_fixed_expenses WHERE company_id=? AND active=1 ORDER BY id', [$cid]) as $syncRuleRow) {
+        $synced += $syncRule($pdo, $cid, (int)($syncRuleRow['id'] ?? 0));
+      }
       if ($financeFixedCrossContext) {
         // No F11, não oculta inconsistências de uma regra: cada uma precisa validar
         // fornecedor/plano/centro/caixa dentro da empresa contextual antes de gerar.
@@ -163,7 +179,7 @@ try {
       } else {
         $created = finance_fixed_expense_ensure_all($pdo, $cid);
       }
-      finance_redirect('financeiro_despesas_fixas.php?ok=' . rawurlencode($created > 0 ? $created . ' nova(s) provisão(ões) gerada(s).' : 'Todas as despesas fixas já possuem o horizonte configurado.'));
+      finance_redirect('financeiro_despesas_fixas.php?ok=' . rawurlencode(($created > 0 ? $created . ' nova(s) provisão(ões) gerada(s).' : 'Todas as despesas fixas já possuem o horizonte configurado.') . $syncMsg($synced)));
     }
   }
 } catch (Throwable $e) {
@@ -269,7 +285,7 @@ if ($err): ?><div class="msg err"><?= finance_h($err) ?></div><?php endif; ?>
 <div class="finance-card">
   <div class="finance-card-head">
     <div><h2 class="finance-subtitle">Despesas cadastradas</h2><span class="finance-muted"><?= count($rules) ?> registro(s) · Total filtrado: <strong>R$ <?= finance_money_br($filteredTotal) ?></strong></span></div>
-    <form method="post"><input type="hidden" name="action" value="replenish_all"><button class="btn" type="submit">Recompor todas as provisões</button></form>
+    <form method="post" onsubmit="return confirm('Recompor todas as despesas fixas ativas?\n\nAs contas ainda não pagas de cada despesa passam para o valor atual dela (inclusive as que foram alteradas à mão no Contas a Pagar).')"><input type="hidden" name="action" value="replenish_all"><button class="btn" type="submit">Recompor todas as provisões</button></form>
   </div>
   <?php require_once __DIR__ . '/../config/grid_preferences.php'; echo nexa_grid_assets(); ?>
   <?php if (!$rules): ?><div class="finance-empty">Nenhuma despesa fixa cadastrada.</div><?php else: ?>
@@ -301,7 +317,7 @@ if ($err): ?><div class="msg err"><?= finance_h($err) ?></div><?php endif; ?>
           <a class="btn" href="financeiro_contas_pagar.php?fixed_expense_id=<?= (int)$rule['id'] ?>&status=ABERTO" title="Ver as contas a pagar geradas por esta despesa">Ver contas</a>
           <a class="btn" href="?edit=<?= (int)$rule['id'] ?>">Editar</a>
           <?php if ($ruleActive): ?>
-            <form method="post"><input type="hidden" name="action" value="replenish"><input type="hidden" name="id" value="<?= (int)$rule['id'] ?>"><button class="btn" type="submit" title="Recompor as provisões desta despesa">Recompor</button></form>
+            <form method="post" onsubmit="return confirm('Recompor esta despesa fixa?\n\nAs contas ainda não pagas passam para o valor atual da despesa (inclusive as que foram alteradas à mão no Contas a Pagar).')"><input type="hidden" name="action" value="replenish"><input type="hidden" name="id" value="<?= (int)$rule['id'] ?>"><button class="btn" type="submit" title="Atualiza o valor das contas não pagas e completa as provisões">Recompor</button></form>
             <form method="post" onsubmit="return confirm('Inativar esta despesa fixa? As contas já geradas serão mantidas.')"><input type="hidden" name="action" value="toggle"><input type="hidden" name="id" value="<?= (int)$rule['id'] ?>"><input type="hidden" name="active" value="0"><button class="btn btn-danger" type="submit">Inativar</button></form>
           <?php else: ?>
             <form method="post"><input type="hidden" name="action" value="toggle"><input type="hidden" name="id" value="<?= (int)$rule['id'] ?>"><input type="hidden" name="active" value="1"><button class="btn btn-primary" type="submit">Reativar</button></form>
