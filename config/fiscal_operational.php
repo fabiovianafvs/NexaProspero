@@ -2982,7 +2982,20 @@ if (!function_exists('fiscal_create_manual_movement_document')) {
       $part = $pdo->prepare('INSERT INTO fiscal_document_participants (fiscal_document_id, company_id, role, person_id, document, state_registration, name, email, phone, zip_code, address, number, complement, district, city, city_ibge, state, country_code, country_name, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,NOW())');
       $part->execute([$docId, $companyId, 'EMITENTE', null, fiscal_digits($cfg['company_cnpj'] ?? ''), (string)($cfg['state_registration'] ?? ''), fiscal_nfce_company_display_name($pdo, $companyId, $cfg), '', '', '', '', '', '', '', '', fiscal_digits($cfg['city_ibge'] ?? ''), (string)($cfg['uf'] ?? 'MG'), '1058', 'BRASIL']);
       $part->execute([$docId, $companyId, 'DESTINATARIO', $participant['person_id'] ?: null, $participant['document'], $participant['state_registration'], $participant['name'], $participant['email'], $participant['phone'], $participant['zip_code'], $participant['address'], $participant['number'], $participant['complement'], $participant['district'], $participant['city'], $participant['city_ibge'], $participant['state'], '1058', 'BRASIL']);
-      $insItem = $pdo->prepare('INSERT INTO fiscal_document_items (fiscal_document_id, company_id, item_number, product_id, product_code, description, ncm, cest, cfop, unidade, quantity, unit_value, total_value, unidade_trib, quantity_trib, unit_value_trib, ind_total, order_item_id, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,NOW())');
+      $insItem = $pdo->prepare('INSERT INTO fiscal_document_items (fiscal_document_id, company_id, item_number, product_id, product_code, description, ncm, cest, cfop, unidade, quantity, unit_value, total_value, unidade_trib, quantity_trib, unit_value_trib, freight_value, ind_total, order_item_id, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,NOW())');
+      // Valor do frete da seção Transporte: rateado entre os itens pelo valor de cada um.
+      $transpFreight = ($transpData !== null) ? round(max(0.0, (float)($transpData['freight'] ?? 0)), 2) : 0.0;
+      $freightAlloc = [];
+      if ($transpFreight > 0) {
+        $freightWeights = [];
+        $priceSt = $pdo->prepare('SELECT * FROM produtos WHERE company_id=? AND id=? LIMIT 1');
+        foreach ($items as $fwItem) {
+          $fwUnit = (float)$fwItem['unit_value'];
+          if ($fwUnit <= 0) { $priceSt->execute([$companyId, (int)$fwItem['product_id']]); $fwProd = $priceSt->fetch(PDO::FETCH_ASSOC) ?: []; $fwUnit = (float)($fwProd['preco'] ?? $fwProd['custo'] ?? 0); }
+          $freightWeights[] = round((float)$fwItem['quantity'] * $fwUnit, 2);
+        }
+        $freightAlloc = fiscal_transp_allocate($transpFreight, $freightWeights);
+      }
       $insTax = $pdo->prepare('INSERT INTO fiscal_document_item_taxes (fiscal_document_item_id, fiscal_document_id, company_id, tax_group, tax_tag, origin_code, cst, csosn, class_code, base_calc, base_calc_st, rate, reduction_rate, mva_rate, amount, extra_json, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,NOW())');
       $totalProducts = 0.0; $n = 0; $totIcms = 0.0; $totIcmsSt = 0.0; $totFcpSt = 0.0; $totIpi = 0.0; $totPis = 0.0; $totCofins = 0.0;
       $totIbsUf = 0.0; $totIbsMun = 0.0; $totCbs = 0.0; $totIs = 0.0;
@@ -2997,6 +3010,7 @@ if (!function_exists('fiscal_create_manual_movement_document')) {
         $tax = fiscal_product_tax($pdo, $companyId, $pid);
         $qty = (float)$it['quantity']; $unit = (float)$it['unit_value']; if ($unit <= 0) $unit = (float)($prod['preco'] ?? $prod['custo'] ?? 0);
         $line = round($qty * $unit, 2); $totalProducts += $line;
+        $itemFreight = (float)($freightAlloc[$n - 1] ?? 0);
         $cfop = fiscal_digits((string)$it['cfop']);
         if ($cfop === '' && function_exists('fiscal_resolve_movement_cfop')) $cfop = fiscal_resolve_movement_cfop($pdo, $companyId, $pid, $operation, $direction, $participant, $tax, (string)($cfg['uf'] ?? ''));
         if ($cfop === '') $cfop = $direction === 'ENTRADA' ? ((string)($operation['cfop_in_state'] ?? '1202') ?: '1202') : ((string)($operation['cfop_out_state'] ?? '5202') ?: '5202');
@@ -3005,7 +3019,7 @@ if (!function_exists('fiscal_create_manual_movement_document')) {
         $sameUfMovement = $participantUf === '' || $companyUf === '' || $participantUf === $companyUf;
         $cfop = fiscal_cfop_normalize_direction($cfop, $direction, $sameUfMovement);
         $code = trim((string)($prod['numero_cadastro'] ?? '')); if ($code === '' || $code === '0') $code = trim((string)($prod['codigo_firebird'] ?? '')) ?: (string)$pid; $unitName = trim((string)($prod['unidade_estoque'] ?? 'UN')) ?: 'UN';
-        $insItem->execute([$docId, $companyId, $n, $pid, $code, (string)($prod['nome'] ?? 'Produto'), preg_replace('/\D+/', '', (string)($tax['ncm'] ?? '')), preg_replace('/\D+/', '', (string)($tax['cest'] ?? '')), fiscal_digits($cfop), $unitName, $qty, $unit, $line, $unitName, $qty, $unit, '1', $isInternalOrderReturn ? (int)($it['source_order_item_id'] ?? 0) : null]);
+        $insItem->execute([$docId, $companyId, $n, $pid, $code, (string)($prod['nome'] ?? 'Produto'), preg_replace('/\D+/', '', (string)($tax['ncm'] ?? '')), preg_replace('/\D+/', '', (string)($tax['cest'] ?? '')), fiscal_digits($cfop), $unitName, $qty, $unit, $line, $unitName, $qty, $unit, $itemFreight, '1', $isInternalOrderReturn ? (int)($it['source_order_item_id'] ?? 0) : null]);
         $docItemId = (int)$pdo->lastInsertId();
         $num = static fn(string $key, float $fallback=0.0): float => $manual[$key] === null ? $fallback : max(0.0, (float)$manual[$key]);
         $codeValue = static fn(string $key, string $fallback=''): string => trim((string)($manual[$key] ?? '')) !== '' ? preg_replace('/\D+/', '', (string)$manual[$key]) : $fallback;
@@ -3013,7 +3027,7 @@ if (!function_exists('fiscal_create_manual_movement_document')) {
         $crt = preg_replace('/\D+/', '', (string)($cfg['crt'] ?? '1')) ?: '1';
         $icmsCst = $codeValue('icms_cst', preg_replace('/\D+/', '', (string)($tax['icms_cst'] ?? '00')) ?: '00');
         $csosn = $codeValue('icms_csosn', preg_replace('/\D+/', '', (string)($tax['icms_csosn'] ?? '102')) ?: '102');
-        $icmsRate = $num('icms_rate', max(0.0,(float)($tax['icms_rate'] ?? 0))); $icmsBase = $num('icms_base', $icmsRate > 0 ? $line : 0.0); $icmsAmount = $num('icms_amount', round($icmsBase*$icmsRate/100,2));
+        $icmsRate = $num('icms_rate', max(0.0,(float)($tax['icms_rate'] ?? 0))); $icmsBase = $num('icms_base', $icmsRate > 0 ? round($line + $itemFreight, 2) : 0.0); $icmsAmount = $num('icms_amount', round($icmsBase*$icmsRate/100,2));
         $icmsTag = fiscal_nfce_icms_xml_tag($crt, $icmsCst, $crt === '1' ? $csosn : '');
         $allowsOwnIcms = $crt !== '1' || $icmsTag === 'ICMSSN900';
         if (!$allowsOwnIcms) { $icmsBase = 0.0; $icmsRate = 0.0; $icmsAmount = 0.0; }
@@ -3085,7 +3099,7 @@ if (!function_exists('fiscal_create_manual_movement_document')) {
           $manualIbsBase = $manual['ibs_cbs_base'] ?? null;
           $ibsCalc = $manualIbsBase !== null
             ? fiscal_ibs_cbs_calculate((float)$manualIbsBase, $ibsResolved, [])
-            : fiscal_ibs_cbs_calculate($line + $isAmount, $ibsResolved, ['icms'=>$icmsAmount, 'pis'=>$pisAmount, 'cofins'=>$cofAmount, 'ipi'=>0, 'iss'=>0]);
+            : fiscal_ibs_cbs_calculate($line + $itemFreight + $isAmount, $ibsResolved, ['icms'=>$icmsAmount, 'pis'=>$pisAmount, 'cofins'=>$cofAmount, 'ipi'=>0, 'iss'=>0]);
           $ibsBase = (float)$ibsCalc['base'];
           $totIbsUf += (float)$ibsCalc['ibs_uf_amount'];
           $totIbsMun += (float)$ibsCalc['ibs_mun_amount'];
@@ -3122,8 +3136,8 @@ if (!function_exists('fiscal_create_manual_movement_document')) {
             (float)$ibsCalc['ibs_uf_rate'] + (float)$ibsCalc['ibs_mun_rate'] + (float)$ibsCalc['cbs_rate'],0,0,(float)$ibsCalc['ibs_amount'] + (float)$ibsCalc['cbs_amount'],$ibsExtra]);
         }
       }
-      $totalDocument = round($totalProducts + $totIpi + $totIcmsSt + $totFcpSt, 2);
-      $pdo->prepare('UPDATE fiscal_documents SET total_products=?, total_document=?, total_icms=?, total_icms_st=?, total_ipi=?, total_pis=?, total_cofins=?, updated_at=NOW() WHERE company_id=? AND id=?')->execute([round($totalProducts,2),$totalDocument,round($totIcms,2),round($totIcmsSt,2),round($totIpi,2),round($totPis,2),round($totCofins,2),$companyId,$docId]);
+      $totalDocument = round($totalProducts + $totIpi + $totIcmsSt + $totFcpSt + $transpFreight, 2);
+      $pdo->prepare('UPDATE fiscal_documents SET total_products=?, total_freight=?, total_document=?, total_icms=?, total_icms_st=?, total_ipi=?, total_pis=?, total_cofins=?, updated_at=NOW() WHERE company_id=? AND id=?')->execute([round($totalProducts,2),$transpFreight,$totalDocument,round($totIcms,2),round($totIcmsSt,2),round($totIpi,2),round($totPis,2),round($totCofins,2),$companyId,$docId]);
       if (($totIbsUf + $totIbsMun + $totCbs) > 0 && fiscal_column_exists($pdo, 'fiscal_documents', 'total_cbs')) {
         $pdo->prepare('UPDATE fiscal_documents SET total_ibs_uf=?, total_ibs_mun=?, total_cbs=? WHERE company_id=? AND id=?')->execute([round($totIbsUf,2), round($totIbsMun,2), round($totCbs,2), $companyId, $docId]);
       }
@@ -4924,6 +4938,11 @@ if (!function_exists('fiscal_nfce_build_draft_xml')) {
       }
     }
     $useDetailedFreight = $model === '55' && $detailedMeta && in_array((string)($detailedMeta['freight_mode'] ?? '9'), ['0','1','2','3','4'], true);
+    // Transporte informado nas Saídas fiscais (config/fiscal_transporte_nfe.php): com modalidade
+    // diferente de 9, o frete do documento sai como vFrete (item e total), como no Pedido Detalhado.
+    $manualTransp = (!$useDetailedFreight && $model === '55' && function_exists('fiscal_transp_doc_data')) ? fiscal_transp_doc_data($doc) : [];
+    $useManualFreight = $manualTransp && ($manualTransp['mod'] ?? '9') !== '9';
+    $emitFreightXml = $useDetailedFreight || $useManualFreight;
     // IPI em pedidos de venda fica restrito ao Pedido Detalhado + NF-e modelo 55.
     // NFC-e (modelo 65) nunca pode serializar grupo IPI. Pedidos comuns mantêm o
     // comportamento histórico do Nexa, sem IPI nessa rotina. Documentos manuais
@@ -4996,7 +5015,7 @@ if (!function_exists('fiscal_nfce_build_draft_xml')) {
     $add($ide, 'indFinal', '1');
     // Delivery/NFC-e continua tratando taxa de entrega como vOutro.
     // Pedido Detalhado NF-e pode emitir frete real em vFrete e transportador.
-    $nfceFreightAsOther = $useDetailedFreight ? 0.0 : max(0.0, (float)($doc['total_freight'] ?? 0));
+    $nfceFreightAsOther = $emitFreightXml ? 0.0 : max(0.0, (float)($doc['total_freight'] ?? 0));
     $nfceTotalOtherXml = max(0.0, (float)($doc['total_other'] ?? 0)) + $nfceFreightAsOther;
     $indPres = $isNfce ? '1' : '9';
     $add($ide, 'indPres', $indPres);
@@ -5156,7 +5175,8 @@ if (!function_exists('fiscal_nfce_build_draft_xml')) {
       $add($prod, 'qTrib', $fmt4($row['quantity_trib'] ?? $row['quantity'] ?? 0));
       $add($prod, 'vUnTrib', $fmt((float)($row['unit_value_trib'] ?? $row['unit_value'] ?? 0)));
       if ((float)($row['discount_value'] ?? 0) > 0) $add($prod, 'vDesc', $fmt($row['discount_value']));
-      if ($useDetailedFreight) {
+      $itemFreightXml = 0.0;
+      if ($emitFreightXml) {
         $itemFreightXml = max(0.0, (float)($row['freight_value'] ?? 0));
         if ($itemFreightXml > 0) $add($prod, 'vFrete', $fmt($itemFreightXml));
         $itemOtherXml = max(0.0, (float)($row['other_value'] ?? 0));
@@ -5347,6 +5367,7 @@ if (!function_exists('fiscal_nfce_build_draft_xml')) {
       $rtcItemTotal = max(0.0,
         max(0.0, (float)($row['total_value'] ?? 0))
         - max(0.0, (float)($row['discount_value'] ?? 0))
+        + $itemFreightXml
         + $itemOtherXml
         + $rtcItemIi
         + $rtcItemIpi
@@ -5392,7 +5413,7 @@ if (!function_exists('fiscal_nfce_build_draft_xml')) {
     $total = $add($inf, 'total', ''); $icmstot = $add($total, 'ICMSTot', '');
     $add($icmstot, 'vBC', $fmt($totalIcmsBaseXml)); $add($icmstot, 'vICMS', $fmt($totalIcmsValueXml)); $add($icmstot, 'vICMSDeson', '0.00'); $add($icmstot, 'vFCP', '0.00');
     $add($icmstot, 'vBCST', $fmt($totalIcmsStBaseXml)); $add($icmstot, 'vST', $fmt($totalIcmsStValueXml)); $add($icmstot, 'vFCPST', $fmt($totalFcpStXml)); $add($icmstot, 'vFCPSTRet', '0.00');
-    $add($icmstot, 'vProd', $fmt($doc['total_products'] ?? 0)); $add($icmstot, 'vFrete', $fmt($useDetailedFreight ? ($doc['total_freight'] ?? 0) : 0)); $add($icmstot, 'vSeg', '0.00'); $add($icmstot, 'vDesc', $fmt($doc['total_discount'] ?? 0));
+    $add($icmstot, 'vProd', $fmt($doc['total_products'] ?? 0)); $add($icmstot, 'vFrete', $fmt($emitFreightXml ? ($doc['total_freight'] ?? 0) : 0)); $add($icmstot, 'vSeg', '0.00'); $add($icmstot, 'vDesc', $fmt($doc['total_discount'] ?? 0));
     $add($icmstot, 'vII', '0.00'); $add($icmstot, 'vIPI', $fmt($allowIpiXml ? ($doc['total_ipi'] ?? 0) : 0)); $add($icmstot, 'vIPIDevol', '0.00'); $add($icmstot, 'vPIS', $fmt($doc['total_pis'] ?? 0)); $add($icmstot, 'vCOFINS', $fmt($doc['total_cofins'] ?? 0)); $add($icmstot, 'vOutro', $fmt($nfceTotalOtherXml)); $add($icmstot, 'vNF', $fmt($doc['total_document'] ?? 0));
     if ((int)$ibptTotals['items'] > 0) {
       $ibptTotals['federal'] = round((float)$ibptTotals['federal'], 2);
@@ -5455,8 +5476,7 @@ if (!function_exists('fiscal_nfce_build_draft_xml')) {
     $add($total, 'vNFTot', $fmt(round($rtcTotalItems, 2)));
     $transp = $add($inf, 'transp', '');
     // Transporte informado nas Saídas fiscais (devolução a fornecedor etc.): modalidade,
-    // transportadora e volumes/pesos (config/fiscal_transporte_nfe.php). Pedido Detalhado segue o dele.
-    $manualTransp = (!$useDetailedFreight && $model === '55' && function_exists('fiscal_transp_doc_data')) ? fiscal_transp_doc_data($doc) : [];
+    // transportadora, veículo e volumes/pesos ($manualTransp, lido acima). Pedido Detalhado segue o dele.
     $freightModeXml = $useDetailedFreight ? (string)($detailedMeta['freight_mode'] ?? '9') : (string)($manualTransp['mod'] ?? '9');
     $add($transp, 'modFrete', $freightModeXml);
     if ($useDetailedFreight || ($manualTransp && $freightModeXml !== '9')) {
@@ -5478,6 +5498,7 @@ if (!function_exists('fiscal_nfce_build_draft_xml')) {
         if ($carrierUf !== '') $add($transporta, 'UF', $carrierUf);
       }
     }
+    $manualVeicNote = ($useManualFreight && function_exists('fiscal_transp_add_veic_xml')) ? fiscal_transp_add_veic_xml($add, $transp, $manualTransp, (string)$idDest) : '';
     if ($manualTransp && function_exists('fiscal_transp_add_vol_xml')) fiscal_transp_add_vol_xml($add, $transp, $manualTransp);
 
     // Pagamento no XML:
@@ -5558,6 +5579,7 @@ if (!function_exists('fiscal_nfce_build_draft_xml')) {
     if ($manualNote !== '' && in_array(strtoupper((string)($doc['source_type'] ?? '')), $manualNoteSources, true)) {
       $infCplParts[] = 'Observação: ' . $manualNote;
     }
+    if (!empty($manualVeicNote)) $infCplParts[] = $manualVeicNote;
     if ((int)$ibptTotals['items'] > 0) {
       $sourceText = implode(', ', array_keys($ibptSources));
       if ($sourceText === '') $sourceText = 'IBPT';

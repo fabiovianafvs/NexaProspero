@@ -1065,7 +1065,7 @@ if (!function_exists('nexa_schema_updater_registry')) {
         'module' => 'nfe_transporte_saidas',
         'version' => 202612040100,
         'label' => 'NF-e - transporte e volumes nas Saídas fiscais v1',
-        'description' => 'Saídas fiscais (devolução a fornecedor): permite informar modalidade do frete, transportadora, quantidade/espécie/marca/numeração dos volumes e pesos líquido e bruto, que vão para o XML e o DANFE da NF-e. Acrescenta a coluna transport_json em fiscal_documents.',
+        'description' => 'Saídas fiscais (devolução a fornecedor): permite informar modalidade e valor do frete, transportadora, placa do veículo, quantidade/espécie/marca/numeração dos volumes e pesos líquido e bruto, que vão para o XML e o DANFE da NF-e. Acrescenta a coluna transport_json em fiscal_documents.',
         'file' => __DIR__ . '/../db/20261204_nfe_transporte_saidas_v1.sql',
         'sha256' => '02645b9b6bb68f06ed8f533ba217bd1e1aaad26d2a705a6ebf4758a3bb452d81',
         'order' => 202612040100,

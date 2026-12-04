@@ -119,6 +119,7 @@ try {
       ]);
 
     $itemIds = $_POST['item_id'] ?? [];
+    $editedItems = [];
     $totalProducts = 0.0; $totalDiscount = 0.0; $totalFreight = 0.0; $totalOther = 0.0;
     $totalIcms = 0.0; $totalIcmsSt = 0.0; $totalFcpSt = 0.0; $totalPis = 0.0; $totalCofins = 0.0; $totalIbsUf = 0.0; $totalIbsMun = 0.0; $totalCbs = 0.0; $totalIs = 0.0;
 
@@ -250,12 +251,26 @@ try {
         nfce_edit_delete_tax($pdo, $cid, $docId, $itemId, 'IBSCBS');
       }
 
+      $editedItems[] = ['id' => $itemId, 'total' => $totalValue];
       $totalProducts += $totalValue; $totalDiscount += $discount; $totalOther += $other;
       $totalIcms += $icmsAmount; $totalIcmsSt += $icmsStAmount; $totalFcpSt += $fcpStAmount; $totalPis += $pisAmount; $totalCofins += $cofinsAmount;
     }
 
     $totalFreight = 0.0;
     $totalDocument = round($totalProducts + $totalOther + $totalIcmsSt + $totalFcpSt - $totalDiscount, 2);
+    // Saída manual com a seção Transporte: o frete é rateado de novo entre os itens e entra
+    // no total; o IPI (que esta tela não altera) também compõe o total da NF-e.
+    $transpData = null;
+    if ($transpEnabled && fiscal_transp_ready($pdo)) {
+      $transpData = fiscal_transp_from_post($_POST);
+      if ($transpData !== null) {
+        $totalFreight = round(max(0.0, (float)($transpData['freight'] ?? 0)), 2);
+        $alloc = fiscal_transp_allocate($totalFreight, array_column($editedItems, 'total'));
+        $upFreight = $pdo->prepare('UPDATE fiscal_document_items SET freight_value=? WHERE company_id=? AND fiscal_document_id=? AND id=?');
+        foreach ($editedItems as $i => $ei) $upFreight->execute([(float)($alloc[$i] ?? 0), $cid, $docId, (int)$ei['id']]);
+      }
+    }
+    if ($transpEnabled) $totalDocument = round($totalDocument + $totalFreight + max(0.0, (float)($doc['total_ipi'] ?? 0)), 2);
     $payIds = $_POST['payment_id'] ?? [];
     $totalPay = 0.0;
     foreach ($payIds as $idx => $rawPayId) {
@@ -288,10 +303,7 @@ try {
     if (function_exists('fiscal_is_columns_ready') && fiscal_is_columns_ready($pdo, 'fiscal_documents')) {
       $pdo->prepare('UPDATE fiscal_documents SET total_is=? WHERE company_id=? AND id=?')->execute([round($totalIs, 2), $cid, $docId]);
     }
-    if ($transpEnabled && fiscal_transp_ready($pdo)) {
-      $transpData = fiscal_transp_from_post($_POST);
-      if ($transpData !== null) fiscal_transp_save($pdo, $cid, $docId, $transpData);
-    }
+    if ($transpData !== null) fiscal_transp_save($pdo, $cid, $docId, $transpData);
     $xml = fiscal_nfce_build_draft_xml($pdo, $cid, $docId);
     $pdo->prepare('UPDATE fiscal_documents SET xml_raw=?, xml_hash=?, updated_at=NOW() WHERE company_id=? AND id=?')
       ->execute([$xml, hash('sha256', $xml), $cid, $docId]);
@@ -442,7 +454,7 @@ if ($err !== '') echo '<div class="msg err">' . fiscal_h($err) . '</div>';
         $cof=nfce_edit_tax_for($taxes,$iid,'COFINS');
         $ibscbs=nfce_edit_tax_for($taxes,$iid,'IBSCBS');
         $ibscbsExtra=nfce_edit_tax_extra($ibscbs);
-        $itemOtherForNfce=max(0.0, (float)($it['other_value'] ?? 0) + (float)($it['freight_value'] ?? 0));
+        $itemOtherForNfce=max(0.0, (float)($it['other_value'] ?? 0) + ($transpEnabled ? 0.0 : (float)($it['freight_value'] ?? 0)));
       $taxBaseDefault=max(0.0, round((float)($it['total_value'] ?? 0) + $itemOtherForNfce - (float)($it['discount_value'] ?? 0), 2));
         $ibsUfRate=$ibscbsExtra['ibs_uf_rate'] ?? 0;
         $ibsUfAmount=$ibscbsExtra['ibs_uf_amount'] ?? 0;
@@ -472,7 +484,7 @@ if ($err !== '') echo '<div class="msg err">' . fiscal_h($err) . '</div>';
       $cof=nfce_edit_tax_for($taxes,$iid,'COFINS');
       $ibscbs=nfce_edit_tax_for($taxes,$iid,'IBSCBS');
       $ibscbsExtra=nfce_edit_tax_extra($ibscbs);
-      $itemOtherForNfce=max(0.0, (float)($it['other_value'] ?? 0) + (float)($it['freight_value'] ?? 0));
+      $itemOtherForNfce=max(0.0, (float)($it['other_value'] ?? 0) + ($transpEnabled ? 0.0 : (float)($it['freight_value'] ?? 0)));
       $taxBaseDefault=max(0.0, round((float)($it['total_value'] ?? 0) + $itemOtherForNfce - (float)($it['discount_value'] ?? 0), 2));
       $ibsUfRate=$ibscbsExtra['ibs_uf_rate'] ?? 0;
       $ibsUfAmount=$ibscbsExtra['ibs_uf_amount'] ?? 0;

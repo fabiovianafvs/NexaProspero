@@ -5,11 +5,15 @@ declare(strict_types=1);
  * Transporte da NF-e emitida pelas Saídas fiscais (devolução a fornecedor e demais saídas manuais).
  *
  * Grava em fiscal_documents.transport_json (db/20261204_nfe_transporte_saidas_v1.sql):
- *   {"mod":"0".."4"|"9", "vol":{"qvol":int|null,"esp":"","marca":"","nvol":"","peso_l":float|null,"peso_b":float|null}}
+ *   {"mod":"0".."4"|"9", "freight":float, "veic":{"placa","uf","rntc"}|null,
+ *    "vol":{"qvol":int|null,"esp":"","marca":"","nvol":"","peso_l":float|null,"peso_b":float|null}}
  * A transportadora fica em fiscal_document_participants com role TRANSPORTADOR (o mesmo
  * lugar que o Pedido Detalhado usa), e o XML monta <transp> com modFrete, <transporta> e <vol>.
  * Sem a migração nada muda: a seção não aparece e o XML continua com modFrete 9.
- * Não mexe em valores: o valor do frete (vFrete) não é lançado por aqui.
+ * Valor do frete: rateado entre os itens pelo valor (fiscal_transp_allocate) e somado ao total da
+ * nota (vFrete do item e do total; entra na base do ICMS calculada e do IBS/CBS).
+ * Veículo (placa/UF/RNTC): só vai no grupo <veicTransp> em operação interna (idDest=1); em
+ * operação interestadual a SEFAZ recusa (rejeição 868), então a placa vai nas Informações Complementares.
  */
 
 if (!function_exists('fiscal_transp_ready')) {
@@ -86,6 +90,28 @@ if (!function_exists('fiscal_transp_from_post')) {
       }
     }
 
+    // Valor do frete e veículo só valem com transporte (modalidade diferente de 9).
+    $freight = 0.0;
+    $veic = null;
+    if ($mode !== '9') {
+      $fRaw = trim((string)($post['transp_freight'] ?? ''));
+      if ($fRaw !== '') {
+        $fVal = fiscal_transp_decimal($fRaw);
+        if ($fVal === null) throw new RuntimeException('Transporte: valor do frete inválido.');
+        $freight = round($fVal, 2);
+      }
+      $placa = strtoupper(preg_replace('/[^A-Za-z0-9]/', '', (string)($post['transp_placa'] ?? '')) ?: '');
+      $vUf = strtoupper(substr(preg_replace('/[^A-Za-z]/', '', (string)($post['transp_veic_uf'] ?? '')) ?: '', 0, 2));
+      $rntc = fiscal_transp_text($post['transp_rntc'] ?? '', 20);
+      if ($placa !== '' || $vUf !== '' || $rntc !== '') {
+        if (!preg_match('/^[A-Z]{3}[0-9][A-Z0-9][0-9]{2}$/', $placa)) throw new RuntimeException('Transporte: placa do veículo inválida (ex.: ABC1234 ou ABC1D23).');
+        if ($vUf === '' || !in_array($vUf, ['AC','AL','AP','AM','BA','CE','DF','ES','GO','MA','MT','MS','MG','PA','PB','PR','PE','PI','RJ','RN','RS','RO','RR','SC','SP','SE','TO','EX'], true)) {
+          throw new RuntimeException('Transporte: informe a UF da placa do veículo.');
+        }
+        $veic = ['placa' => $placa, 'uf' => $vUf, 'rntc' => $rntc];
+      }
+    }
+
     $qvolRaw = trim((string)($post['transp_qvol'] ?? ''));
     $qvol = null;
     if ($qvolRaw !== '') {
@@ -106,7 +132,7 @@ if (!function_exists('fiscal_transp_from_post')) {
       'peso_b' => $pesoB,
     ];
     $hasVol = $qvol !== null || $vol['esp'] !== '' || $vol['marca'] !== '' || $vol['nvol'] !== '' || $pesoL !== null || $pesoB !== null;
-    return ['mod' => $mode, 'carrier' => $carrier, 'vol' => $hasVol ? $vol : null];
+    return ['mod' => $mode, 'carrier' => $carrier, 'freight' => $freight, 'veic' => $veic, 'vol' => $hasVol ? $vol : null];
   }
 }
 
@@ -114,7 +140,7 @@ if (!function_exists('fiscal_transp_save')) {
   /** Grava o transporte do documento (dentro da transação de quem chama). */
   function fiscal_transp_save(PDO $pdo, int $companyId, int $docId, array $data): void {
     if (!fiscal_transp_ready($pdo)) return;
-    $json = json_encode(['mod' => (string)($data['mod'] ?? '9'), 'vol' => $data['vol'] ?? null], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    $json = json_encode(['mod' => (string)($data['mod'] ?? '9'), 'freight' => round((float)($data['freight'] ?? 0), 2), 'veic' => $data['veic'] ?? null, 'vol' => $data['vol'] ?? null], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
     $pdo->prepare('UPDATE fiscal_documents SET transport_json=?, updated_at=NOW() WHERE company_id=? AND id=?')->execute([$json, $companyId, $docId]);
     $pdo->prepare('DELETE FROM fiscal_document_participants WHERE company_id=? AND fiscal_document_id=? AND role=?')->execute([$companyId, $docId, 'TRANSPORTADOR']);
     $c = $data['carrier'] ?? null;
@@ -148,7 +174,8 @@ if (!function_exists('fiscal_transp_doc_data')) {
     if (!is_array($d)) return [];
     $mode = (string)(preg_replace('/\D+/', '', (string)($d['mod'] ?? '9')) ?? '');
     if (!array_key_exists($mode, fiscal_transp_modes())) $mode = '9';
-    return ['mod' => $mode, 'vol' => is_array($d['vol'] ?? null) ? $d['vol'] : null];
+    $veic = is_array($d['veic'] ?? null) && ($d['veic']['placa'] ?? '') !== '' ? $d['veic'] : null;
+    return ['mod' => $mode, 'freight' => $mode === '9' ? 0.0 : max(0.0, round((float)($d['freight'] ?? 0), 2)), 'veic' => $mode === '9' ? null : $veic, 'vol' => is_array($d['vol'] ?? null) ? $d['vol'] : null];
   }
 }
 
@@ -156,12 +183,51 @@ if (!function_exists('fiscal_transp_doc_values')) {
   /** Valores para o formulário de edição: transport_json + transportadora gravada no documento. */
   function fiscal_transp_doc_values(PDO $pdo, int $companyId, array $doc): array {
     $d = fiscal_transp_doc_data($doc);
-    $out = ['mod' => (string)($d['mod'] ?? '9'), 'carrier' => [], 'vol' => $d['vol'] ?? []];
+    $out = ['mod' => (string)($d['mod'] ?? '9'), 'carrier' => [], 'freight' => (float)($d['freight'] ?? 0), 'veic' => $d['veic'] ?? [], 'vol' => $d['vol'] ?? []];
     try {
       $p = fiscal_nfce_document_participant($pdo, $companyId, (int)($doc['id'] ?? 0), 'TRANSPORTADOR');
       if ($p) $out['carrier'] = ['person_id' => (int)($p['person_id'] ?? 0), 'name' => (string)($p['name'] ?? ''), 'document' => (string)($p['document'] ?? ''), 'ie' => (string)($p['state_registration'] ?? ''), 'address' => (string)($p['address'] ?? ''), 'city' => (string)($p['city'] ?? ''), 'uf' => (string)($p['state'] ?? '')];
     } catch (Throwable $e) {}
     return $out;
+  }
+}
+
+if (!function_exists('fiscal_transp_allocate')) {
+  /** Rateia o valor do frete entre os itens pelo valor de cada um (a sobra de centavos fica no último). */
+  function fiscal_transp_allocate(float $amount, array $weights): array {
+    $amount = round($amount, 2);
+    $n = count($weights);
+    if ($n === 0) return [];
+    if ($amount <= 0) return array_fill(0, $n, 0.0);
+    $total = 0.0; foreach ($weights as $w) $total += max(0.0, (float)$w);
+    $out = []; $sum = 0.0;
+    foreach (array_values($weights) as $i => $w) {
+      $v = $total > 0 ? round($amount * max(0.0, (float)$w) / $total, 2) : round($amount / $n, 2);
+      if ($i === $n - 1) $v = round($amount - $sum, 2);
+      $out[] = $v; $sum = round($sum + $v, 2);
+    }
+    return $out;
+  }
+}
+
+if (!function_exists('fiscal_transp_add_veic_xml')) {
+  /**
+   * Grupo <veicTransp> (depois de transporta). Só em operação interna: em interestadual
+   * (idDest=2) a SEFAZ recusa com a rejeição 868. Devolve o texto para as Informações
+   * Complementares quando o veículo não pôde ir no grupo ('' = foi no grupo ou não há veículo).
+   */
+  function fiscal_transp_add_veic_xml(callable $add, $transp, array $data, string $idDest): string {
+    $v = $data['veic'] ?? null;
+    if (!is_array($v) || ($v['placa'] ?? '') === '') return '';
+    if ($idDest !== '1') {
+      return 'Veículo: placa ' . $v['placa'] . '/' . ($v['uf'] ?? '') . (($v['rntc'] ?? '') !== '' ? ' RNTC ' . $v['rntc'] : '') . '.';
+    }
+    $veic = $add($transp, 'veicTransp', '');
+    $add($veic, 'placa', (string)$v['placa']);
+    $add($veic, 'UF', (string)($v['uf'] ?? ''));
+    $rntc = function_exists('fiscal_nfce_safe_xml_text') ? fiscal_nfce_safe_xml_text((string)($v['rntc'] ?? ''), 20) : trim((string)($v['rntc'] ?? ''));
+    if ($rntc !== '') $add($veic, 'RNTC', $rntc);
+    return '';
   }
 }
 
@@ -255,7 +321,7 @@ if (!function_exists('fiscal_transp_form_html')) {
     $carriers = fiscal_transp_carriers($pdo, $companyId);
 
     $html = '<div class="' . $h($wrapClass) . ' transp-box" id="transpBox"><input type="hidden" name="transp_form" value="1">';
-    $html .= '<div class="fiscal-list-head"><div><' . $titleTag . '>Transporte e volumes</' . $titleTag . '><div class="fiscal-muted">Saem no quadro “Transportador / volumes transportados” da NF-e. Não alteram o valor da nota.</div></div>';
+    $html .= '<div class="fiscal-list-head"><div><' . $titleTag . '>Transporte e volumes</' . $titleTag . '><div class="fiscal-muted">Saem no quadro “Transportador / volumes transportados” da NF-e.</div></div>';
     if ($suggest && !$locked && (!empty($suggest['carrier']) || !empty($suggest['vol']))) {
       $html .= '<button type="button" class="btn btn-sm" id="transpCopy" data-sug="' . $h(json_encode($suggest, JSON_UNESCAPED_UNICODE)) . '">Copiar da nota de compra</button>';
     }
@@ -281,6 +347,18 @@ if (!function_exists('fiscal_transp_form_html')) {
     foreach ($fields as [$name, $label, $val, $cls, $max]) {
       $html .= '<div class="transp-carrier ' . $cls . '"><label>' . $h($label) . '</label><input name="' . $name . '" id="' . $name . '" value="' . $h($val) . '" maxlength="' . (int)$max . '"' . $dis . '></div>';
     }
+    $vk = is_array($values['veic'] ?? null) ? $values['veic'] : [];
+    $fr = (float)($values['freight'] ?? 0);
+    $vehicle = [
+      ['transp_freight', 'Valor do frete (R$)', $fr > 0 ? number_format($fr, 2, ',', '.') : '', 'inputmode="decimal" placeholder="0,00"'],
+      ['transp_placa', 'Placa do veículo', $vk['placa'] ?? '', 'maxlength="8" placeholder="ABC1D23" style="text-transform:uppercase"'],
+      ['transp_veic_uf', 'UF da placa', $vk['uf'] ?? '', 'maxlength="2" style="text-transform:uppercase"'],
+      ['transp_rntc', 'RNTC (ANTT)', $vk['rntc'] ?? '', 'maxlength="20"'],
+    ];
+    foreach ($vehicle as [$name, $label, $val, $attr]) {
+      $html .= '<div class="transp-carrier"><label>' . $h($label) . '</label><input name="' . $name . '" id="' . $name . '" value="' . $h($val) . '" ' . $attr . $dis . '></div>';
+    }
+    $html .= '<div class="transp-carrier span-4 fiscal-muted" style="grid-column:1/-1;margin-top:-4px">O frete é somado ao total da NF-e e dividido entre os itens pelo valor. Em operação para outro estado a placa não pode ir no quadro do transportador (a SEFAZ recusa): ela sai nas Informações Complementares.</div>';
     $vf = [
       ['transp_qvol', 'Quantidade de volumes', ($v['qvol'] ?? null) === null ? '' : (string)(int)$v['qvol'], 'inputmode="numeric" placeholder="Ex.: 3"'],
       ['transp_esp', 'Espécie', $v['esp'] ?? '', 'maxlength="60" placeholder="Ex.: CAIXA"'],
