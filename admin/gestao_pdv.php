@@ -2690,7 +2690,10 @@ gestao_flash();
     if(!window.NexaDeliveryFutureConfirmed){const future=Array.from(cart.values()).filter(it=>Number(it.futureQty||0)>0.00001);if(future.length){e.preventDefault();const lines=future.map(it=>{const f=Number(it.futureQty||0),q=Number(it.qty||0);return '• '+String(it.name||'Item')+' — agora '+Math.max(0,q-f).toLocaleString('pt-BR',{maximumFractionDigits:4})+' / futuro '+f.toLocaleString('pt-BR',{maximumFractionDigits:4})});if(confirm('CONFIRMAÇÃO DE ENTREGA\n\n'+lines.join('\n')+'\n\nO saldo futuro permanecerá reservado e será baixado somente ao gerar a Ordem de Entrega.')){window.NexaDeliveryFutureConfirmed=true;this.requestSubmit();}return;}}
     if(saleFinalizationBlocked){ e.preventDefault(); alert('Este perfil não pode finalizar a venda.'); return; }
     if(!selectedCustomer){ setVal('customerName', document.getElementById('finalConsumerNameInput')?.value.trim() || 'Consumidor final'); }
-    syncAddressHidden(true);
+    // Frete digitado à mão (ou vindo do orçamento) não pode ser trocado pelo da tabela de
+    // bairros ao finalizar: com Retirada/Balcão ele virava 0,00 e o pedido/NFC-e saíam sem o
+    // frete. syncAddressHidden(false) só recalcula quando o campo não foi alterado à mão.
+    syncAddressHidden(false);
     if(cart.size === 0){ e.preventDefault(); alert('Inclua ao menos um produto.'); showStep('produtos'); return; }
     const total = orderTotal(); let sum = 0; let hasMethod = true;
     let installmentOk = true;
