@@ -64,6 +64,26 @@ if (isset($_GET['ajax']) && (string)$_GET['ajax'] === 'customer_lookup') {
   exit;
 }
 
+// Checkout reduzido: ao digitar o telefone, traz só o nome e se a data de nascimento já está cadastrada.
+if (isset($_GET['ajax']) && (string)$_GET['ajax'] === 'reduced_lookup') {
+  header('Content-Type: application/json; charset=utf-8');
+  header('Cache-Control: no-store');
+  $out = ['ok' => false, 'found' => false];
+  try {
+    if (empty($biz['checkout']['reduced'])) {
+      $out = ['ok' => false, 'found' => false];
+    } elseif (!checkout_reduced_rate_ok()) {
+      $out = ['ok' => false, 'found' => false, 'limit' => true];
+    } else {
+      $out = checkout_reduced_lookup_phone($pdo, (int)COMPANY_ID, (string)($_GET['phone'] ?? ''));
+    }
+  } catch (Throwable $e) {
+    $out = ['ok' => false, 'found' => false];
+  }
+  echo json_encode($out, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+  exit;
+}
+
 $ids = array_keys($cart);
 foreach ($custom as $ci) {
   if (($ci['type'] ?? '') === 'half') {
@@ -902,6 +922,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
   $totalGeral = $total + $taxaEntrega;
 
+  // Checkout reduzido: cliente já cadastrado (telefone + primeiro nome) com data de nascimento
+  // não precisa digitá-la de novo (a tela esconde o campo depois da busca pelo telefone).
+  $reducedMatchId = 0;
+  if ($checkoutReduced && $nome !== '' && $whatsapp !== '') {
+    try { $reducedMatchId = checkout_reduced_find_customer($pdo, (int)COMPANY_ID, $whatsapp, $nome); } catch (Throwable $e) { $reducedMatchId = 0; }
+    if ($reducedMatchId > 0 && $birthOpeningDate === '') {
+      try { $birthOpeningDate = checkout_reduced_person_birth($pdo, (int)COMPANY_ID, $reducedMatchId); } catch (Throwable $e) {}
+    }
+  }
+
   if ($nome === '') {
     $erro = 'Informe o ' . $customerNameLabel . ' para finalizar o pedido.';
   } elseif ($birthOpeningDate === '') {
@@ -991,14 +1021,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
           ], !empty($_POST['save_address']) || $customerId <= 0, !empty($_POST['address_default']) || $customerId <= 0);
         }
 
-        // Checkout reduzido: acha o cliente pelo telefone + primeiro nome; sem cadastro e com o
-        // aceite da LGPD, cadastra em Pessoas (sem CPF). Mais de um cadastro igual = não liga.
+        // Checkout reduzido: acha o cliente pelo telefone + primeiro nome; sem cadastro, cadastra em
+        // Pessoas (sem CPF). Mais de um cadastro igual = não liga nem cadastra outro.
         if ($checkoutReduced && $customerId <= 0) {
           $reducedFound = checkout_reduced_find_customer($pdo, (int)COMPANY_ID, $whatsapp, $nome);
           if ($reducedFound > 0) {
             $customerId = $reducedFound;
             checkout_reduced_link_customer($pdo, (int)COMPANY_ID, $customerId, $whatsapp, $birthOpeningDate);
-          } elseif ($reducedFound === 0 && $lgpdAccept) {
+          } elseif ($reducedFound === 0) {
+            // Cliente novo: cadastra em Pessoas (a tela avisa que os dados ficam guardados, conforme a LGPD).
             $customerId = checkout_reduced_create_customer($pdo, (int)COMPANY_ID, $nome, $whatsapp, $birthOpeningDate);
           }
           if ($customerId > 0 && $tipoEntrega === 'entrega' && trim($endereco) !== '' && ($reducedFound === 0 || !empty($_POST['save_address'])) && function_exists('gestao_create_customer_address')) {
@@ -1404,13 +1435,17 @@ require __DIR__ . '/_layout_top.php';
           <div id="fantasyNameWrap" class="ck-full-only"><label>Nome fantasia</label><input class="field" name="fantasy_name" id="fantasyName" value="<?= e($fantasyName) ?>"></div>
           <div class="ck-r-phone"><label><?= $checkoutReduced ? 'Telefone (WhatsApp) *' : 'WhatsApp *' ?></label><input class="field" name="whatsapp" id="whatsapp" placeholder="<?= $checkoutReduced ? '(00) 00000-0000' : 'WhatsApp com DDD' ?>" value="<?= e($whatsapp) ?>" inputmode="tel" required><div id="whatsappLengthWarning" class="checkout-status" style="margin-top:6px;"></div></div>
           <div class="ck-full-only"><label>E-mail</label><input class="field" type="email" name="email" id="email" value="<?= e($email) ?>"></div>
-          <div class="checkout-field-compact ck-r-birth"><label id="dateLabel">Data de nascimento *</label><input class="field" type="date" name="birth_opening_date" id="birthOpeningDate" value="<?= e($birthOpeningDate) ?>" required></div>
+          <div class="checkout-field-compact ck-r-birth" id="birthWrap"><label id="dateLabel">Data de nascimento *</label><input class="field" type="date" name="birth_opening_date" id="birthOpeningDate" value="<?= e($birthOpeningDate) ?>" required></div>
         </div>
-        <label class="checkout-lgpd" id="lgpdBox" style="margin-top:12px;">
+        <?php if ($checkoutReduced): ?>
+          <div class="checkout-status" id="reducedLookupStatus" style="margin-top:8px;"></div>
+          <div class="checkout-help" style="margin-top:8px;font-size:12px;color:#64748b;">Seu telefone, nome e data de nascimento ficam guardados para agilizar os próximos pedidos, conforme a LGPD.</div>
+        <?php endif; ?>
+        <label class="checkout-lgpd<?= $checkoutReduced ? ' ck-full-only' : '' ?>" id="lgpdBox" style="margin-top:12px;">
           <input type="checkbox" name="lgpd_accept" id="lgpdAccept" value="1" <?= $lgpdAccept ? 'checked' : '' ?>>
           <span id="lgpdText"><?= $checkoutReduced ? 'Autorizo guardar meu telefone, nome e data de nascimento para facilitar os próximos pedidos, conforme a LGPD (opcional).' : 'Autorizo o armazenamento dos dados informados para facilitar próximos pedidos, conforme a LGPD. Obrigatório apenas para novo cadastro com CPF/CNPJ.' ?></span>
         </label>
-        <div id="lgpdAlreadyRegistered" class="checkout-status ok" style="display:none;margin-top:8px;">Cliente já cadastrado. Não é necessário marcar novo aceite de LGPD para finalizar este pedido.</div>
+        <div id="lgpdAlreadyRegistered" class="checkout-status ok<?= $checkoutReduced ? ' ck-full-only' : '' ?>" style="display:none;margin-top:8px;">Cliente já cadastrado. Não é necessário marcar novo aceite de LGPD para finalizar este pedido.</div>
       </div>
 
       <?php if ($checkoutNoDeliveryStep): ?>
@@ -1977,6 +2012,40 @@ require __DIR__ . '/_layout_top.php';
           wizardSubmitting = true;
           if (realSubmit) realSubmit.click();
         });
+        // Checkout reduzido: ao digitar o telefone busca o nome e se a data de nascimento já está no cadastro.
+        const checkoutReduced = <?= json_encode((bool)$checkoutReduced) ?>;
+        if (checkoutReduced && whatsappInput) {
+          const nomeInput = $('nome'), birthWrap = $('birthWrap'), birthInput = $('birthOpeningDate'), redStatus = $('reducedLookupStatus');
+          let lastKey = '', autoName = '', timer = null;
+          const showBirth = (show) => { if (birthWrap) birthWrap.style.display = show ? '' : 'none'; if (birthInput) birthInput.required = !!show; };
+          async function reducedLookup(){
+            const d = onlyDigits(whatsappInput.value);
+            if (d.length < 10) { if (lastKey) { lastKey = ''; showBirth(true); setStatus(redStatus, '', ''); } return; }
+            if (d === lastKey) return;
+            lastKey = d;
+            setStatus(redStatus, 'Procurando seu cadastro...', '');
+            try {
+              const resp = await fetch('checkout.php?ajax=reduced_lookup&phone=' + encodeURIComponent(d), {cache:'no-store'});
+              const data = await resp.json();
+              if (onlyDigits(whatsappInput.value) !== d) return;
+              if (data && data.found) {
+                if (nomeInput && (!nomeInput.value.trim() || nomeInput.value === autoName)) { nomeInput.value = data.name || ''; autoName = nomeInput.value; }
+                if (data.has_birth) { showBirth(false); if (birthInput) birthInput.value = ''; setStatus(redStatus, 'Encontramos seu cadastro. Data de nascimento já cadastrada.', 'ok'); }
+                else { showBirth(true); setStatus(redStatus, 'Encontramos seu cadastro. Informe a data de nascimento.', 'ok'); }
+              } else {
+                if (nomeInput && autoName && nomeInput.value === autoName) { nomeInput.value = ''; autoName = ''; }
+                showBirth(true);
+                setStatus(redStatus, data && data.limit ? '' : 'Cliente novo: informe o nome e a data de nascimento para cadastrar.', '');
+              }
+            } catch(e) { showBirth(true); setStatus(redStatus, '', ''); }
+          }
+          const firstName = (v) => String(v || '').trim().toLocaleLowerCase('pt-BR').normalize('NFD').replace(/[\u0300-\u036f]/g, '').split(/[^a-z0-9]+/).filter(Boolean)[0] || '';
+          // Trocou o nome por outra pessoa do mesmo telefone: pede a data de nascimento de novo.
+          if (nomeInput) nomeInput.addEventListener('input', () => { if (autoName && birthWrap && birthWrap.style.display === 'none' && firstName(nomeInput.value) !== firstName(autoName)) { showBirth(true); setStatus(redStatus, 'Informe a data de nascimento.', ''); } });
+          whatsappInput.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(reducedLookup, 600); });
+          whatsappInput.addEventListener('blur', reducedLookup);
+          if (onlyDigits(whatsappInput.value).length >= 10) reducedLookup();
+        }
         syncDocumentMode(); syncLgpdVisibility(); syncWhatsappWarning(); syncFee(); syncScheduleHelp();
         showWizardStep(initialWizardStep(), false);
       })();

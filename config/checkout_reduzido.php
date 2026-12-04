@@ -5,8 +5,9 @@ declare(strict_types=1);
  * Checkout reduzido do Catálogo de Pedidos (Configurações gerais > Checkout, business config
  * `checkout.reduced`): a Identificação pede só telefone (WhatsApp), nome e data de nascimento.
  *
- * Sem CPF/CNPJ o cliente é achado pelo TELEFONE + PRIMEIRO NOME (no servidor; a tela não mostra
- * dados de ninguém) e, com o aceite da LGPD, um cliente novo é cadastrado em Pessoas sem documento.
+ * Ao digitar o telefone a tela busca o cadastro (`checkout_reduced_lookup_phone`: só o nome e se
+ * já há data de nascimento — a data não sai). No servidor o cliente é achado pelo TELEFONE + PRIMEIRO
+ * NOME; sem cadastro, o cliente novo é cadastrado em Pessoas sem documento (aviso da LGPD na tela).
  * Telefone comparado como DDD + 8 últimos dígitos (com ou sem 55 e o 9º dígito), como na
  * importação de clientes.
  */
@@ -84,5 +85,52 @@ if (!function_exists('checkout_reduced_create_customer')) {
     ] as $col => $value) { $cols[] = $col; $params[] = $value; }
     $pdo->prepare('INSERT INTO finance_people (' . implode(', ', $cols) . ') VALUES (' . implode(', ', array_fill(0, count($cols), '?')) . ')')->execute($params);
     return (int)$pdo->lastInsertId();
+  }
+}
+
+if (!function_exists('checkout_reduced_lookup_phone')) {
+  /**
+   * Busca do checkout reduzido ao digitar o telefone: só o NOME e se a data de nascimento já está
+   * no cadastro (a data em si, CPF e endereço nunca saem). Acha só quando há UM cliente ativo com
+   * esse telefone; mais de um = como se não houvesse (o cliente digita nome e nascimento).
+   */
+  function checkout_reduced_lookup_phone(PDO $pdo, int $companyId, string $phone): array {
+    $key = checkout_reduced_phone_key($phone);
+    if ($key === '') return ['ok' => false, 'found' => false];
+    $like = '%' . substr($key, -8);
+    $st = $pdo->prepare('SELECT id, name, phone, whatsapp, birth_opening_date FROM finance_people WHERE company_id=? AND active=1 AND is_customer=1 AND (whatsapp LIKE ? OR phone LIKE ?) ORDER BY id DESC LIMIT 50');
+    $st->execute([$companyId, $like, $like]);
+    $hits = [];
+    foreach (($st->fetchAll(PDO::FETCH_ASSOC) ?: []) as $r) {
+      foreach ([(string)($r['whatsapp'] ?? ''), (string)($r['phone'] ?? '')] as $tel) {
+        if (checkout_reduced_phone_key($tel) === $key) { $hits[(int)$r['id']] = $r; break; }
+      }
+    }
+    if (count($hits) !== 1) return ['ok' => true, 'found' => false];
+    $r = reset($hits);
+    $birth = (string)($r['birth_opening_date'] ?? '');
+    return ['ok' => true, 'found' => true, 'name' => trim((string)$r['name']), 'has_birth' => $birth !== '' && $birth >= '1000-01-01'];
+  }
+}
+
+if (!function_exists('checkout_reduced_rate_ok')) {
+  /** Limite de buscas por telefone por sessão do navegador (20 a cada 10 minutos). */
+  function checkout_reduced_rate_ok(): bool {
+    $now = time();
+    $list = array_values(array_filter((array)($_SESSION['nexa_ck_reduced_lookups'] ?? []), static fn($t) => (int)$t > $now - 600));
+    if (count($list) >= 20) { $_SESSION['nexa_ck_reduced_lookups'] = $list; return false; }
+    $list[] = $now;
+    $_SESSION['nexa_ck_reduced_lookups'] = $list;
+    return true;
+  }
+}
+
+if (!function_exists('checkout_reduced_person_birth')) {
+  function checkout_reduced_person_birth(PDO $pdo, int $companyId, int $personId): string {
+    if ($personId <= 0) return '';
+    $st = $pdo->prepare('SELECT birth_opening_date FROM finance_people WHERE company_id=? AND id=? LIMIT 1');
+    $st->execute([$companyId, $personId]);
+    $b = (string)($st->fetchColumn() ?: '');
+    return ($b !== '' && $b >= '1000-01-01') ? substr($b, 0, 10) : '';
   }
 }
