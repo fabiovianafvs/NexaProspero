@@ -101,7 +101,11 @@ try {
         trim((string)($_POST['notes'] ?? '')),
       ];
 
+      $syncInfo = null;
       if ($id > 0) {
+        $oldAmountSt = $pdo->prepare('SELECT average_amount FROM finance_fixed_expenses WHERE company_id=? AND id=? LIMIT 1');
+        $oldAmountSt->execute([$cid, $id]);
+        $oldAmount = round((float)($oldAmountSt->fetchColumn() ?: 0), 2);
         $params[] = $cid;
         $params[] = $id;
         $st = $pdo->prepare('UPDATE finance_fixed_expenses SET person_id=?, chart_account_id=?, cost_center_id=?, bank_account_id=?, description=?, document_prefix=?, first_due_date=?, due_day=?, average_amount=?, expected_payment_method=?, months_mask=?, horizon_count=?, active=?, notes=?, updated_at=NOW() WHERE company_id=? AND id=?');
@@ -109,6 +113,8 @@ try {
         if ($fixedHasFrequency) {
           $pdo->prepare('UPDATE finance_fixed_expenses SET frequency=?, interval_days=?, period_mode=? WHERE company_id=? AND id=?')->execute([$frequency, $intervalDays, $periodMode, $cid, $id]);
         }
+        // Valor alterado: as contas a pagar em aberto (e não alteradas à mão) passam a ter o valor novo.
+        if (abs($oldAmount - round($amount, 2)) >= 0.005) $syncInfo = finance_fixed_expense_sync_open_amounts($pdo, $cid, $id, (float)$amount, $oldAmount);
       } else {
         array_unshift($params, $cid);
         $st = $pdo->prepare('INSERT INTO finance_fixed_expenses (company_id, person_id, chart_account_id, cost_center_id, bank_account_id, description, document_prefix, first_due_date, due_day, average_amount, expected_payment_method, months_mask, horizon_count, active, notes) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
@@ -121,6 +127,10 @@ try {
 
       $created = $active ? finance_fixed_expense_ensure_horizon($pdo, $cid, $id) : 0;
       $message = ($financeFixedCrossContext ? 'V11.5: despesa fixa salva na empresa selecionada pelo F11.' : 'Despesa fixa salva.') . ($created > 0 ? ' Foram geradas ' . $created . ' provisão(ões).' : '');
+      if ($syncInfo) {
+        if ($syncInfo['updated'] > 0) $message .= ' ' . $syncInfo['updated'] . ' conta(s) em aberto no Contas a Pagar passaram para R$ ' . finance_money_br($amount) . '.';
+        if ($syncInfo['kept'] > 0) $message .= ' ' . $syncInfo['kept'] . ' conta(s) em aberto mantiveram o valor porque foram alteradas à mão (ou têm multa, juros ou desconto).';
+      }
       finance_redirect('financeiro_despesas_fixas.php?ok=' . rawurlencode($message));
     }
 

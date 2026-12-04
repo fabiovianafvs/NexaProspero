@@ -1975,6 +1975,55 @@ if (!function_exists('finance_fixed_expense_ensure_horizon')) {
   }
 }
 
+if (!function_exists('finance_fixed_expense_sync_open_amounts')) {
+  /**
+   * Valor da Despesa Fixa alterado: atualiza as contas a pagar dela que ainda estão em aberto e
+   * intocadas — situação ABERTO, nada pago, sem baixa ativa, sem multa/juros/desconto e com o valor
+   * igual ao que foi gerado ou ao valor anterior da despesa (quem corrigiu o valor de um mês à mão não é sobrescrito).
+   * Devolve ['updated' => contas atualizadas, 'kept' => contas em aberto mantidas porque foram alteradas à mão].
+   */
+  function finance_fixed_expense_sync_open_amounts(PDO $pdo, int $companyId, int $fixedExpenseId, float $newAmount, ?float $oldAmount = null): array {
+    $out = ['updated' => 0, 'kept' => 0];
+    $newAmount = round($newAmount, 2);
+    if ($companyId <= 0 || $fixedExpenseId <= 0 || $newAmount <= 0) return $out;
+    $startedTransaction = !$pdo->inTransaction();
+    if ($startedTransaction) $pdo->beginTransaction();
+    try {
+      $st = $pdo->prepare("SELECT ft.id AS link_id, ft.generated_amount, p.id, p.amount, p.paid_amount, p.fine_amount, p.interest_amount, p.discount_amount
+        FROM finance_fixed_expense_titles ft
+        INNER JOIN finance_payables p ON p.company_id = ft.company_id AND p.id = ft.payable_id
+        WHERE ft.company_id = ? AND ft.fixed_expense_id = ? AND p.status = 'ABERTO'
+        FOR UPDATE");
+      $st->execute([$companyId, $fixedExpenseId]);
+      $rows = $st->fetchAll(PDO::FETCH_ASSOC) ?: [];
+      $hasSettlements = finance_table_exists($pdo, 'finance_settlements');
+      $chk = $hasSettlements ? $pdo->prepare("SELECT 1 FROM finance_settlements WHERE company_id = ? AND origin_type = 'PAGAR' AND origin_id = ?" . (finance_column_exists($pdo, 'finance_settlements', 'status') ? " AND COALESCE(status,'ATIVO') = 'ATIVO'" : '') . ' LIMIT 1') : null;
+      $upP = $pdo->prepare("UPDATE finance_payables SET amount = ?, open_amount = ?, updated_at = NOW() WHERE company_id = ? AND id = ? AND status = 'ABERTO' AND COALESCE(paid_amount,0) <= 0.009");
+      $upL = $pdo->prepare('UPDATE finance_fixed_expense_titles SET generated_amount = ?, updated_at = NOW() WHERE company_id = ? AND id = ?');
+      foreach ($rows as $r) {
+        $amount = round((float)$r['amount'], 2);
+        if (abs($amount - $newAmount) < 0.005) continue;
+        // Intocada = valor igual ao gerado (ou, nas contas antigas sem o valor gerado, igual ao valor anterior da despesa).
+        $untouched = (abs($amount - round((float)$r['generated_amount'], 2)) < 0.005 || ($oldAmount !== null && abs($amount - round($oldAmount, 2)) < 0.005))
+          && (float)$r['paid_amount'] <= 0.009 && (float)$r['fine_amount'] <= 0.009
+          && (float)$r['interest_amount'] <= 0.009 && (float)$r['discount_amount'] <= 0.009;
+        if ($untouched && $chk) { $chk->execute([$companyId, (int)$r['id']]); if ($chk->fetchColumn()) $untouched = false; }
+        if (!$untouched) { $out['kept']++; continue; }
+        $upP->execute([$newAmount, $newAmount, $companyId, (int)$r['id']]);
+        if ($upP->rowCount() > 0) {
+          $upL->execute([$newAmount, $companyId, (int)$r['link_id']]);
+          $out['updated']++;
+        }
+      }
+      if ($startedTransaction) $pdo->commit();
+      return $out;
+    } catch (Throwable $e) {
+      if ($startedTransaction && $pdo->inTransaction()) $pdo->rollBack();
+      throw $e;
+    }
+  }
+}
+
 if (!function_exists('finance_fixed_expense_trim_horizon_after_reversal')) {
   /**
    * V11.5 - ao estornar pelo F11 uma quitação de Despesa Fixa, a provisão original
